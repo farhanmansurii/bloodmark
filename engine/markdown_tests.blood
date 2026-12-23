@@ -1,0 +1,19 @@
+namespace bloodmark
+
+fn marked(keys: str, markdown: str) -> str { page_of("{\"type\":\"text\",\"x\":0,\"y\":0,\"font_size\":10,$keys\"markdown\":${json_text(markdown)}}") }
+
+test "the marks of a template become paragraphs, and a star in a value is no mark" {
+    let text = filled(marked("", "# Dear {{name}}\n- **bold** and *both\\* {{a * 2}}*\n1. [map]({{url}})"), r#"{"name":"Asha *Rao*","a":2,"url":"https://x.org"}"#)
+    assert text.contains(r#""paragraphs":[{"runs":[{"text":"Dear Asha *Rao*","bold":true,"size":16}]},{"runs":[{"text":"bold","bold":true},{"text":" and "},{"text":"both* 4","italic":true}],"list":"bullet"},{"runs":[{"text":"map","link":"https://x.org","underline":true}],"list":"number"}]"#)
+}
+
+test "a placeholder alone on its line reads the marks in the data" {
+    let text = filled(marked("", "Dear you,\n{{letter}}\n{{none}}\n3. May"), r#"{"letter":"**Hi** {{you}}\n- a","none":null}"#)
+    assert text.contains(r#""paragraphs":[{"runs":[{"text":"Dear you,"}]},{"runs":[{"text":"Hi","bold":true},{"text":" {{you}}"}]},{"runs":[{"text":"a"}],"list":"bullet"},{"runs":[{"text":"3. May"}]}]"#)
+}
+
+test "markdown that does not work says why" {
+    assert checked(marked("", "{{a}}"), r#"{"a":["x"]}"#).contains(r#"For a list of paragraphs, use \"paragraphs\"."#)
+    assert checked(marked("\"text\":\"Hello\",", "a"), "").contains(r#"This text has both \"markdown\" and \"text\"."#)
+    assert checked(marked("", "a").replace("{\"version\"", "{\"kind\":\"document\",\"version\""), "").contains(r#"A document cannot hold \"markdown\"."#)
+}

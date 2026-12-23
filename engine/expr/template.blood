@@ -1,0 +1,24 @@
+namespace expr
+
+/// One `{{ }}` in a text: the expression is `text[from..to]`, the whole thing is `text[start..end]`.
+@derive(Copy)
+pub struct Placeholder { pub start: u64, pub from: u64, pub to: u64, pub end: u64 }
+
+/// The first placeholder at or after `at`. Braces inside quotes do not close it.
+pub fn next_placeholder(text: str, at: u64) -> Option<Placeholder> fails { ExprError } {
+    let start = text.find_from("{{", at) catch { NotFound { .. } => return .None }
+    let i = start + 2
+    let quote: u8 = 0
+    let escape = false
+    while i < text.len() {
+        let c = text.byte(i)
+        if quote != 0 {
+            if escape { escape = false }
+            else if c == 92 { escape = true }
+            else if c == quote { quote = 0 }
+        } else if c == 34 || c == 39 { quote = c }
+        else if c == 125 && i + 1 < text.len() && text.byte(i + 1) == 125 { return .Some(Placeholder { start, from: start + 2, to: i, end: i + 2 }) }
+        i += 1
+    }
+    fail ExprError { message: "a {{ is not closed with }}", position: start }
+}

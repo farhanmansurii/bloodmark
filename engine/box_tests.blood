@@ -1,0 +1,61 @@
+namespace bloodmark
+
+/// The box of an element on the first page: x, y, w and h.
+fn box_in(json: str, id: str) -> (f64, f64, f64, f64) {
+    for b in list_view(load_json_tree(std.bytes.of_str(element_bounds(json, 0) catch { _ => "[]" })) catch { _ => .Arr([]) }) ?? [] {
+        if j_text(b, "id") == id { return (number_in(b, "x"), number_in(b, "y"), number_in(b, "w"), number_in(b, "h")) }
+    }
+    (0.0, 0.0, 0.0, 0.0)
+}
+fn number_in(v: JVal, key: str) -> f64 { if j_view(v, key) is .Some(.Num(n)) { n } else { -1.0 } }
+fn is_near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.01 }
+
+test "the box of a text is where its lines are printed" {
+    let long = measure_text(.Helvetica, 10.0, "Flat 402")
+    // Three lines at 1.5 x 10. Letters stand 7.18 below the top of a line and reach 2.5 below their foot.
+    let (x, y, w, h) = box_in(page_of(r#"{"type":"text","id":"t","x":100,"y":50,"max_width":200,"align":"right","font_size":10,"line_height":1.5,"text":"Asha\nFlat 402\nPune"}"#), "t")
+    assert is_near(x + w, 300.0) && is_near(w, long)
+    assert y == 50.0 && is_near(h, 30.0 + 7.18 + 2.5)
+    // The same words as runs give the same box.
+    let rich = box_in(page_of(r#"{"type":"text","id":"t","x":100,"y":50,"max_width":200,"align":"right","font_size":10,"line_height":1.5,"paragraphs":[{"runs":[{"text":"Asha"}]},{"runs":[{"text":"Flat "},{"text":"402"}]},{"runs":[{"text":"Pune"}]}]}"#), "t")
+    assert is_near(rich.0, x) && is_near(rich.1, y) && is_near(rich.2, w) && is_near(rich.3, h)
+}
+
+test "the box of a turned group is around the turned print" {
+    let json = r##"{"version":1,"kind":"document","pages":[{"elements":[{"type":"group","id":"g","transform":{"rotate":90,"origin_x":100,"origin_y":100},"elements":[{"type":"text","id":"t","x":100,"y":100,"font_size":10,"text":"Hello"},{"type":"table","id":"items","x":100,"y":120,"w":80,"row_height":20,"columns":[{"label":"A"}],"rows":[["a word that wraps in here"]],"header":false}]}]}]}"##
+    let (x, y, w, h) = box_in(json, "t")
+    assert is_near(x + w, 100.0) && is_near(y, 100.0) && is_near(w, 9.68) && is_near(h, measure_text(.Helvetica, 10.0, "Hello"))
+    // The row grew by one line of 9 x 1.2.
+    let table = box_in(json, "items")
+    assert is_near(table.0 + table.2, 80.0) && is_near(table.2, 30.8) && is_near(table.3, 80.0)
+    let group = box_in(json, "g")
+    assert is_near(group.0, table.0) && is_near(group.0 + group.2, 100.0) && is_near(group.3, 80.0)
+}
+
+test "the caret stands where the next letter goes" {
+    let json = page_of(r#"{"type":"text","id":"t","x":100,"y":50,"max_width":200,"align":"right","font_size":10,"line_height":1.5,"paragraphs":[{"runs":[{"text":"Asha"}]},{"runs":[{"text":"Hi "},{"type":"mention","kind":"person","id":"ada","label":"Ada B"}]}]}"#)
+    // Before the "H" on the second line, and after the mention with its padding.
+    let start = 300.0 - measure_text(.Helvetica, 10.0, "Hi ") - measure_text(.Helvetica, 10.0, "Ada B") - 7.0
+    let caret = load_json_tree(std.bytes.of_str(caret_box(json, "t", 5)?)) catch { _ => .Null }
+    assert is_near(number_in(caret, "x"), start) && number_in(caret, "y") == 65.0 && number_in(caret, "h") == 12.0
+    let end = load_json_tree(std.bytes.of_str(caret_box(json, "t", 99)?)) catch { _ => .Null }
+    assert is_near(number_in(end, "x"), 300.0) && number_in(end, "index") == 13.0 && j_text(end, "text") == "Asha\nHi Ada B"
+}
+
+fn parts_with(w: str, first: str, second: str) -> str {
+    let table = r#"{"version":1,"kind":"document","pages":[{"elements":[{"type":"table","x":48,"y":100,"w":W,"font_size":10,"columns":[{"label":"Part","width":A},{"label":"Weight in grams","width":B}],"rows":[["Frame, bow to stern","1"],["Keel","2"]],"footer":[{"label":"All","text":"3"},{"label":"All of it","text":"1,234,567,890,123,456 grams","bold":true}]}]}]}"#
+    element_parts(table.replace("W,", "$w,").replace("A}", "$first}").replace("B}", "$second}"), "p0.0") catch { _ => "" }
+}
+
+test "the lines of a table are where it is printed, and at the fitting width nothing breaks" {
+    let wide = parts_with("300", "200", "100")
+    assert wide.starts_with(r#"{"x":[48,248,348],"y":[100,122,140,158,176,194],"amount":[248,"#)
+    let fit = j_items(load_json_tree(std.bytes.of_str(wide))?, "fit") ?? []
+    // Only the word that makes the column so wide breaks when it is a little smaller. The amount fits into its column.
+    let close = parts_with("300", fit[0].to_text(), fit[1].to_text())
+    assert close.contains(r#""y":[100,122,140,158,176,194]"#)
+    assert !parts_with("300", "90", "100").contains(r#""y":[100,122,140,"#)
+    // A cell over two columns makes no column wider, bold words do, and a footer line with cells has no amount.
+    let cells = r#"{"version":1,"kind":"document","pages":[{"elements":[{"type":"table","x":0,"y":0,"w":90,"header":false,"cell_padding":0,"columns":[{"label":"A"},{"label":"B"}],"rows":[[{"text":"a very long text over both","span":2}],["i",{"runs":[{"text":"m"},{"text":"m","bold":true}]}]],"footer":[{"cells":["","mm"]}]}]}]}"#
+    assert (element_parts(cells, "p0.0") catch { _ => "" }).contains(r#""amount":[null],"fit":[2,15.5]"#)
+}

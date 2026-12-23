@@ -1,0 +1,185 @@
+namespace bloodmark
+
+/// One thing that is wrong. `path` is like `pages[0].elements[2].fill` and is empty for the whole file.
+/// `at` is a place in the JSON text, for when the text is broken and has no paths.
+pub struct Problem {
+    pub error: bool
+    pub code: str
+    pub in_data: bool = false
+    pub path: str
+    pub message: str
+    pub hint: str
+    pub at: Option<u64> = .None
+    /// Tells two problems at one path apart.
+    pub spot: str = ""
+    /// Inside a `repeat`: the first and the last item with this problem, and how many more there are after the first.
+    pub item: str = ""
+    pub last_item: str = ""
+    pub more: u64 = 0
+    /// The length of the list, as long as every item gives the same message.
+    pub all: u64 = 0
+}
+
+pub struct Report {
+    pub problems: Vec<Problem>
+    pub errors: u64
+    pub warnings: u64
+}
+
+pub const MAX_PROBLEMS: u64 = 50
+
+pub fn Report.new() -> Report { Report { problems: [], errors: 0, warnings: 0 } }
+
+/// Stands in a path before the number of an item of a `repeat` and the length of its list, like `elements[2]` and then `3/9`.
+pub const ITEM_MARK: str = "\u{1}"
+
+/// Takes the items out of a path. Returns the path as the template has it, the item in words and the length of the list.
+priv fn split_items(path: str) -> (str, str, u64) {
+    let parts = path.split(ITEM_MARK)
+    let clean = parts[0].clone()
+    let item = ""
+    let all: u64 = 0
+    for i in 1..parts.len() {
+        let part = parts[i]
+        let slash = part.find("/") ?? 0
+        let end = part.find(".") ?? part.len()
+        item = if item.is_empty() { "item ${part[..slash]}" } else { "item ${part[..slash]} of $item" }
+        all = if parts.len() == 2 { std.num.parse_u64(part[slash + 1..end]) ?? 0 } else { 0 }
+        clean.push(part[end..])
+    }
+    (clean, item, all)
+}
+
+/// The message with the items of a `repeat` that have the problem. When it is the same for all of them, the items say nothing.
+pub fn Problem.text(p: Problem) -> str {
+    if p.item.is_empty() || p.more + 1 == p.all { return p.message.clone() }
+    let others = if p.more == 0 { "" } else { " and in ${p.more} more ${if p.more == 1 { "item" } else { "items" }}" }
+    "${p.message[..p.message.len() - 1]} in ${p.item}$others."
+}
+
+/// Adds a problem once. In a `repeat` it counts the items that have it.
+/// After 50 only an error still gets in, in the place of a warning.
+pub fn Report.add(mut r: Report, move p: Problem) {
+    let (path, item, all) = split_items(p.path)
+    for i in 0..r.problems.len() {
+        let q = r.problems[i]
+        if q.code != p.code || q.in_data != p.in_data || q.path != path || q.spot != p.spot { continue }
+        let (same, again) = (q.message == p.message, q.last_item == item)
+        if !same { r.problems[i].all = 0 }
+        if !again { r.problems[i].more += 1; r.problems[i].last_item = item }
+        return
+    }
+    if p.error { r.errors += 1 } else { r.warnings += 1 }
+    if r.problems.len() >= MAX_PROBLEMS {
+        let .Some(i) = r.problems.find_index({ q => !q.error }) else { return }
+        if !p.error { return }
+        let _ = r.problems.try_remove(i)
+    }
+    r.problems.push(Problem { path, last_item: item.clone(), item, all, ..p })
+}
+
+/// A key has one value at a time, so a wrong value is the same problem for every item of a `repeat`. Other problems differ by their words.
+priv fn spot_of(code: str, message: str) -> str { if code == "bad_type" || code == "bad_value" || code == "off_page" { "" } else { message.clone() } }
+
+pub fn Report.error(mut r: Report, code: str, path: str, move message: str, move hint: str) {
+    r.add(Problem { error: true, code: code.clone(), path: path.clone(), spot: spot_of(code, message), message, hint })
+}
+
+pub fn Report.warn(mut r: Report, code: str, path: str, move message: str, move hint: str) {
+    r.add(Problem { error: false, code: code.clone(), path: path.clone(), spot: spot_of(code, message), message, hint })
+}
+
+/// The part of `path` after `key`, or nothing when the path does not go through `key`.
+priv fn after_key(path: str, key: str) -> Option<str> {
+    if key.is_empty() || !path.starts_with(key) { return .None }
+    let rest = path[key.len()..]
+    if rest.is_empty() || rest.starts_with("[") { return .Some(rest.clone()) }
+    if rest.starts_with(".") { .Some(rest[1..].clone()) } else { .None }
+}
+
+/// Moves `p` to the deepest part of `path` that the text has and returns where its value starts.
+priv fn walk_to(mut p: std.json.Pull, path: str) -> u64 fails { std.json.Bad } {
+    let kind = p.peek_kind()?
+    let here = p.offset()
+    if path.is_empty() { return here }
+    if kind is .Object {
+        p.enter_object()?
+        while true {
+            let key = if p.next_field_key()? is .Some(raw) { std.json.key_str(raw)? } else { break }
+            if after_key(path, key) is .Some(rest) { return walk_to(mut p, rest)? }
+            p.skip_value()?
+        }
+    } else if kind is .Array && path.starts_with("[") {
+        let close = path.find("]") ?? 0
+        let want = std.num.parse_u64(path[1..std.num.max(close, 1)]) ?? 0
+        let rest = path[close + 1..]
+        p.enter_array()?
+        let i: u64 = 0
+        while p.next_elem_kind()? is .Some(_) {
+            if i == want { return walk_to(mut p, if rest.starts_with(".") { rest[1..].clone() } else { rest.clone() })? }
+            p.skip_value()?
+            i += 1
+        }
+    }
+    here
+}
+
+/// Line and column of a problem in the given JSON text. Both start at 1, columns count like JavaScript does.
+pub fn line_column(text: [u8], p: Problem) -> Option<(u64, u64)> {
+    if text.is_empty() { return .None }
+    let at = p.at ?? {
+        let pull = std.json.Pull.new(text)
+        walk_to(mut pull, p.path) catch { std.json.Bad { .. } => return .None }
+    }
+    while at < text.len() && (text[at] == ' ' || text[at] == '\n' || text[at] == '\r' || text[at] == '\t' || text[at] == ':') && p.at is .None { at += 1 }
+    let line: u64 = 1
+    let column: u64 = 1
+    for i in 0..std.num.min(at, text.len()) {
+        let b = text[i]
+        // A character counts at its first byte, and twice when JavaScript stores it as two.
+        if b == '\n' { line += 1; column = 1 } else if b < 128 || b >= 192 { column += if b >= 240 { 2 } else { 1 } }
+    }
+    .Some((line, column))
+}
+
+/// A problem with its place in the text. `line` 0 means unknown.
+@derive(Copy)
+pub struct Placed { pub index: u64, pub line: u64, pub column: u64, pub order: u64 }
+
+/// The problems with their places: errors first, then in the order of the text, the template before the data.
+pub fn Report.placed(r: Report, template: [u8], data: [u8]) -> Vec<Placed> {
+    let list: Vec<Placed> = []
+    for i in 0..r.problems.len() {
+        let p = r.problems[i]
+        let (line, column) = line_column(if p.in_data { data } else { template }, p) ?? (0, 0)
+        let rank: u64 = (if p.error { 0 } else { 2 }) + (if p.in_data { 1 } else { 0 })
+        list.push(Placed { index: i, line, column, order: (rank << 60) + (std.num.min(line, 0xffffffff) << 28) + std.num.min(column, 0xfffffff) })
+    }
+    list.sort_by_key({ x => x.order })
+    list
+}
+
+priv fn push_field(mut out: std.bytes.Bytes, name: str, value: str) {
+    out.push_str(",\"$name\":")
+    std.json.push_str(mut out, value)
+}
+
+/// The problems as a JSON list, the same shape everywhere.
+pub fn Report.push_json(r: Report, mut out: std.bytes.Bytes, template: [u8], data: [u8]) {
+    out.push_byte('[')
+    let first = true
+    for at in r.placed(template, data) {
+        let p = r.problems[at.index]
+        if !first { out.push_byte(',') }
+        first = false
+        out.push_str(if p.error { "{\"level\":\"error\"" } else { "{\"level\":\"warning\"" })
+        push_field(mut out, "code", p.code)
+        push_field(mut out, "in", if p.in_data { "data" } else { "template" })
+        push_field(mut out, "path", p.path)
+        if at.line > 0 { out.push_str(",\"line\":${at.line},\"column\":${at.column}") }
+        push_field(mut out, "message", p.text())
+        push_field(mut out, "hint", p.hint)
+        out.push_byte('}')
+    }
+    out.push_byte(']')
+}

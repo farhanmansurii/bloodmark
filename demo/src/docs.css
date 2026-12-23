@@ -1,0 +1,69 @@
+/* The documents: one sheet to read, on the same desk as the playground. */
+html { scroll-padding-top: 84px; }
+body { margin: 0; }
+
+.docs-bar {
+  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; height: 52px;
+  padding: 0 max(12px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); background: var(--desk);
+}
+.docs-home { display: flex; align-items: center; gap: 9px; color: var(--ink); font-size: 15px; font-weight: 600; letter-spacing: -0.01em; text-decoration: none; }
+.docs-bar nav { display: flex; gap: 2px; margin-left: 12px; }
+.docs-open { margin-left: auto; }
+
+.docs { display: grid; grid-template-columns: 200px minmax(0, 910px); justify-content: center; gap: 32px; padding: 8px 16px 64px; }
+.docs-list { position: sticky; top: 76px; align-self: start; display: grid; }
+.docs-list a {
+  padding: 6px 10px; border-radius: var(--r-s); color: var(--ink-2); text-decoration: none; touch-action: manipulation;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+.docs-list a[aria-current] { color: var(--ink); font-weight: 500; }
+@media (hover: hover) and (pointer: fine) {
+  .docs-list a:hover { color: var(--ink); background: var(--hover); }
+}
+
+.docs article {
+  --side: clamp(20px, 7vw, 72px);
+  position: relative; padding: 48px var(--side) 72px; border-radius: var(--r-l); background: var(--sheet); box-shadow: var(--inset);
+  font-size: 15px; line-height: 25px; overflow-wrap: break-word;
+}
+.docs article > * + * { margin-top: 16px; }
+.docs h1 { font-size: 28px; line-height: 34px; letter-spacing: -0.022em; }
+.docs article > h2 { margin-top: 52px; font-size: 20px; line-height: 26px; letter-spacing: -0.015em; }
+.docs article > h3 { margin-top: 32px; }
+.docs h2 + *, .docs h3 + * { margin-top: 12px !important; }
+.docs-lead { color: var(--ink-2); max-width: 56ch; }
+.docs p { max-width: 68ch; }
+.docs strong { font-weight: 600; }
+
+.docs ul, .docs ol { padding-left: 22px; }
+.docs ul { list-style: disc; }
+.docs ol { list-style: decimal; }
+.docs li::marker { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.docs li + li { margin-top: 10px; }
+.docs li > * + * { margin-top: 10px; }
+
+.docs code { font: 13px/20px var(--mono); }
+.docs :is(p, li) > code { padding: 1px 4px; border-radius: 4px; background: var(--well); overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+
+.docs-code { display: grid; grid-template-columns: minmax(0, 1fr) auto; border-radius: var(--r-m); background: var(--well); box-shadow: inset 0 0 0 1px var(--rule); }
+.docs-code pre { margin: 0; padding: 14px 0 14px 16px; overflow-x: auto; overscroll-behavior-x: contain; border-radius: inherit; tab-size: 2; }
+.docs-code .bm-btn { margin: 7px; color: var(--ink-2); }
+
+.docs-table { overflow-x: auto; overscroll-behavior-x: contain; }
+.docs table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 21px; }
+.docs th { padding: 0 16px 8px 0; text-align: left; font-weight: 500; color: var(--ink-2); white-space: nowrap; }
+.docs td { min-width: 120px; padding: 9px 16px 9px 0; vertical-align: top; border-top: 1px solid var(--rule); }
+.docs td:last-child, .docs th:last-child { padding-right: 0; }
+
+.docs-actions { position: absolute; top: 49px; right: var(--side); display: flex; gap: 4px; }
+
+@media (max-width: 1000px) {
+  .docs { grid-template-columns: minmax(0, 910px); padding: 4px 8px 40px; }
+  .docs-list { display: none; }
+}
+@media (max-width: 640px) {
+  .docs-bar nav { margin-left: auto; }
+  .docs-open, .docs-home span { display: none; }
+  .docs article { padding-top: 28px; }
+  .docs-actions { position: static; flex-direction: row-reverse; justify-content: flex-end; margin-bottom: 24px; }
+}

@@ -1,31 +1,18 @@
-/** Theme tokens applied as CSS variables on the editor root. */
+/** Colours that an app can change. Everything else comes from the tokens in `ui/ui.css`. */
+
+import type { CSSProperties } from "react";
 
 export type EditorTheme = {
+  /** Text, icons and the main button. */
   ink?: string;
-  paper?: string;
   desk?: string;
-  accent?: string;
   panel?: string;
+  /** Selection, focus and guides. */
+  accent?: string;
   line?: string;
 };
 
-export const defaultTheme: Required<EditorTheme> = {
-  ink: "#1c1917",
-  paper: "#f7f4ee",
-  desk: "#e7e1d6",
-  accent: "#0f6e56",
-  panel: "#faf8f4",
-  line: "#d6d0c6",
-};
+const NAMES: Record<keyof EditorTheme, string> = { ink: "--ink", desk: "--desk", panel: "--sheet", accent: "--blue", line: "--rule" };
 
-export function themeVars(theme: EditorTheme = {}): Record<string, string> {
-  const next = { ...defaultTheme, ...theme };
-  return {
-    "--ink": next.ink,
-    "--paper": next.paper,
-    "--desk": next.desk,
-    "--accent": next.accent,
-    "--panel": next.panel,
-    "--line": next.line,
-  };
-}
+export const themeVars = (theme: EditorTheme = {}): CSSProperties =>
+  Object.fromEntries(Object.entries(theme).filter(([, value]) => value).map(([key, value]) => [NAMES[key as keyof EditorTheme], value]));

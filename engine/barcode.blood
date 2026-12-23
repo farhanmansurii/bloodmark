@@ -1,0 +1,253 @@
+namespace bloodmark
+
+// Bar codes, and what a QR code and a bar code have in common: reading, drawing and the warning for one that is too small.
+
+/// The signs of Code 128: how many modules wide each bar and gap is, a bar first. The last one ends the code.
+priv const SIGNS: [str; 107] = [
+    "212222", "222122", "222221", "121223", "121322", "131222", "122213", "122312", "132212", "221213", "221312", "231212", "112232", "122132", "122231", "113222",
+    "123122", "123221", "223211", "221132", "221231", "213212", "223112", "312131", "311222", "321122", "321221", "312212", "322112", "322211", "212123", "212321",
+    "232121", "111323", "131123", "131321", "112313", "132113", "132311", "211313", "231113", "231311", "112133", "112331", "132131", "113123", "113321", "133121",
+    "313121", "211331", "231131", "213113", "213311", "213131", "311123", "311321", "331121", "312113", "312311", "332111", "314111", "221411", "431111", "111224",
+    "111422", "121124", "121421", "141122", "141221", "112214", "112412", "122114", "122411", "142112", "142211", "241211", "221114", "413111", "241112", "134111",
+    "111242", "121142", "121241", "114212", "124112", "124211", "411212", "421112", "421211", "212141", "214121", "412121", "111143", "111341", "131141", "114113",
+    "114311", "411113", "411311", "113141", "114131", "311141", "411131", "211412", "211214", "211232", "2331112",
+]
+/// The digits of an EAN, a gap first. The right half has the same digits with a bar first.
+priv const DIGITS: [str; 10] = ["3211", "2221", "2122", "1411", "1132", "1231", "1114", "1312", "1213", "3112"]
+/// The first digit of an EAN-13 has no bars of its own. It says which of the next six digits are written backwards (1).
+priv const FIRST_DIGIT: [str; 10] = ["000000", "001011", "001101", "001110", "010011", "011001", "011100", "010101", "010110", "011010"]
+
+priv const NEVER: u64 = 1 << 32
+
+/// The letters of Code 128 come from three sets: 0 has capitals and control signs, 1 has all common letters, 2 has two digits in one sign.
+/// This is what the letters at `i` cost in one of them: a sign for them and `rest` for all after them.
+priv fn sign_cost(text: [u8], i: u64, set: u64, rest: [u64]) -> u64 {
+    let good = match set { 0 => text[i] < 96, 1 => text[i] >= 32, _ => is_digit(text[i]) && i + 1 < text.len() && is_digit(text[i + 1]) }
+    if good { 1 + rest[(i + 1 + set / 2) * 3 + set] } else { NEVER }
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// The number of a sign for the letters at `i`.
+priv fn sign_of(text: [u8], i: u64, set: u64) -> u64 {
+    let c = text[i].to_u64()
+    if set == 2 { (c - '0') * 10 + text[i + 1].to_u64() - '0' } else if c < 32 { c + 64 } else { c - 32 }
+}
+
+/// The signs of a Code 128 for an ASCII text, as few as possible, with the start, the check sign and the end.
+priv fn code128_signs(text: [u8]) -> Vec<u64> {
+    // For each place and set: how many signs the rest of the text needs.
+    let rest: Vec<u64> = [0 for _ in 0..(text.len() + 2) * 3]
+    for back in 0..text.len() {
+        let i = text.len() - 1 - back
+        for set in 0..3u64 {
+            let least = sign_cost(text, i, set, rest)
+            for other in 0..3u64 { least = std.num.min(least, sign_cost(text, i, other, rest) + 1) }
+            // A shift takes one letter from the other set and stays.
+            if set < 2 && sign_cost(text, i, 1 - set, rest) < NEVER { least = std.num.min(least, 2 + rest[(i + 1) * 3 + set]) }
+            rest[i * 3 + set] = least
+        }
+    }
+    let set: u64 = 1
+    for other in [2u64, 0] { if rest[other] < rest[set] { set = other } }
+    let out: Vec<u64> = [103 + set]
+    let i: u64 = 0
+    while i < text.len() {
+        let left = rest[i * 3 + set]
+        if sign_cost(text, i, set, rest) == left { out.push(sign_of(text, i, set)); i += 1 + set / 2; continue }
+        if set < 2 && sign_cost(text, i, 1 - set, rest) < NEVER && 2 + rest[(i + 1) * 3 + set] == left { out.push(98); out.push(sign_of(text, i, 1 - set)); i += 1; continue }
+        for other in 0..3u64 { if other != set && sign_cost(text, i, other, rest) + 1 == left { set = other; break } }
+        out.push(101 - set)
+    }
+    let sum = out[0]
+    for k in 1..out.len() { sum += k * out[k] }
+    out.push(sum % 103)
+    out.push(106)
+    out
+}
+
+/// The last digit of an EAN, worked out from all others.
+priv fn check_digit(digits: [u8]) -> u64 {
+    let sum: u64 = 0
+    for i in 0..digits.len() { sum += (digits[digits.len() - 1 - i] - '0').to_u64() * if i % 2 == 0 { 3 } else { 1 } }
+    (10 - sum % 10) % 10
+}
+
+/// The widths of the bars and the gaps between them, in modules. The first one is a bar.
+priv fn bar_widths(kind: CodeKind, text: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if kind is .Code128 {
+        for sign in code128_signs(text) { for b in std.bytes.of_str(SIGNS[sign]) { out.push((b - '0').to_u64()) } }
+        return out
+    }
+    let first = text.len() - text.len() / 2 * 2
+    let half = first + text.len() / 2
+    let backwards = if first == 1 { FIRST_DIGIT[(text.byte(0) - '0').to_u64()] } else { "000000" }
+    for _ in 0..3 { out.push(1) }
+    for i in first..text.len() {
+        if i == half { for _ in 0..5 { out.push(1) } }
+        let digit = DIGITS[(text.byte(i) - '0').to_u64()]
+        for k in 0..4 { out.push((digit.byte(if i < half && backwards.byte(i - first) == '1' { 3 - k } else { k }) - '0').to_u64()) }
+    }
+    for _ in 0..3 { out.push(1) }
+    out
+}
+
+/// How a message calls a code: with its id when it has one.
+priv fn code_name(kind: CodeKind, id: str) -> str {
+    let name = if kind is .Qr { "The QR code" } else { "The bar code" }
+    if id.is_empty() { name } else { "$name \"$id\"" }
+}
+
+/// All digits of an EAN with `count` of them. The last one can be left out. Nothing comes back after a problem.
+priv fn ean_digits(text: str, count: u64, name: str, at: str, mut r: Report) -> str {
+    for c in text.chars() {
+        if c >= '0' && c <= '9' { continue }
+        let sign = ""
+        sign.push_char(c)
+        r.error("bad_value", at, "$name cannot hold \"$sign\".", "An EAN has only digits. For letters use \"kind\": \"code128\".")
+        return ""
+    }
+    if text.len() != count && text.len() != count - 1 {
+        r.error("bad_value", at, "An EAN-$count has $count digits, but this text has ${text.len()}.", "Write all $count. The last one can be left out, then it is worked out.")
+        return ""
+    }
+    let out = "${text[..count - 1]}${check_digit(text[..count - 1])}"
+    if text.len() == count && text != out {
+        r.error("bad_value", at, "The last digit of $text does not fit the others.", "Write $out, or look for a wrong digit in the rest.")
+        return ""
+    }
+    out
+}
+
+/// How many modules a text needs from the left to the right. 0 is a text that cannot become a code, its problem is then in the report.
+priv fn modules_of(kind: CodeKind, text: str, level: u64, name: str, at: str, mut r: Report) -> u64 {
+    if kind is .Ean8 { return 67 }
+    if kind is .Ean13 { return 95 }
+    if kind is .Qr {
+        if qr_version(text, level) is .Some(version) { return 17 + 4 * version }
+        let (all, fit) = count_letters(text, level)
+        r.error("bad_value", at, "$name has $all letters, $fit is the most.", if level > 0 && qr_version(text, 0) is .Some(_) { "Write \"level\": \"L\", or shorten the text." } else { "Shorten the text, or use the address of a page that has it." })
+        return 0
+    }
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) > 127 {
+            r.error("bad_value", at, "$name cannot hold \"${text[i..after_letter(text, i)]}\".", "Code 128 has only the letters A to Z, digits and common signs. A \"qr\" holds every letter.")
+            return 0
+        }
+        i += 1
+    }
+    code128_signs(text).len() * 11 + 2
+}
+
+/// Reads a QR code or a bar code.
+priv fn read_code(el: JVal, path: str, mut r: Report) -> Shape {
+    let qr = j_text(el, "type") == "qr"
+    let kind: CodeKind = if qr { .Qr } else { match choice(el, "kind", ["code128", "ean13", "ean8"], path, mut r) { .Some(1) => .Ean13, .Some(2) => .Ean8, _ => .Code128 } }
+    let level = if qr { choice(el, "level", ["L", "M", "Q", "H"], path, mut r) ?? 1 } else { 0 }
+    let label = !qr && flag(el, "label", false, path, mut r)
+    let quiet = num(el, "quiet", 0.0, path, mut r)
+    if quiet < 0.0 { r.error("bad_value", "$path.quiet", "\"quiet\" cannot be less than 0.", "It counts the empty modules around the code. A common number is 4."); quiet = 0.0 }
+    let w = need(el, "w", path, mut r)
+    let name = code_name(kind, j_text(el, "id"))
+    let at = "$path.text"
+    require(el, "text", "Add \"text\", what a reader finds in the code.", path, mut r)
+    let text = word(el, "text", path, mut r)
+    let across: u64 = 0
+    if !text.is_empty() {
+        if kind is .Ean13 | .Ean8 { text = ean_digits(text, if kind is .Ean13 { 13 } else { 8 }, name, at, mut r) }
+        if !text.is_empty() { across = modules_of(kind, text, level, name, at, mut r) }
+    } else if j_view(el, "text") is .Some(.Str(_)) {
+        r.add(Problem { error: false, code: "bad_value", path: at, spot: "empty", message: "$name has no text, so nothing is printed.", hint: "Put the code into an \"if\" when its text can be empty." })
+    }
+    .Code(CodeEl {
+        x: need(el, "x", path, mut r),
+        y: need(el, "y", path, mut r),
+        w,
+        h: if qr { num(el, "h", w, path, mut r) } else { need(el, "h", path, mut r) },
+        kind,
+        text,
+        level,
+        label,
+        quiet,
+        // The first digit of an EAN-13 stands before the bars.
+        lead: if label && kind is .Ean13 { 11 } else { 0 },
+        across,
+        color: paint(el, "color", .Solid(Color.black()), path, mut r),
+        fill: paint(el, "fill", .None, path, mut r),
+    })
+}
+
+/// The width of one module, in the points of the element.
+priv fn CodeEl.module(c: CodeEl) -> f64 { (if c.kind is .Qr { std.f64.min(c.w, c.h) } else { c.w }) / c.modules() }
+
+/// How many modules share the width, with the empty edge.
+priv fn CodeEl.modules(c: CodeEl) -> f64 { (c.lead + c.across).to_f64() + 2.0 * c.quiet }
+
+priv fn emit_shape(mut dl: DisplayList, path: Vec<PathCmd>, paint: Paint, pen: Pen) {
+    emit_painted_path(mut dl, transform_path(path, pen.m, pen.page_h), paint.clone(), Stroke.none(), .Nonzero, pen.opacity, pen.opacity, pen.m, pen.page_h)
+}
+
+pub fn emit_code(mut dl: DisplayList, c: CodeEl, pen: Pen, faces: Vec<Face>) {
+    let step = c.module()
+    if c.across == 0 || step <= 0.0 || c.h <= 0.0 { return }
+    emit_shape(mut dl, rect_path(c.x, c.y, c.w, c.h), c.fill, pen)
+    if c.kind is .Qr {
+        let side = step * c.across.to_f64()
+        return emit_shape(mut dl, outline_of(qr_grid(c.text, (c.across - 17) / 4, c.level), c.x + (c.w - side) / 2.0, c.y + (c.h - side) / 2.0, step), c.color, pen)
+    }
+    let left = c.x + (c.quiet + c.lead.to_f64()) * step
+    let words = printable(c.text)
+    // A digit of an EAN has 7 modules for itself. The words share the height with the bars.
+    let size = std.f64.min(step * 10.5, c.h / 4.0)
+    if c.kind is .Code128 { size = std.f64.min(size, c.across.to_f64() * step / text_width(words, Font {}, 1.0, faces)) }
+    let base = c.y + c.h - if c.kind is .Code128 { size * LETTER_DEEP } else { 0.0 }
+    let end = if c.label { base - size * (LETTER_TOP + 0.12) } else { c.y + c.h }
+    let path: Vec<PathCmd> = []
+    let widths = bar_widths(c.kind, c.text)
+    let at: u64 = 0
+    for i in 0..widths.len() {
+        // The bars at both ends and in the middle of an EAN go down between its digits.
+        let long = c.label && !(c.kind is .Code128) && (i < 3 || i + 3 >= widths.len() || (i + 2 >= widths.len() / 2 && i <= widths.len() / 2 + 2))
+        if i % 2 == 0 { path.append_move(rect_path(left + at.to_f64() * step, c.y, widths[i].to_f64() * step, (if long { (end + base) / 2.0 } else { end }) - c.y)) }
+        at += widths[i]
+    }
+    emit_shape(mut dl, path, c.color, pen)
+    if !c.label { return }
+    let ink = paint_color(c.color)
+    if c.kind is .Code128 { return emit_text(mut dl, words, Font {}, size, ink, false, left + at.to_f64() * step / 2.0, .Center, base, pen, faces) }
+    // Each digit stands in the middle of its bars.
+    let half = words.len() / 2
+    for i in 0..words.len() {
+        let k = i.to_f64() - (words.len() % 2).to_f64()
+        let middle = if k < 0.0 { -7.5 } else { 6.5 + k * 7.0 + if k >= half.to_f64() { 5.0 } else { 0.0 } }
+        emit_text(mut dl, words[i..i + 1], Font {}, size, ink, false, left + middle * step, .Center, base, pen, faces)
+    }
+}
+
+/// A scanner needs modules of 0.25 mm.
+priv const LEAST_MODULE: f64 = 0.7086614173228346
+
+/// Warns about codes that are printed too small to be read.
+priv fn warn_small_codes(els: Vec<Element>, parent: Matrix, mut r: Report) {
+    for el in els {
+        let m = parent.mul(el.style.transform)
+        match el.shape {
+            .Group(children) => warn_small_codes(children, m, mut r),
+            .Code(c) => {
+                let qr = c.kind is .Qr
+                let scale = if qr { std.f64.min(std.f64.hypot(m.a, m.b), std.f64.hypot(m.c, m.d)) } else { std.f64.hypot(m.a, m.b) }
+                let thin = std.f64.max(c.module() * scale, 0.0)
+                // Turning rounds a little.
+                if c.across == 0 || scale == 0.0 || thin >= LEAST_MODULE - 0.000001 { continue }
+                let mm = JVal.Num(std.f64.floor(thin / LEAST_MODULE * 25.0) / 100.0).to_text()
+                let need = whole(std.f64.ceil(LEAST_MODULE * c.modules() / scale))
+                let message = "${code_name(c.kind, el.style.id)} is too small: ${if qr { "its squares are" } else { "its thinnest bar is" }} $mm mm wide, and scanners may fail to read less than 0.25 mm."
+                let hint = if qr { "Make it $need points wide and high, or shorten its text." } else if c.kind is .Code128 { "Set \"w\" to $need or more, or shorten its text." } else { "Set \"w\" to $need or more." }
+                r.add(Problem { error: false, code: "bad_value", path: "${el.style.path}.w", spot: "small", message, hint })
+            },
+            _ => (),
+        }
+    }
+}

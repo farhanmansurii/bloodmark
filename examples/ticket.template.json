@@ -1,0 +1,150 @@
+{
+  "version": 1,
+  "kind": "template",
+  "pages": [
+    {
+      "size": [595.28, 226.77],
+      "margins": 12,
+      "elements": [
+        { "type": "rect", "id": "ground", "x": 0, "y": 0, "w": 425, "h": 226.77, "fill": "#ff5a1f" },
+        {
+          "type": "text",
+          "font": "Helvetica-Bold",
+          "color": "#000000",
+          "id": "line",
+          "x": 20,
+          "y": 20,
+          "text": "{{line}} for {{passengers}}",
+          "font_size": 10
+        },
+        {
+          "type": "text",
+          "font": "Helvetica-Bold",
+          "color": "#000000",
+          "id": "date",
+          "x": 255,
+          "y": 20,
+          "max_width": 150,
+          "align": "right",
+          "text": "{{date}}",
+          "font_size": 10
+        },
+        {
+          "type": "repeat",
+          "each": "[from, to]",
+          "as": "stop",
+          "elements": [
+            {
+              "type": "text",
+              "font": "Helvetica-Bold",
+              "color": "#000000",
+              "id": "place",
+              "x": 17,
+              "y": "{{44 + index * 53 + 0.718 * (58 - min(58, 580 / max(len(from.place), len(to.place))))}}",
+              "text": "{{stop.place}}",
+              "font_size": "{{min(58, 580 / max(len(from.place), len(to.place)))}}",
+              "letter_spacing": "{{-0.038 * min(58, 580 / max(len(from.place), len(to.place)))}}"
+            },
+            {
+              "type": "text",
+              "font": "Helvetica",
+              "color": "#000000",
+              "id": "note",
+              "x": 315,
+              "y": "{{44 + index * 53}}",
+              "max_width": 90,
+              "align": "right",
+              "text": "{{stop.note}}",
+              "font_size": 10
+            },
+            {
+              "type": "text",
+              "font": "Helvetica",
+              "color": "#000000",
+              "id": "time",
+              "x": 315,
+              "y": "{{64.1 + index * 53}}",
+              "max_width": 90,
+              "align": "right",
+              "text": "{{stop.time}}",
+              "font_size": 30,
+              "letter_spacing": -0.8
+            }
+          ]
+        },
+        {
+          "type": "repeat",
+          "each": "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]",
+          "as": "ten",
+          "elements": [
+            {
+              "type": "repeat",
+              "each": "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]",
+              "as": "one",
+              "elements": [
+                {
+                  "type": "repeat",
+                  "each": "ten * 10 + one < minutes ? [(ten * 10 + one) % 15 / 15] : []",
+                  "as": "p",
+                  "elements": [
+                    {
+                      "type": "rect",
+                      "id": "minute",
+                      "x": "{{(ten * 10 + one + 0.2) * 425 / minutes}}",
+                      "y": "{{175 - (p < 0.5 ? p * (0.5 - p) : (p - 0.5) * (p - 1)) * 208}}",
+                      "w": "{{0.6 * 425 / minutes}}",
+                      "h": 90,
+                      "fill": "#ffffff"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "line",
+          "id": "tear",
+          "x1": 425,
+          "y1": 0,
+          "x2": 425,
+          "y2": 226.77,
+          "stroke": "#ffffff",
+          "stroke_width": 3.4,
+          "dash": [0, 7],
+          "line_cap": "round"
+        },
+        {
+          "type": "text",
+          "font": "Helvetica-Bold",
+          "color": "#000000",
+          "id": "number",
+          "x": 445,
+          "y": 20,
+          "text": "Ticket {{number}}",
+          "font_size": 10
+        },
+        {
+          "type": "text",
+          "font": "Helvetica",
+          "color": "#000000",
+          "id": "trip",
+          "x": 445,
+          "y": 33.5,
+          "text": "{{from.place}} to {{to.place}}\n{{date}}",
+          "font_size": 10,
+          "line_height": 1.35
+        },
+        {
+          "type": "qr",
+          "id": "code",
+          "x": 445,
+          "y": 76.49,
+          "w": 130.28,
+          "text": "https://harbour.example/ticket/{{number}}",
+          "color": "#000000"
+        }
+      ]
+    }
+  ]
+}

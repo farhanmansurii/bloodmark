@@ -1,0 +1,68 @@
+/* The code view. The text field is transparent and lies under a drawing of the same text, so both need the same type. */
+.pg-code { --line: 20px; --pad: 10px; flex: 1; min-height: 0; display: flex; flex-direction: column; isolation: isolate; }
+.pg-code-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.pg-code-sheet {
+  display: grid; grid-template-columns: calc(var(--digits) * 1ch + var(--side) + 10px) minmax(0, 1fr); min-height: 100%;
+  width: max(100%, calc((var(--digits) + var(--widest)) * 1ch + 40px));
+  font: 12px/var(--line) var(--mono); font-variant-ligatures: none; tab-size: 2;
+}
+.pg-code-gutter { position: sticky; left: 0; z-index: 2; padding-top: var(--pad); background: var(--sheet); overflow: clip; }
+.pg-code-gutter > div > * {
+  position: relative; display: block; width: 100%; height: var(--line); padding: 0 10px 0 0; border: 0; background: none;
+  font: inherit; text-align: right; color: var(--ink-3); cursor: default; user-select: none;
+}
+.pg-code-gutter [data-now] { color: var(--ink); }
+.pg-code-gutter button[data-level] { font-weight: 600; color: var(--amber); }
+.pg-code-gutter button[data-level="error"] { color: var(--blood); }
+.pg-code-gutter button::before { content: ""; position: absolute; left: 7px; top: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.pg-code-gutter button::after { content: ""; position: absolute; inset: 1px 5px 1px 2px; border-radius: var(--r-s); }
+.pg-code-gutter button:focus-visible { outline: none; }
+.pg-code-gutter button:focus-visible::after { outline: 2px solid var(--blue); }
+@media (hover: hover) and (pointer: fine) { .pg-code-gutter button:hover::after { background: var(--hover); } }
+
+.pg-code-text { position: relative; min-height: calc(var(--line) * (var(--lines) + 1) + var(--pad) * 2); }
+.pg-code textarea {
+  position: absolute; inset: 0; width: 100%; height: 100%; padding: var(--pad) 0 var(--pad) 5px; border: 0; outline: none; resize: none; overflow: hidden;
+  font: inherit; font-variant-ligatures: inherit; tab-size: inherit; white-space: pre; background: none; color: transparent; caret-color: var(--ink);
+}
+.pg-code textarea::selection { color: transparent; background: color-mix(in oklab, var(--blue), transparent 72%); }
+/* The part that belongs to the selection, and the line with the caret. Both go from edge to edge, like a row of the form. */
+.pg-code-lit { position: absolute; inset-inline: 0; background: var(--blue-tint); box-shadow: 0 -1px 0 var(--blue), 0 1px 0 var(--blue); pointer-events: none; }
+.pg-code-now { position: absolute; inset-inline: 0; height: var(--line); background: var(--hover); pointer-events: none; }
+.pg-code-drawn { position: absolute; top: var(--pad); left: 5px; white-space: pre; pointer-events: none; color: color-mix(in oklab, var(--ink-2), var(--ink-3)); }
+.pg-code-drawn > div { height: var(--line); }
+.pg-code-drawn [data-is="key"] { color: var(--ink-2); }
+.pg-code-drawn [data-is="text"], .pg-code-drawn [data-is="number"] { color: var(--ink); }
+.pg-code-drawn [data-is="number"] { font-weight: 500; }
+.pg-code-drawn mark { background: none; color: var(--blue); }
+@media (pointer: coarse) {
+  .pg-code { --line: 26px; }
+  .pg-code-sheet { font-size: 16px; }
+}
+@media (forced-colors: active) {
+  .pg-code textarea { color: CanvasText; }
+  .pg-code-drawn { display: none; }
+}
+
+.pg-code-foot { position: relative; z-index: 3; display: flex; align-items: center; gap: 2px; min-height: 40px; padding: 5px calc(var(--side) - 9px) 5px var(--side); box-shadow: 0 -1px 0 var(--rule); }
+.pg-code-note { flex: 1; min-width: 0; font-size: 12px; line-height: 16px; color: var(--ink-2); }
+.pg-now { display: flex; gap: 8px; white-space: nowrap; }
+.pg-now code { flex: 0 1 auto; min-width: 0; font: 12px/16px var(--mono); color: var(--blue); overflow: hidden; text-overflow: ellipsis; }
+.pg-now span { flex: 0 1 auto; min-width: 40%; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.pg-now [data-wrong] { color: var(--blood); }
+.pg-copy .bm-btn-label > span { display: grid; }
+.pg-copy .bm-btn-label > span > i { grid-area: 1 / 1; text-align: left; font-style: normal; transition: opacity 120ms ease; }
+.pg-copy .bm-btn-label > span[data-done] > i:first-child { opacity: 0; }
+
+/* What can stand between {{ and }} */
+.pg-choices[popover] {
+  position: fixed; width: min(340px, calc(100vw - 16px)); max-height: 246px; overflow: auto; overscroll-behavior: contain;
+  padding: 5px; border-radius: var(--r-m); background: var(--float); box-shadow: var(--lift);
+}
+.pg-choice { display: flex; align-items: baseline; gap: 14px; min-height: 28px; padding: 5px 8px; border-radius: var(--r-s); cursor: default; user-select: none; }
+.pg-choice[aria-selected="true"] { background: var(--hover); }
+.pg-choice b { flex: 0 1 auto; min-width: 0; font: 500 12px/18px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-choice span { flex: 1 1 0; min-width: 34%; text-align: right; color: var(--ink-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-choice[data-first-function]:not(:first-child) { margin-top: 11px; }
+.pg-choice[data-first-function]:not(:first-child)::before { content: ""; position: absolute; left: 13px; right: 13px; height: 1px; margin-top: -11px; background: var(--rule); }
+@media (pointer: coarse) { .pg-choice { min-height: var(--h); align-items: center; } }

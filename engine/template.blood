@@ -1,0 +1,1021 @@
+namespace bloodmark
+
+// Fills a template. What cannot be worked out is reported and left out, so that one run finds every problem.
+
+/// What filling knows at one place in the template: the data with the names around it.
+pub struct Fill {
+    pub ctx: expr.Context
+    /// A total could not be worked out. Its table reports that, so a formula that needs the total stays quiet.
+    pub broken_totals: bool
+    /// This part is not printed with these data and is only read for its mistakes. No formula is worked out.
+    pub blind: bool = false
+    pub inside: Inside = .Page
+    /// Why pages are left out. It is only told when no page prints at all.
+    pub no_pages: Vec<Problem> = []
+}
+
+priv const EVERY_ELEMENT: str = "type id opacity fill_opacity stroke_opacity transform matrix clip clip_rule locked selectable keep_inside min_w min_h max_w max_h"
+priv const STROKE: str = "stroke stroke_width dash dash_offset line_cap line_join stroke_linecap stroke_linejoin"
+priv const FILL: str = "fill fill_rule"
+
+/// The keys of an element or of a part of one. Filling leaves out every other key, so nothing hidden gets into a document.
+/// `repeat`, `if` and the lists of a group and a table are filled in their own way and are not here.
+priv fn keys_of(part: str) -> str {
+    match part {
+        "rect" => "x y w h width height radius radii corner_radius",
+        "ellipse" | "circle" => "x y w h width height",
+        "line" => "x1 y1 x2 y2 x y",
+        "path" => "d",
+        "polygon" => "points",
+        "star" => "cx cy r r2 points",
+        "image" => "x y w h width height src path asset data base64 fit focus crop",
+        "text" => "x y text string font font_size size color bold italic underline strike highlight position letter_spacing max_width width line_height align wrap auto_grow paragraphs markdown shrink",
+        "table" => "x y w width font bold_font font_size color header header_repeat header_height header_fill header_color row_height rule_color border cell_padding footer_align stripe column_rules radius",
+        "cell" => "text runs bold italic color fill align span",
+        "graph" => "kind x y w h min max font font_size color",
+        "qr" => "x y w h text level quiet color fill",
+        "barcode" => "x y w h text kind label quiet color fill",
+        "stack" | "row" => "type id x y w gap align fill stroke stroke_width radius padding",
+        "paragraph" => "runs text align line_height list",
+        "run" => "type text bold italic underline strike highlight position letter_spacing color size font_size font link href",
+        "mention" => "type kind id label bold italic underline strike highlight position letter_spacing color size font_size font link href",
+        "page_run" => "type bold italic underline strike highlight position letter_spacing color size font_size font link href",
+        "linear" => "type x1 y1 x2 y2 stops",
+        "radial" => "type cx cy r fx fy stops",
+        "stop" => "offset color",
+        "transform" => "rotate scale scale_x scale_y translate translate_x translate_y origin_x origin_y",
+        "clip_rect" => "type x y w h width height radius",
+        "clip_ellipse" => "type x y w h width height",
+        "clip_path" => "type d",
+        "crop" => "x y w h",
+        "margins" => "top right bottom left",
+        "page" => "id name meta size landscape fill plain number margins locked_regions",
+        "region" => "x y w h",
+        "font_file" => "name src data",
+        _ => "",
+    }
+}
+
+/// The keys that filling handles in its own way. A template and a document do not have the same ones.
+priv fn own_keys(part: str, template: bool) -> str {
+    match part {
+        "file" => if template { "version kind dpi font_files assets styles fonts pages every_page $$schema" } else { "version kind dpi font_files assets pages every_page $$schema" },
+        "asset" => if template { "data src" } else { "data" },
+        "page" | "every_page" => "elements",
+        "group" | "g" => if template { "elements style" } else { "elements" },
+        "table" => if template { "columns rows footer style" } else { "h columns rows footer first_row" },
+        "column" => if template { "key label value formula format width align bold italic color fill" } else { "label width align bold italic color fill" },
+        "footer" => if template { "label value formula format bold key italic color fill cells" } else { "label text bold italic color fill cells" },
+        "mention" if template => "data",
+        "graph" => if template { "rows label series style" } else { "names series" },
+        "series" => if template { "value formula label format color" } else { "label values format color colors" },
+        "repeat" if template => "type id each as elements",
+        "if" if template => "type id when elements",
+        "repeat_pages" if template => "type id each as pages",
+        "if_pages" if template => "type id when pages",
+        "rect" | "ellipse" | "circle" | "line" | "path" | "polygon" | "star" | "image" | "qr" | "barcode" if template => "style",
+        "text" if template => "style markdown shrink",
+        "stack" | "row" if template => "elements style",
+        _ => "",
+    }
+}
+
+priv fn has_word(list: str, word: str) -> bool {
+    if word.is_empty() { return false }
+    let i: u64 = 0
+    while true {
+        let at = list.find_from(word, i) catch { std.NotFound { .. } => return false }
+        i = at + word.len()
+        if (at == 0 || list.byte(at - 1) == ' ') && (i == list.len() || list.byte(i) == ' ') { return true }
+    }
+    false
+}
+
+priv fn is_key(part: str, key: str) -> bool {
+    if has_word(keys_of(part), key) { return true }
+    match part {
+        "rect" | "ellipse" | "circle" | "path" | "polygon" | "star" => has_word(EVERY_ELEMENT, key) || has_word(STROKE, key) || has_word(FILL, key),
+        "line" => has_word(EVERY_ELEMENT, key) || has_word(STROKE, key),
+        "image" | "text" | "group" | "g" | "table" | "graph" | "qr" | "barcode" => has_word(EVERY_ELEMENT, key),
+        // Of an unknown element only the type is left, for the message.
+        _ => key == "type" && keys_of(part).is_empty() && own_keys(part, true).is_empty(),
+    }
+}
+
+/// The part that a group of fields under a key is.
+priv fn part_of(key: str, v: JVal) -> str {
+    let kind = j_text(v, "type")
+    match key {
+        "pages" => if kind == "repeat" || kind == "if" { "${kind}_pages" } else { "page" },
+        "elements" => kind,
+        "columns" => "column",
+        "cells" => "cell",
+        "font_files" => "font_file",
+        "fill" | "stroke" | "color" | "header_fill" | "rule_color" => if kind == "radial" { "radial" } else { "linear" },
+        "clip" => match kind { "rect" => "clip_rect", "ellipse" | "circle" => "clip_ellipse", _ => "clip_path" },
+        "stops" => "stop",
+        "paragraphs" => "paragraph",
+        "runs" => match kind { "mention" => "mention", "page" | "pages" => "page_run", _ => "run" },
+        "locked_regions" => "region",
+        _ => key.clone(),
+    }
+}
+
+/// The name of a key today. Files may still use its old name.
+priv fn new_name(part: str, key: str) -> str {
+    match key {
+        "width" if part != "column" => if part == "text" { "max_width" } else { "w" },
+        "height" => "h",
+        "corner_radius" => "radius",
+        "stroke_linecap" => "line_cap",
+        "stroke_linejoin" => "line_join",
+        "string" => "text",
+        "size" if part == "text" => "font_size",
+        "font_size" if has_word("run mention page_run", part) => "size",
+        "href" => "link",
+        "asset" | "path" => "src",
+        "base64" => "data",
+        "formula" => "value",
+        "x" if part == "line" => "x1",
+        "y" if part == "line" => "y1",
+        _ => key.clone(),
+    }
+}
+
+/// Is this an old name, and is the key there with its new name too? Then the old one does nothing.
+priv fn is_beaten(fields: [JField], part: str, key: str) -> bool {
+    let name = new_name(part, key)
+    name != key && field_view(fields, name) is .Some(v) && !(v is .Null)
+}
+
+priv fn knows(part: str, key: str, template: bool) -> bool {
+    if part == "style" { return is_key("stack", key) || KINDS.any({ kind => is_key(kind, key) }) }
+    if template && has_word(IN_STACK, key) && (part == "stack" || part == "row" || KINDS.any({ kind => kind == part })) { return true }
+    is_key(part, key) || has_word(own_keys(part, template), key)
+}
+
+/// Warns about keys that do nothing. It looks at the file as it is written, before filling leaves them out.
+pub fn check_keys(v: JVal, key: str, path: str, template: bool, mut r: Report) {
+    if v is .Arr(items) { for i in 0..items.len() { check_keys(items[i], key, "$path[$i]", template, mut r) } }
+    let .Obj(fields) = v else { return }
+    if key == "assets" || key == "styles" {
+        for x in fields { check_keys(x.val, if key == "assets" { "asset" } else { "style" }, join_path(path, x.key), template, mut r) }
+        return
+    }
+    let part = if key == "rows" && !template { "cell" } else { part_of(key, v) }
+    // A document has no stack, and that is a problem of its own.
+    if !template && (part == "stack" || part == "row") { return }
+    // The rows of a template and other data have any keys, and a wrong type is a problem of its own.
+    if part != "style" && keys_of(part).is_empty() && own_keys(part, template).is_empty() { return }
+    if has_word("linear clip_path run", part) && j_view(v, "type") is .Some(.Str(kind)) && !has_word("linear path text", kind) { return }
+    for x in fields {
+        if x.val is .Null { continue }
+        if is_beaten(fields, part, x.key) { r.warn("unknown_key", join_path(path, x.key), "The key \"${x.key}\" does nothing here.", "It is another name for \"${new_name(part, x.key)}\", which is there too. Take one of them out."); continue }
+        if knows(part, x.key, template) { if x.val is .Arr(_) | .Obj(_) { check_keys(x.val, x.key, join_path(path, x.key), template, mut r) }; continue }
+        let names: Vec<str> = []
+        for name in "${if part == "style" { keys_of("text") } else { keys_of(part) }} ${own_keys(part, template)} $FILL $STROKE $EVERY_ELEMENT".split(" ") { if !names.contains(name) && knows(part, name, template) { names.push(name.clone()) } }
+        let hint = if !template && knows(part, x.key, true) { "Only a template has it. A document is already filled." } else { name_advice(x.key, names, "The keys here are") }
+        r.warn("unknown_key", join_path(path, x.key), "The key \"${x.key}\" does nothing here.", hint)
+    }
+}
+
+/// Keys that hold printed text or a name. A number or true/false in a placeholder becomes text there.
+priv fn is_text_key(key: str) -> bool { has_word("text string markdown label cells link href id", key) || is_setting(key) }
+
+/// Text keys that count as not given when a placeholder makes them empty.
+priv fn is_setting(key: str) -> bool { has_word("src path asset color highlight header_color font bold_font", key) }
+
+/// The key at the end of a path, without its place in a list.
+priv fn last_key(path: str) -> str {
+    let parts = path.split(".")
+    parts[parts.len() - 1].split("[")[0].clone()
+}
+
+/// What does no harm under a key when the real value is missing, as it is written in JSON.
+priv fn stand_in(key: str) -> str {
+    if key == "each" || key == "rows" { "[]" }
+    else if key == "color" || key == "header_color" { "'#000000'" }
+    else if is_text_key(key) || has_word("fill stroke header_fill rule_color align footer_align fit position", key) { "\\\"\\\"" }
+    else if has_word("when bold italic underline strike header header_repeat border wrap shrink landscape plain $IN_STACK", key) { "false" }
+    else { "0" }
+}
+
+/// The name around a place in a formula, with its fields and items, like `low[index]`: where it starts and ends.
+priv fn name_at(src: str, at: u64) -> (u64, u64) {
+    let from = at
+    let deep: u64 = 0
+    while from > 0 {
+        let c = src.byte(from - 1)
+        if c == ']' { deep += 1 } else if c == '[' && deep > 0 { deep -= 1 } else if deep == 0 && !is_name_byte(c) { break }
+        from -= 1
+    }
+    let to = at
+    deep = 0
+    while to < src.len() {
+        let c = src.byte(to)
+        if c == '[' { deep += 1 } else if c == ']' && deep > 0 { deep -= 1 } else if deep == 0 && !is_name_byte(c) { break }
+        to += 1
+    }
+    (from, to)
+}
+priv fn is_name_byte(c: u8) -> bool { c == '_' || c == '.' || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') }
+
+/// How to write a formula when a name in it can be missing. The `??` must stand at the name, not behind a calculation.
+priv fn missing_advice(src: str, at: u64, instead: str) -> str {
+    let (from, to) = name_at(src, at)
+    let name = src[from..to]
+    if name == src.trim() { return "If it can be missing, write \"$name ?? $instead\"." }
+    let words = false
+    for sign in ["'", "\"", "upper(", "lower(", "concat("] { if src.contains(sign) { words = true } }
+    let value = if src[..from].ends_with("count(") || src[..from].ends_with("len(") { "[]" } else if words { "\\\"\\\"" } else { "0" }
+    "If it can be missing, write \"($name ?? $value)\" in place of \"$name\"."
+}
+
+/// What to do about a formula that does not work.
+priv fn formula_advice(src: str, err: expr.ExprError) -> str {
+    if !err.hint.is_empty() { return err.hint.clone() }
+    if err.message.starts_with("a number is needed") {
+        if err.message.contains(" is the text ") { return "Write a number in the data, without quotes." }
+        if err.message.contains(" is empty ") { return "Put a number in the data, or write (x ?? 0) for a value that can be empty." }
+    }
+    let rest = src[std.num.min(err.position, src.len())..].trim()
+    if rest.is_empty() { "Look at the end of the formula." } else { "Look at \"$rest\" in the formula." }
+}
+
+priv fn report_formula(src: str, err: expr.ExprError, path: str, more: str, instead: str, f: Fill, mut r: Report) {
+    let spot = "$src:${err.position}"
+    if err.missing {
+        let owner = err.owner.is_empty()
+        let hint = if err.known.is_empty() && !owner { "" } else { name_advice(err.name, err.known, if owner { "The data has" } else { "\"${err.owner}\" has" }) }
+        if closest(err.name, err.known) is .None {
+            if !hint.is_empty() { hint.push(" ") }
+            hint.push(if has_word("src asset path", last_key(path)) { "If it can be missing, put the image in an \"if\" with \"when\": \"${src.trim()} ?? false\"." } else { missing_advice(src, err.position, instead) })
+        }
+        r.add(Problem { error: true, code: "unknown_name", path: path.clone(), spot, message: if owner { "The data has no \"${err.name}\"$more." } else { "${err.message}$more." }, hint })
+    } else if !f.broken_totals || !src.contains("tables") {
+        r.add(Problem { error: true, code: "bad_formula", path: path.clone(), spot, message: "The formula \"${src.trim()}\" does not work$more: ${err.message}.", hint: formula_advice(src, err) })
+    }
+}
+
+/// `{{page}}` and `{{pages}}` are only known when the document is made. Until then these signs stand in the text, which no text prints.
+priv const PAGE_SIGN: str = "\u{2}"
+priv const PAGES_SIGN: str = "\u{3}"
+
+priv fn has_page_sign(v: JVal) -> bool { v.has_text(PAGE_SIGN) || v.has_text(PAGES_SIGN) }
+
+/// The sign for a formula that is only `page` or `pages`. Such a name in the data wins.
+priv fn page_sign(src: str, f: Fill) -> Option<str> {
+    let name = src.trim()
+    if name != "page" && name != "pages" || f.ctx.names().contains(name) { return .None }
+    .Some(if name == "page" { PAGE_SIGN } else { PAGES_SIGN })
+}
+
+/// Does a formula need the number of the page?
+priv fn needs_page(src: str, f: Fill) -> bool {
+    if !src.contains("page") { return false }
+    let e = expr.parse(src) catch { _ => return false }
+    ["page", "pages"].any({ name => e.has_name(name) && !f.ctx.names().contains(name) })
+}
+
+priv fn work_out(src: str, path: str, f: Fill, mut r: Report) -> Option<expr.Value> {
+    if f.blind {
+        let _ = expr.parse(src) catch { err => { report_formula(src, err, path, "", "", f, mut r); return .None } }
+        return .None
+    }
+    if needs_page(src, f) && !has_word("each rows", last_key(path)) {
+        r.error("bad_formula", path, "The number of the page can only stand alone in a text.", "Write it like \"Page {{page}} of {{pages}}\", with nothing else inside the {{ }}.")
+        return .None
+    }
+    .Some(expr.eval_str(src, f.ctx) catch { err => { report_formula(src, err, path, "", stand_in(last_key(path)), f, mut r); return .None } })
+}
+
+priv fn next_formula(s: str, at: u64, path: str, mut r: Report) -> Option<expr.Placeholder> {
+    expr.next_placeholder(s, at) catch { err => {
+        r.error("unclosed_placeholder", path, "A {{ is not closed.", "Write }} after the formula: \"${s[err.position..s.floor_char_boundary(std.num.min(err.position + 40, s.len()))]}\".")
+        return .None
+    } }
+}
+
+/// The formula in a text that is one single `{{ }}`.
+priv fn single_formula(s: str) -> Option<str> {
+    let t = s.trim()
+    let found: Option<expr.Placeholder> = expr.next_placeholder(t, 0) catch { _ => return .None }
+    if found is .Some(p) && p.start == 0 && p.end == t.len() { .Some(t[p.from..p.to].clone()) } else { .None }
+}
+
+priv fn json_tree(v: std.json.Value) -> JVal { load_json_tree(std.bytes.of_str(v.encode())) catch { _ => .Null } }
+
+priv fn json_value(v: JVal) -> std.json.Value { std.json.Value.parse_bytes(dump_json(v)) catch { _ => std.json.Value.Null } }
+
+priv fn to_tree(v: expr.Value) -> JVal {
+    match v {
+        .Null => .Null,
+        .Bool(b) => .Bool(b),
+        .String(s) => .Str(s.clone()),
+        .Number(n) => .Num(n.to_f64() / 1000000.0),
+        .Array(items) => { let out: Vec<JVal> = []; for x in items { out.push(to_tree(x)) }; .Arr(out) },
+        .Object(o) => json_tree(o),
+    }
+}
+
+/// The printed form of a value, or nothing when it has none.
+priv fn printed(v: expr.Value) -> Option<str> {
+    match v { .Null => .Some(""), .Array(_) | .Object(_) => .None, _ => .Some(v.display()) }
+}
+
+/// A text with its `{{ }}` worked out. One formula alone keeps its kind of value, unless the text is for printing.
+/// `numbers` says that page numbers can stand in it.
+priv fn fill_str(s: str, for_print: bool, numbers: bool, path: str, f: Fill, mut r: Report) -> JVal {
+    if !for_print && single_formula(s) is .Some(src) {
+        return if work_out(src, path, f, mut r) is .Some(v) { to_tree(v) } else { .Failed }
+    }
+    let out = ""
+    let at: u64 = 0
+    let good = true
+    while next_formula(s, at, path, mut r) is .Some(p) {
+        let src = s[p.from..p.to]
+        out.push(s[at..p.start])
+        if numbers && page_sign(src, f) is .Some(sign) { out.push(sign) }
+        else if work_out(src, path, f, mut r) is .Some(v) {
+            if printed(v) is .Some(text) { out.push(text) }
+            else { good = false; r.add(Problem { error: true, code: "bad_type", path: path.clone(), spot: src.clone(), message: "\"${src.trim()}\" is ${v.kind()}, so it cannot be printed as text.", hint: "Print one field of it, or use a \"repeat\" or a table." }) }
+        } else { good = false }
+        at = p.end
+    }
+    if s[at..].contains("{{") { good = false }
+    out.push(s[at..])
+    if good { .Str(out) } else { .Failed }
+}
+
+priv fn fill_value(v: JVal, key: str, path: str, root: JVal, mut f: Fill, mut r: Report) -> JVal {
+    match v {
+        .Str(s) => {
+            let got = if s.contains("{{") { fill_str(s, is_text_key(key), has_word("text string cells", key), path, f, mut r) } else { JVal.Str(s.clone()) }
+            if !(got is .Str(_)) { return got }
+            let text = got.to_text()
+            if key == "cells" && has_page_sign(got) { return .Obj(split_words([text_field("text", text)])) }
+            if text.is_empty() && s.contains("{{") && is_setting(key) { return .Null }
+            // A file is only looked for when it is printed.
+            if f.blind && has_word("src path asset data base64", key) { return .Failed }
+            // A name of the template becomes the real one: a font of `fonts`, a file of `assets`.
+            if (key == "font" || key == "bold_font") && j_view(root, "fonts") is .Some(names) && j_view(names, text) is .Some(.Str(real)) { return .Str(real.clone()) }
+            .Str(if key == "src" || key == "asset" || key == "path" { asset_name(text, root) } else { text })
+        },
+        .Arr(items) => {
+            let out: Vec<JVal> = []
+            for i in 0..items.len() { out.push(fill_value(items[i], key, "$path[$i]", root, mut f, mut r)) }
+            .Arr(out)
+        },
+        .Obj(fields) => {
+            let part = part_of(key, v)
+            let out: Vec<JField> = []
+            fill_fields(fields, part, path, root, mut f, mut r, mut out)
+            if part == "mention" { fill_mention(v, path, root, mut f, mut r, mut out) }
+            .Obj(if part == "cell" { split_words(out) } else { out })
+        },
+        _ => v.clone(),
+    }
+}
+
+priv fn fill_fields(fields: [JField], part: str, path: str, root: JVal, mut f: Fill, mut r: Report, mut out: Vec<JField>) {
+    for x in fields {
+        if !is_key(part, x.key) || is_beaten(fields, part, x.key) { continue }
+        let val = match x.val {
+            .Null => continue,
+            // The marks count before the placeholders do.
+            _ if x.key == "markdown" => x.val.clone(),
+            // The notes of a program, which nothing reads.
+            _ if part == "page" && has_word("name meta", x.key) => x.val.clone(),
+            .Num(_) | .Bool(_) => x.val.clone(),
+            .Str(s) if !f.blind && !is_text_key(x.key) && !s.contains("{{") => x.val.clone(),
+            _ => fill_value(x.val, match x.key {
+                // The label of a bar code is no text, it is true or false. And a code has no runs, so no page number can stand in it.
+                "label" if part == "barcode" => "",
+                "text" if part == "barcode" || part == "qr" => "label",
+                _ => x.key,
+            }, join_path(path, x.key), root, mut f, mut r),
+        }
+        // Null means not given, so a document does not have the key.
+        if !(val is .Null) { out.push(JField { key: x.key.clone(), val }) }
+    }
+}
+
+/// The pieces of a run around its page numbers, which are runs of their own. All of them keep its look.
+priv fn split_run(run: JVal, mut out: Vec<JVal>) {
+    let text = j_text(run, "text")
+    let .Obj(look) = run else { return }
+    if !text.contains(PAGE_SIGN) && !text.contains(PAGES_SIGN) { out.push(run.clone()); return }
+    let from: u64 = 0
+    for i in 0..text.len() + 1 {
+        let kind = if i == text.len() { "" } else if text.byte(i) == 2 { "page" } else if text.byte(i) == 3 { "pages" } else { continue }
+        for (key, words) in [("text", text[from..i].clone()), ("type", kind.clone())] {
+            if words.is_empty() { continue }
+            let piece: Vec<JField> = [text_field(key, words)]
+            for x in look { if x.key != "text" && x.key != "type" { piece.push(x.clone()) } }
+            out.push(.Obj(piece))
+        }
+        from = i + 1
+    }
+}
+
+/// A paragraph or a cell of a table with a run for each page number in its words.
+priv fn split_words(fields: Vec<JField>) -> Vec<JField> {
+    if !fields.any({ x => has_page_sign(x.val) }) { return fields.clone() }
+    let runs: Vec<JVal> = []
+    if field_view(fields, "runs") is .Some(.Arr(parts)) { for run in parts { split_run(run, mut runs) } }
+    else if field_view(fields, "text") is .Some(words) { split_run(.Obj([text_field("text", words.to_text())]), mut runs) }
+    let out: Vec<JField> = [JField { key: "runs", val: .Arr(runs) }]
+    for x in fields { if x.key != "text" && x.key != "runs" { out.push(x.clone()) } }
+    out
+}
+
+/// A text with a run for each page number in it. Each line of a plain text becomes a paragraph.
+priv fn split_numbers(mut fields: Vec<JField>) {
+    if !fields.any({ x => has_page_sign(x.val) }) { return }
+    let own = JVal.Obj(fields.clone())
+    let paragraphs: Vec<JVal> = []
+    for para in j_items(own, "paragraphs") ?? [] { if para is .Obj(keys) { paragraphs.push(.Obj(split_words(keys))) } }
+    if paragraphs.is_empty() { for line in j_text(own, either(own, "text", "string")).split("\n") { paragraphs.push(.Obj(split_words([text_field("text", line)]))) } }
+    fields.retain({ x => !has_word("text string paragraphs", x.key) })
+    fields.push(JField { key: "paragraphs", val: .Arr(paragraphs) })
+}
+
+/// A mention of a field prints its value. Of the `data` of a mention only the address is kept, as the link.
+priv fn fill_mention(run: JVal, path: str, root: JVal, mut f: Fill, mut r: Report, mut out: Vec<JField>) {
+    if f.blind && j_text(run, "kind") == "field" { out.push(JField { key: "label", val: .Failed }) }
+    else if j_text(run, "kind") == "field" && field_view(out, "id") is .Some(.Str(name)) {
+        let found: Option<expr.Value> = .Some(expr.eval_str(name, f.ctx) catch { _ => .Null })
+        if found is .Some(v) && !(v is .Null) && printed(v) is .Some(text) { out.push(JField { key: "label", val: .Str(text) }) }
+    }
+    if j_view(run, "data") is .Some(data) && !(data is .Obj(_) | .Null) { wrong_type(data, "data", "a group like { \"url\": \"https://...\" }", path, mut r) }
+    if field_view(out, "link") is .None && field_view(out, "href") is .None && j_view(run, "data") is .Some(data) {
+        for key in ["url", "href"] {
+            if j_view(data, key) is .Some(address) { out.push(JField { key: "link", val: fill_value(address, "link", "$path.data.$key", root, mut f, mut r) }); return }
+        }
+    }
+}
+
+/// The value of a setting that is a formula, with or without `{{ }}` around it, or a value as it is.
+priv fn formula_value(el: JVal, key: str, path: str, root: JVal, mut f: Fill, mut r: Report) -> Option<expr.Value> {
+    let at = join_path(path, key)
+    let .Some(v) = j_view(el, key) else {
+        missing(el, key, path, match key { "each" => "Add \"each\", a list in the data.", "when" => "Add \"when\", for example \"mark >= 90\".", _ => "Add \"rows\", for example \"{{lines}}\"." }, mut r)
+        return .None
+    }
+    if v is .Str(s) {
+        if single_formula(s) is .Some(src) { return work_out(src, at, f, mut r) }
+        if !s.contains("{{") { return work_out(s, at, f, mut r) }
+    }
+    let got = fill_data(v, at, f, mut r)
+    if got is .Failed { return .None }
+    .Some(expr.from_json(json_value(got)) catch { err => { r.error("bad_value", at, "\"$key\" cannot be used: ${err.message}.", "Make it smaller."); return .None } })
+}
+
+/// Fills every text inside a value of the template and keeps all the rest.
+priv fn fill_data(v: JVal, path: str, f: Fill, mut r: Report) -> JVal {
+    match v {
+        .Str(s) => if s.contains("{{") { fill_str(s, false, false, path, f, mut r) } else { v.clone() },
+        .Arr(items) => { let out: Vec<JVal> = []; for i in 0..items.len() { out.push(fill_data(items[i], "$path[$i]", f, mut r)) }; .Arr(out) },
+        .Obj(fields) => { let out: Vec<JField> = []; for x in fields { out.push(JField { key: x.key.clone(), val: fill_data(x.val, "$path.${x.key}", f, mut r) }) }; .Obj(out) },
+        _ => v.clone(),
+    }
+}
+
+priv fn formula_of(v: JVal, path: str) -> (str, str) {
+    let key = either(v, "value", "formula")
+    let src = if j_view(v, key) is .Some(x) { x.to_text() } else { "" }
+    (single_formula(src) ?? src, join_path(path, key))
+}
+
+/// The label of a column or a footer line. A label that fails is reported and stands as it is.
+priv fn label_of(v: JVal, path: str, root: JVal, mut f: Fill, mut r: Report) -> str {
+    let .Some(label) = j_view(v, "label") else { return "" }
+    let got = fill_value(label, "label", "$path.label", root, mut f, mut r)
+    if !(got is .Str(_) | .Null) { wrong_type(got, "label", "a text", path, mut r) }
+    match got { .Str(s) => s, _ => label.to_text() }
+}
+
+/// The format of a column or a footer line. A wrong one is reported here, also when there are no rows.
+priv fn format_of(v: JVal, path: str, mut r: Report) -> Option<str> {
+    if choice(v, "format", ["inr", "number", "percent"], path, mut r) is .Some(_) { .Some(j_text(v, "format")) } else { .None }
+}
+
+/// Where a problem was found, after the first row that has it.
+priv fn more_rows(rows: u64) -> str { if rows > 1 { " and in ${rows - 1} more ${if rows == 2 { "row" } else { "rows" }}" } else { "" } }
+
+priv fn report_table(p: expr.TableProblem, formula: str, formula_path: str, key: str, has_format: bool, rows: u64, path: str, f: Fill, mut r: Report) {
+    let row = if p.row is .Some(n) { n + 1 } else { 0 }
+    let at = "$path.${if p.footer { "footer" } else { "columns" }}[${p.index}]"
+    // A name that no row has is a mistake in the template, so no row is named.
+    let more = if row == 0 || p.error.missing && p.rows == rows { "" } else { " in row $row${more_rows(p.rows)}" }
+    let look = last_key(formula_path)
+    let instead = if has_format { "0" } else if has_word(LOOK_KEYS, look) { stand_in(look) } else { "\\\"\\\"" }
+    match p.part {
+        .Row => r.error("bad_type", "$path.rows", "Row $row of the table is not a group of fields${if p.rows > 1 { ", and ${p.rows - 1} more are not" } else { "" }}.", "Write each row like { \"item\": \"Cable\", \"qty\": 2 }."),
+        .Field => {
+            if p.error.missing {
+                let hint = name_advice(p.error.name, p.error.known, if p.rows < rows { "Row $row has" } else { "A row has" })
+                if p.rows < rows { hint.push(" If it can be missing, use \"value\": \"$key ?? $instead\".") }
+                r.error("unknown_name", if key.is_empty() { at } else { "$at.key" }, if p.rows == rows { "The rows have no \"${p.error.name}\"." } else { "The table has no \"${p.error.name}\"$more." }, hint)
+            } else { r.error("bad_value", at, "A value of this column does not work$more: ${p.error.message}.", "Change it in the data.") }
+        },
+        .Value => report_formula(formula, p.error, formula_path, more, instead, f, mut r),
+        .Format => r.error("bad_value", "$at.format", "The format does not work$more: ${p.error.message}.", if p.error.message.starts_with("a number is needed") { formula_advice("", p.error) } else { "A format is \"inr\", \"number\" or \"percent\"." }),
+    }
+}
+
+priv fn cell_text(v: expr.Value, formatted: Option<str>) -> str { if formatted is .Some(s) { s.clone() } else { printed(v) ?? v.display() } }
+
+/// The keys that give a look to the cells of a column or a footer line.
+priv const LOOK_KEYS: str = "bold italic color fill"
+
+/// A look of a column that is worked out for each row.
+priv struct RowLook { column: u64, key: str, path: str }
+
+/// The values of a table. `columns` are as a document has them. In each row the values of `looks` come after the columns.
+priv struct Worked { columns: Vec<JVal> = [], looks: Vec<RowLook> = [], result: expr.TableResult = expr.TableResult {} }
+
+/// The formula of a look. It is worked out for each row, so it must stand alone.
+priv fn look_formula(text: str, key: str, path: str, mut r: Report) -> Option<str> {
+    let found = single_formula(text)
+    if found is .None && next_formula(text, 0, path, mut r) is .Some(_) {
+        r.error("bad_value", path, "\"$key\" of a column must be one formula and nothing else.", "Write it like \"{{km > 30 ? ${if key == "color" || key == "fill" { "'#b3261e' : null" } else { "true : false" }}}}\".")
+    }
+    found
+}
+
+/// The look that a formula gives a cell, as a document has it: null for none, and nothing for a value that is no look.
+priv fn look_value(v: expr.Value, key: str) -> Option<JVal> {
+    if v is .Null { return .Some(.Null) }
+    if key == "bold" || key == "italic" { return if v is .Bool(yes) { .Some(if yes { .Bool(true) } else { .Null }) } else { .None } }
+    let .String(s) = v else { return .None }
+    if s.is_empty() || s == "none" && key == "fill" { .Some(.Null) } else if is_color(s) { .Some(.Str(s.clone())) } else { .None }
+}
+
+/// Works out all rows and footer lines of a table. `with_looks` is false when only the totals are needed.
+priv fn compute(el: JVal, path: str, root: JVal, with_looks: bool, mut f: Fill, mut r: Report) -> Worked {
+    let formulas: Vec<(str, str, str, bool)> = []
+    let columns: Vec<expr.Column> = []
+    let shown: Vec<JVal> = []
+    let looks: Vec<RowLook> = []
+    let look_formulas: Vec<str> = []
+    let cols = need_list(el, "columns", COLUMN_ADVICE, path, mut r) ?? []
+    for i in 0..cols.len() {
+        let c = cols[i]
+        let at = "$path.columns[$i]"
+        if !is_group(cols, i, "columns", "{ \"key\": \"item\", \"label\": \"Item\" }", path, mut r) { return Worked {} }
+        let label = label_of(c, at, root, mut f, mut r)
+        let (src, src_path) = formula_of(c, at)
+        let key = word(c, "key", at, mut r)
+        let _ = word(c, either(c, "value", "formula"), at, mut r)
+        if key.is_empty() && src.is_empty() && label.is_empty() { missing(c, "key", at, "Add \"key\", the field of a row to show.", mut r) }
+        let format = format_of(c, at, mut r)
+        formulas.push((src.clone(), src_path, key.clone(), format is .Some(_)))
+        columns.push(expr.Column { key, label: label.clone(), formula: if src.is_empty() { .None } else { .Some(src) }, format })
+        let fields: Vec<JField> = [JField { key: "label", val: .Str(label) }]
+        for key in ["width", "align"] {
+            let val = if j_view(c, key) is .Some(v) { fill_value(v, key, "$at.$key", root, mut f, mut r) } else { JVal.Null }
+            if !(val is .Null) { fields.push(JField { key: key.clone(), val }) }
+        }
+        for key in LOOK_KEYS.split(" ") {
+            match j_view(c, key) {
+                .None | .Some(.Null) => (),
+                .Some(.Str(s)) if s.contains("{{") => if with_looks && look_formula(s, key, "$at.$key", mut r) is .Some(own) {
+                    looks.push(RowLook { column: i, key: key.clone(), path: "$at.$key" })
+                    look_formulas.push(own)
+                },
+                .Some(v) => fields.push(JField { key: key.clone(), val: v.to_owned() }),
+            }
+        }
+        shown.push(.Obj(fields))
+    }
+    for i in 0..looks.len() {
+        formulas.push((look_formulas[i].clone(), looks[i].path.clone(), "", false))
+        columns.push(expr.Column { key: "", label: "", formula: .Some(look_formulas[i].clone()), format: .None })
+    }
+    let footers: Vec<expr.Footer> = []
+    let feet = list(el, "footer", path, mut r) ?? []
+    for i in 0..feet.len() {
+        let at = "$path.footer[$i]"
+        if !is_group(feet, i, "footer", "{ \"label\": \"Total\", \"value\": \"sum(Amount)\" }", path, mut r) { return Worked {} }
+        // A line with cells needs a label and a value only for its name in formulas.
+        let bare = j_view(feet[i], "cells") is .None | .Some(.Null)
+        if bare { require(feet[i], "label", "Add \"label\", the name of this line.", at, mut r) }
+        let (src, src_path) = formula_of(feet[i], at)
+        let _ = word(feet[i], either(feet[i], "value", "formula"), at, mut r)
+        if src.is_empty() {
+            if bare { r.error("missing_key", at, "This footer line has no \"value\".", "Add a formula like \"sum(Amount)\".") }
+            src = "0"
+        }
+        formulas.push((src.clone(), src_path, "", true))
+        footers.push(expr.Footer { key: word(feet[i], "key", at, mut r), label: label_of(feet[i], at, root, mut f, mut r), formula: src, format: format_of(feet[i], at, mut r) })
+    }
+    let rows: Vec<std.json.Value> = []
+    let given = formula_value(el, "rows", path, root, mut f, mut r)
+    if f.blind {
+        for (src, src_path, _, _) in formulas { if !src.is_empty() { let _ = work_out(src, src_path, f, mut r) } }
+        return Worked { columns: shown }
+    }
+    match given {
+        .None => (),
+        .Some(.Array(items)) => for x in items { rows.push(match x { .Object(o) => o.clone(), _ => .Null }) },
+        .Some(v) => r.error("not_a_list", "$path.rows", "\"rows\" must be a list, but it is ${v.kind()}.", "Use a list of the data, for example \"{{lines}}\"."),
+    }
+    let problems: Vec<expr.TableProblem> = []
+    let before_feet = columns.len()
+    let result = expr.compute_table(expr.Table { columns, footers }, rows, mut f.ctx, mut problems)
+    for p in problems {
+        let (src, src_path, key, has_format) = formulas[p.index + if p.footer { before_feet } else { 0 }]
+        report_table(p, src, src_path, key, has_format, rows.len(), path, f, mut r)
+    }
+    Worked { columns: shown, looks, result }
+}
+
+/// The rows as a document has them. A cell is a text, or a group of fields when a formula gave it a look.
+priv fn printed_rows(t: Worked, mut r: Report) -> Vec<JVal> {
+    let rows: Vec<JVal> = []
+    // The first row where a look is wrong, and the number of such rows.
+    let wrong: Vec<(u64, u64)> = []
+    for _ in t.looks { wrong.push((0, 0)) }
+    let n = t.columns.len()
+    for i in 0..t.result.rows.len() {
+        let row = t.result.rows[i]
+        let cells: Vec<JVal> = []
+        for c in 0..n {
+            let fields: Vec<JField> = [JField { key: "text", val: .Str(cell_text(row[c].value, row[c].formatted)) }]
+            for k in 0..t.looks.len() {
+                if t.looks[k].column != c { continue }
+                match look_value(row[n + k].value, t.looks[k].key) {
+                    .Some(.Null) => (),
+                    .Some(val) => fields.push(JField { key: t.looks[k].key.clone(), val }),
+                    .None => { if wrong[k].1 == 0 { wrong[k].0 = i }; wrong[k].1 += 1 },
+                }
+            }
+            cells.push(if fields.len() == 1 { fields[0].val.clone() } else { .Obj(fields) })
+        }
+        rows.push(.Arr(cells))
+    }
+    for k in 0..t.looks.len() {
+        let (first, count) = wrong[k]
+        if count == 0 { continue }
+        let key = t.looks[k].key
+        let paints = key == "color" || key == "fill"
+        r.error("bad_value", t.looks[k].path, "\"$key\" must be ${if paints { "a colour" } else { "true or false" }}, but it is ${t.result.rows[first][n + k].value.kind()} in row ${first + 1}${more_rows(count)}.",
+            if paints { "Write a colour like \"#1d2126\"." } else { "Compare something, for example \"{{km > 30}}\"." })
+    }
+    rows
+}
+
+priv fn has_look_formula(foot: JVal) -> bool {
+    for key in "cells $LOOK_KEYS".split(" ") { if j_view(foot, key) is .Some(v) && v.has_text("{{") { return true } }
+    false
+}
+
+/// The footer lines as a document has them. Their looks and cells come last, so they can use every column and total.
+priv fn printed_feet(el: JVal, path: str, root: JVal, t: Worked, mut f: Fill, mut r: Report) -> Vec<JVal> {
+    let out: Vec<JVal> = []
+    let feet = j_items(el, "footer") ?? []
+    let mark = f.ctx.mark()
+    if feet.any({ foot => has_look_formula(foot) }) {
+        for i in 0..t.result.names.len() {
+            let list = expr.Value.Array(t.result.rows.map({ row => row[i].value.clone() }))
+            for name in t.result.names[i] { f.ctx.bind(name, list) catch { _ => () } }
+        }
+        for x in t.result.footers { for name in x.names { f.ctx.bind(name, x.value) catch { _ => () } } }
+    }
+    for i in 0..feet.len() {
+        let at = "$path.footer[$i]"
+        let fields: Vec<JField> = []
+        let bare = j_view(feet[i], "cells") is .None | .Some(.Null)
+        if bare && i < t.result.footers.len() {
+            let x = t.result.footers[i]
+            fields.push(JField { key: "label", val: .Str(x.label.clone()) })
+            fields.push(JField { key: "text", val: .Str(cell_text(x.value, x.formatted)) })
+        }
+        for key in "cells $LOOK_KEYS".split(" ") {
+            let val = if j_view(feet[i], key) is .Some(v) { fill_value(v, key, "$at.$key", root, mut f, mut r) } else { JVal.Null }
+            if val is .Null && key == "bold" && bare { val = .Bool(false) }
+            if !(val is .Null) { fields.push(JField { key: key.clone(), val }) }
+        }
+        out.push(.Obj(fields))
+    }
+    f.ctx.reset(mark)
+    out
+}
+
+/// Adds the printed rows, footer lines and height of a table to its fields.
+priv fn fill_table(el: JVal, path: str, root: JVal, mut f: Fill, mut r: Reader, mut out: Vec<JField>) {
+    let errors = r.report.errors
+    let t = compute(el, path, root, true, mut f, mut r.report)
+    let blind = f.blind
+    // After a mistake in the table its totals are missing, so the footer cells are only read.
+    if r.report.errors > errors { f.blind = true }
+    let feet = printed_feet(el, path, root, t, mut f, mut r.report)
+    f.blind = blind
+    if blind || t.columns.is_empty() {
+        for key in ["columns", "rows"] { out.push(JField { key: key.clone(), val: if key == "columns" && !t.columns.is_empty() { .Arr(t.columns.clone()) } else { .Failed } }) }
+        return
+    }
+    let rows = printed_rows(t, mut r.report)
+    let place = out.len()
+    if f.inside is .Page { out.push(JField { key: "h", val: .Null }) }
+    out.push(JField { key: "columns", val: .Arr(t.columns) })
+    out.push(JField { key: "rows", val: .Arr(rows) })
+    if !feet.is_empty() { out.push(JField { key: "footer", val: .Arr(feet) }) }
+    // In a stack, the table gets its width and its height later.
+    if !(f.inside is .Page) { return }
+    // The document is read once more later, which reports its wrong values.
+    let table = quietly(mut r, .Obj(out.clone()), path)
+    out[place].val = .Num(rounded(layout_table(table, r.fonts.faces).height()))
+}
+
+/// Reads a table without a report.
+priv fn quietly(mut r: Reader, table: JVal, path: str) -> TableEl {
+    let real = std.mem.replace(mut r.report, Report.new())
+    let t = read_table(table, path, mut r)
+    r.report = real
+    t
+}
+
+priv fn rounded(n: f64) -> f64 { std.f64.round(n * 1000.0) / 1000.0 }
+
+/// Rounded down to hundredths, so that a line never gets wider than it was measured.
+priv fn floored(n: f64) -> f64 { std.f64.floor(n * 100.0) / 100.0 }
+
+/// A text, or a part of one, with every size `k` times as large. `size` is the font size that it had.
+priv fn scaled(v: JVal, k: f64, size: f64) -> JVal {
+    match v {
+        .Arr(items) => .Arr(items.map({ x => scaled(x, k, size) })),
+        .Obj(fields) => .Obj(fields.map({ x => JField { key: x.key.clone(), val: match x.val {
+            .Num(n) if has_word("font_size size", x.key) => .Num(std.f64.max(floored(n * k), 0.01)),
+            .Num(n) if x.key == "letter_spacing" => .Num(floored(n * k)),
+            // Up to 4 a line height counts font sizes, so points that get as small as that turn into font sizes.
+            .Num(n) if x.key == "line_height" && n > 4.0 => .Num(if floored(n * k) > 4.0 { floored(n * k) } else { std.f64.min(floored(n / size), 4.0) }),
+            .Arr(_) if has_word("paragraphs runs", x.key) => scaled(x.val, k, size),
+            _ => x.val.clone(),
+        } } })),
+        _ => v.clone(),
+    }
+}
+
+/// Reads a filled text without a report, to measure it.
+priv fn quiet_text(mut r: Reader, text: JVal, path: str) -> Option<TextEl> {
+    // shortcut: a page number counts as two digits here, more when somebody shrinks a line with one in a file of 100 pages
+    let quiet = Reader { fonts: std.mem.replace(mut r.fonts, Fonts { faces: [], broken: [] }), page: 88, pages: 88, ..Reader.new() }
+    let shape = read_text(text, path, mut quiet)
+    r.fonts = quiet.fonts
+    if shape is .Text(t) { .Some(t) } else { .None }
+}
+
+/// Moves a filled element down from `y`. It still turns around the point where it stood.
+priv fn move_down(y: f64, by: f64, mut fields: Vec<JField>) {
+    for i in 0..fields.len() {
+        if fields[i].key == "y" { fields[i].val = .Num(rounded(y + by)) }
+        if fields[i].key == "transform" && fields[i].val is .Obj(turn) && field_view(turn, "origin_y") is .None {
+            let own = turn.clone()
+            own.push(JField { key: "origin_y", val: .Num(y) })
+            fields[i].val = .Obj(own)
+        }
+    }
+}
+
+/// Makes the letters of a filled text smaller until every line fits `max_width`. The document has the finished sizes.
+/// The first line stays where it would stand in full size, unless the text has no `y` yet.
+priv fn fill_shrink(path: str, blind: bool, mut r: Reader, mut fields: Vec<JField>) {
+    let on = flag(.Obj(fields.clone()), "shrink", false, path, mut r.report)
+    fields.retain({ field => field.key != "shrink" })
+    if !on { return }
+    let own = JVal.Obj(fields.clone())
+    if j_view(own, either(own, "max_width", "width")) is .None | .Some(.Null) {
+        r.report.error("missing_key", path, "The text has \"shrink\", but no \"max_width\".", "Add \"max_width\", the room for its longest line.")
+        return
+    }
+    if blind { return }
+    let .Some(t) = quiet_text(mut r, own, path) else { return }
+    if t.max_width <= 0.0 { return }
+    let k = 1.0
+    let lines = layout_text(TextEl { wrap: false, ..t.clone() }, r.fonts.faces)
+    for line in lines {
+        let wide = line.w + if t.paragraphs[line.para].list is .None { 0.0 } else { t.font_size * LIST_INDENT }
+        if wide > t.max_width { k = std.f64.min(k, t.max_width / wide) }
+    }
+    if k == 1.0 { return }
+    if field_view(fields, either(own, "font_size", "size")) is .None { fields.push(JField { key: "font_size", val: .Num(t.font_size) }) }
+    let full = JVal.Obj(fields.clone())
+    // Words of a font file can be a little wider alone than in their line, so the finished text is broken into lines once more.
+    for _ in 0..20 {
+        let .Obj(small) = scaled(full, k, t.font_size) else { return }
+        fields = small
+        let done = layout_text(quiet_text(mut r, .Obj(fields.clone()), path) ?? t, r.fonts.faces)
+        if !done.is_empty() { move_down(t.y, lines[0].base - done[0].base, mut fields) }
+        if done.len() == lines.len() { return }
+        k *= 0.995
+    }
+}
+
+priv fn fill_element(el: JVal, path: str, root: JVal, mut f: Fill, mut r: Reader, mut out: Vec<JVal>) {
+    let .Obj(own) = el else {
+        r.report.error("bad_type", path, "An element must be a group of fields, but it is ${el.in_words()}.", "Write it like { \"type\": \"text\", \"x\": 48, \"y\": 48, \"text\": \"Hello\" }.")
+        return
+    }
+    let kind = j_text(el, "type")
+    if kind.contains("{{") {
+        r.report.error("bad_value", "$path.type", "\"type\" cannot hold a placeholder.", "Write the type itself, like \"text\". To choose one of two elements, put each into an \"if\".")
+        return
+    }
+    if kind == "repeat" { return fill_repeat(el, "elements", path, root, mut f, mut r, mut out) }
+    if kind == "if" { return fill_if(el, "elements", path, root, mut f, mut r, mut out) }
+    let fields: Vec<JField> = [JField { key: "", val: .Str(path.clone()) }]
+    fill_fields(own, kind, path, root, mut f, mut r.report, mut fields)
+    let name = word(el, "style", path, mut r.report)
+    if !name.is_empty() {
+        let names: Vec<str> = []
+        if j_view(root, "styles") is .Some(.Obj(styles)) {
+            for s in styles { names.push(s.key.clone()) }
+            if field_view(styles, name) is .Some(.Obj(shared)) {
+                let more: Vec<JField> = []
+                for x in shared { if !own.any({ o => new_name(kind, o.key) == new_name(kind, x.key) }) { more.push(JField { key: x.key.clone(), val: x.val.clone() }) } }
+                fill_fields(more, kind, "styles.$name", root, mut f, mut r.report, mut fields)
+            }
+        }
+        if !names.contains(name) { r.report.error("unknown_name", "$path.style", "There is no style \"$name\".", name_advice(name, names, "The styles are")) }
+    }
+    if kind == "table" { fill_table(el, path, root, mut f, mut r, mut fields) }
+    if kind == "text" && field_view(fields, "markdown") is .Some(_) { fill_markdown(path, f, mut r.report, mut fields) }
+    if kind == "text" { split_numbers(mut fields) }
+    if kind == "text" && f.inside is .Page && field_view(fields, "shrink") is .Some(_) { fill_shrink(path, f.blind, mut r, mut fields) }
+    if kind == "graph" { fill_graph(el, path, root, mut f, mut r.report, mut fields) }
+    if kind == "image" { for i in 0..fields.len() { if fields[i].key == "asset" || fields[i].key == "path" { fields[i].key = if field_view(fields, "src") is .None { "src" } else { "" } } } }
+    let inside = f.inside
+    if inside is .Page { for key in IN_STACK.split(" ") { if j_view(el, key) is .Some(v) && !(v is .Null) { r.report.warn("unknown_key", join_path(path, key), "The key \"$key\" does nothing here.", "It works for an element that stands directly in a \"stack\".") } } }
+    else { fill_stacked(el, kind, path, root, mut f, mut r.report, mut fields) }
+    let stacks = kind == "stack" || kind == "row"
+    if stacks || (kind == "group" || kind == "g") && j_view(el, "elements") is .Some(x) && !(x is .Null) {
+        let children: Vec<JVal> = []
+        f.inside = match kind { "stack" => .Stack, "row" => .Row, _ => .Page }
+        fill_elements(el, path, root, mut f, mut r, mut children)
+        f.inside = inside
+        if stacks && f.blind { check_stack(.Obj(fields), path, mut r.report); out.append_move(children); return }
+        fields.push(JField { key: "elements", val: .Arr(children) })
+    }
+    out.push(.Obj(fields))
+}
+
+/// Fills what a `repeat` prints for each item. `inside` is "elements", or "pages" for a `repeat` around pages.
+priv fn fill_repeat(el: JVal, inside: str, path: str, root: JVal, mut f: Fill, mut r: Reader, mut out: Vec<JVal>) {
+    let _ = word(el, "id", path, mut r.report)
+    let name = word(el, "as", path, mut r.report)
+    if name.is_empty() { name = "item" }
+    let list = formula_value(el, "each", path, root, mut f, mut r.report)
+    if f.blind { return fill_inside(el, inside, path, root, mut f, mut r, mut out) }
+    if list is .Some(v) && !(v is .Array(_)) { r.report.error("not_a_list", "$path.each", "\"each\" must be a list, but it is ${v.kind()}.", "Use a list of the data, or write one like [\"Jan\", \"Feb\"].") }
+    let items: Vec<expr.Value> = if list is .Some(.Array(got)) { got } else { [] }
+    if items.is_empty() {
+        no_page(el, "each", inside, path, mut f)
+        return read_unseen(el, inside, path, root, mut f, mut r)
+    }
+    let mark = f.ctx.mark()
+    for i in 0..items.len() {
+        let bound = try { f.ctx.bind(name, items[i])?; f.ctx.bind("index", .Number(i.to_i64() * expr.SCALE))?; true } catch { _ => false }
+        if bound { fill_inside(el, inside, "$path$ITEM_MARK${i + 1}/${items.len()}", root, mut f, mut r, mut out) }
+        f.ctx.reset(mark)
+    }
+}
+
+/// Fills what an `if` prints when its value is there.
+priv fn fill_if(el: JVal, inside: str, path: str, root: JVal, mut f: Fill, mut r: Reader, mut out: Vec<JVal>) {
+    let _ = word(el, "id", path, mut r.report)
+    if j_view(el, "when") is .Some(w) && w is .Arr(_) | .Obj(_) { wrong_type(w, "when", "a formula like \"order.note ?? false\"", path, mut r.report) }
+    let shown = formula_value(el, "when", path, root, mut f, mut r.report)
+    if f.blind || (shown is .Some(v) && expr.truth(v)) { return fill_inside(el, inside, path, root, mut f, mut r, mut out) }
+    no_page(el, "when", inside, path, mut f)
+    read_unseen(el, inside, path, root, mut f, mut r)
+}
+
+priv fn fill_inside(el: JVal, inside: str, path: str, root: JVal, mut f: Fill, mut r: Reader, mut out: Vec<JVal>) {
+    if inside == "pages" { fill_pages(el, path, root, mut f, mut r, mut out) } else { fill_elements(el, path, root, mut f, mut r, mut out) }
+}
+
+/// Reads the elements or pages that these data do not print, so that a mistake in them is found too.
+priv fn read_unseen(el: JVal, inside: str, path: str, root: JVal, mut f: Fill, mut r: Reader) {
+    let unseen: Vec<JVal> = []
+    f.blind = true
+    fill_inside(el, inside, path, root, mut f, mut r, mut unseen)
+    f.blind = false
+    provide { Files.Nowhere } {
+        for x in unseen { if inside == "pages" { let _ = read_page(x, j_text(x, ""), root, mut r) } else { let _ = read_element(x, j_text(x, ""), root, mut r) } }
+    }
+}
+
+/// The filled elements of a page, a group, a `repeat` or an `if`.
+priv fn fill_elements(el: JVal, path: str, root: JVal, mut f: Fill, mut r: Reader, mut out: Vec<JVal>) {
+    match j_view(el, "elements") {
+        .Some(.Arr(items)) => for i in 0..items.len() { fill_element(items[i], "$path.elements[$i]", root, mut f, mut r, mut out) },
+        .None | .Some(.Null) => missing(el, "elements", path, "Add \"elements\", the list of what to draw.", mut r.report),
+        .Some(v) => wrong_type(v, "elements", "a list", path, mut r.report),
+    }
+}
+
+/// Adds the footer values of every table with an id to a JSON text. `linked` becomes true when a table uses a total of another.
+priv fn collect_totals(el: JVal, path: str, root: JVal, mut f: Fill, mut r: Report, mut out: str, mut linked: bool) {
+    for key in ["pages", "elements"] { for item in j_items(el, key) ?? [] {
+        let kind = j_text(item, "type")
+        if has_word("group g stack row", kind) || key == "pages" && kind != "repeat" && kind != "if" { collect_totals(item, path, root, mut f, mut r, mut out, mut linked) }
+        if kind == "if" && formula_value(item, "when", path, root, mut f, mut r) is .Some(v) && expr.truth(v) { collect_totals(item, path, root, mut f, mut r, mut out, mut linked) }
+        if kind != "table" { continue }
+        let .Some(own) = j_view(item, "id") else { continue }
+        for list in ["columns", "footer"] { for x in j_items(item, list) ?? [] { if formula_of(x, "").0.contains("tables") { linked = true } } }
+        let id = fill_value(own, "id", path, root, mut f, mut r)
+        let table = ""
+        for x in compute(item, path, root, false, mut f, mut r).result.footers {
+            let value = match x.value { .Number(_) | .Bool(_) => x.value.display(), .String(s) => json_text(s), _ => "null" }
+            for name in x.names { table.push(if table.is_empty() { "" } else { "," }); table.push("${json_text(name)}:$value") }
+        }
+        out.push("${if out.is_empty() { "" } else { "," }}${json_text(id.to_text())}:{$table}")
+    } }
+}
+
+pub fn json_text(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    std.json.push_str(mut out, s)
+    out.to_str() ?? "\"\""
+}
+
+/// Works out the footers of all tables first, so that `{{tables.items.Total}}` can stand anywhere, also before the table.
+priv fn bind_totals(root: JVal, mut f: Fill) {
+    let mark = f.ctx.mark()
+    // shortcut: a total can depend on a total of another table 4 times in a row
+    for _ in 0..4 {
+        let quiet = Report.new()
+        let found = ""
+        let linked = false
+        collect_totals(root, "", root, mut f, mut quiet, mut found, mut linked)
+        if j_view(root, "every_page") is .Some(every) { collect_totals(every, "", root, mut f, mut quiet, mut found, mut linked) }
+        f.ctx.reset(mark)
+        let totals = std.json.Value.parse("{$found}") catch { _ => return }
+        f.ctx.bind_json("tables", totals) catch { _ => return }
+        f.broken_totals = quiet.errors > 0
+        if !linked { return }
+    }
+}
+
+/// Notes why the pages of a `repeat` or an `if` are left out. `key` has its list or its condition.
+priv fn no_page(el: JVal, key: str, inside: str, path: str, mut f: Fill) {
+    if inside != "pages" { return }
+    let src = if j_view(el, key) is .Some(.Str(s)) { single_formula(s) ?? s } else { key.clone() }
+    let why = if key == "each" { "the list \"${src.trim()}\" is empty" } else { "\"${src.trim()}\" is not true" }
+    f.no_pages.push(Problem { error: true, code: "bad_value", path: "$path.$key", message: "No page is printed, because $why.", hint: "Change the data, or add a page that always prints." })
+}
+
+/// The filled pages of a file, or of a `repeat` or an `if` around pages.
+priv fn fill_pages(el: JVal, path: str, root: JVal, mut f: Fill, mut r: Reader, mut out: Vec<JVal>) {
+    match j_view(el, "pages") {
+        .Some(.Arr(items)) => for i in 0..items.len() { fill_page(items[i], join_path(path, "pages[$i]"), root, mut f, mut r, mut out) },
+        .None | .Some(.Null) if !path.is_empty() => missing(el, "pages", path, "Add \"pages\" like [{ \"size\": \"A4\", \"elements\": [] }].", mut r.report),
+        .None => (),
+        .Some(v) => wrong_type(v, "pages", "a list", path, mut r.report),
+    }
+}
+
+priv fn fill_page(sheet: JVal, path: str, root: JVal, mut f: Fill, mut r: Reader, mut out: Vec<JVal>) {
+    let .Obj(own) = sheet else { return wrong_type(sheet, path, "a page like { \"size\": \"A4\", \"elements\": [] }", "", mut r.report) }
+    let kind = j_text(sheet, "type")
+    if kind == "repeat" { return fill_repeat(sheet, "pages", path, root, mut f, mut r, mut out) }
+    if kind == "if" { return fill_if(sheet, "pages", path, root, mut f, mut r, mut out) }
+    if !kind.is_empty() && j_view(sheet, "elements") is .None { return r.report.error("bad_value", "$path.type", "There is no page type \"$kind\".", name_advice(kind, ["repeat", "if"], "A page has no \"type\". Around pages there can be")) }
+    let page: Vec<JField> = [JField { key: "", val: .Str(path.clone()) }]
+    fill_fields(own, "page", path, root, mut f, mut r.report, mut page)
+    let elements: Vec<JVal> = []
+    fill_elements(sheet, path, root, mut f, mut r, mut elements)
+    page.push(JField { key: "elements", val: .Arr(elements) })
+    out.push(.Obj(page))
+}
+
+/// Fills a template. The result is a document: it holds only what is printed and is never filled again.
+pub fn fill_template(root: JVal, mut f: Fill, mut r: Reader) -> JVal needs { Files } {
+    if !f.ctx.has_root("tables") && ["pages", "every_page"].any({ key => j_view(root, key) is .Some(x) && x.has_text("tables") }) { bind_totals(root, mut f) }
+    let filled: Vec<JVal> = []
+    if j_view(root, "pages") is .Some(_) { fill_pages(root, "", root, mut f, mut r, mut filled) }
+    if filled.is_empty() && r.report.errors == 0 { for why in f.no_pages { r.report.add(why.clone()) } }
+    let pages: Vec<JVal> = []
+    for page in filled { add_pages(page, root, mut r, mut pages) }
+    let (area, _) = if filled.is_empty() { page_area(.Null) } else { page_area(filled[0]) }
+    let out: Vec<JField> = [JField { key: "version", val: .Num(1.0) }, JField { key: "kind", val: .Str("document") }]
+    if j_view(root, "dpi") is .Some(dpi) && !(dpi is .Null) { out.push(JField { key: "dpi", val: dpi.to_owned() }) }
+    let fonts: Vec<JVal> = []
+    for x in j_items(root, "font_files") ?? [] {
+        let .Obj(own) = x else { continue }
+        let font: Vec<JField> = []
+        fill_fields(own, "font_file", "font_files", root, mut f, mut r.report, mut font)
+        fonts.push(.Obj(font))
+    }
+    if !fonts.is_empty() { out.push(JField { key: "font_files", val: .Arr(fonts) }) }
+    if j_view(root, "assets") is .Some(assets) { out.push(JField { key: "assets", val: assets.to_owned() }) }
+    out.push(JField { key: "pages", val: .Arr(pages) })
+    if j_view(root, "every_page") is .Some(every) && !(every is .Null) {
+        let elements: Vec<JVal> = []
+        if every is .Obj(_) { fill_elements(every, "every_page", root, mut f, mut r, mut elements); elements = settle_all(elements, area, root, mut r) } else { wrong_type(every, "every_page", "a group like { \"elements\": [] }", "", mut r.report) }
+        out.push(JField { key: "every_page", val: .Obj([JField { key: "elements", val: .Arr(elements) }]) })
+    }
+    .Obj(out)
+}

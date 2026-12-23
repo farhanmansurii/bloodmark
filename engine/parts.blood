@@ -1,0 +1,96 @@
+namespace bloodmark
+
+// Where the lines inside an element are, for changing its parts on the page. All in the points of the element, before its `transform`.
+
+priv fn number_list(numbers: Vec<f64>) -> JVal {
+    let out: Vec<JVal> = []
+    for n in numbers { out.push(.Num(rounded(n))) }
+    .Arr(out)
+}
+
+/// The width of a text that does not break. It adds up word by word, as `break_lines` does.
+priv fn unbroken(text: str, measure: |u64, u64| -> f64) -> f64 {
+    let most = 0.0
+    let w = 0.0
+    let from: u64 = 0
+    for i in 0..text.len() + 1 {
+        let ends = i == text.len() || text.byte(i) == '\n'
+        if !ends && !(is_gap(text.byte(i)) && i > from && !is_gap(text.byte(i - 1))) { continue }
+        if !text[from..i].trim().is_empty() { w += measure(from, i) }
+        from = i
+        if !ends { continue }
+        most = std.f64.max(most, w)
+        w = 0.0
+        from = i + 1
+    }
+    most
+}
+
+/// The width at which a cell does not break.
+priv fn cell_fit(c: TableCell, t: TableEl, faces: Vec<Face>) -> f64 {
+    if c.runs.is_empty() { return unbroken(c.text, { a, b => text_width(c.text[a..b], c.font, t.font_size, faces) }) + t.padding * 2.0 }
+    let para = Paragraph { align: .Left, line_height: 0.0, list: .None, runs: c.runs.clone() }
+    let text = ""
+    for run in c.runs { text.push(run.text) }
+    unbroken(text, { a, b => para.width(a, b, faces) }) + t.padding * 2.0
+}
+
+/// Makes the columns of a row wide enough for its cells. A cell over more than one column does not count.
+priv fn fit_row(row: Vec<TableCell>, t: TableEl, faces: Vec<Face>, mut fit: Vec<f64>) {
+    let at: u64 = 0
+    for c in row {
+        if at < fit.len() && c.span == 1 { fit[at] = std.f64.max(fit[at], cell_fit(c, t, faces)) }
+        at += c.span
+    }
+}
+
+/// `x` and `y` are the lines between the columns and between the rows, `amount` is where the amount of each footer line begins
+/// (null when the line has cells), and `fit` is the width at which no cell of a column breaks.
+priv fn table_parts(t: TableEl, faces: Vec<Face>) -> JVal {
+    let l = layout_table(t, faces)
+    let widths = column_widths(t)
+    let x: Vec<f64> = [t.x]
+    let right = t.x
+    for w in widths { right += w; x.push(right) }
+    let y: Vec<f64> = [t.y]
+    let first: u64 = if t.header { 0 } else { 1 }
+    for i in first..l.count() { let b = l.band(i); y.push(b.y + b.h) }
+    let fit: Vec<f64> = []
+    for col in t.columns { fit.push(if t.header { cell_fit(TableCell { text: col.label.clone(), font: t.bold_font, ..col.look.clone() }, t, faces) } else { 0.0 }) }
+    for row in t.rows { fit_row(row, t, faces, mut fit) }
+    let amount: Vec<JVal> = []
+    let last = if widths.len() > 1 { widths[widths.len() - 1] } else { t.w / 2.0 }
+    for foot in t.footer {
+        if !foot.cells.is_empty() { fit_row(foot.cells, t, faces, mut fit); amount.push(.Null); continue }
+        let w = cell_fit(TableCell { text: foot.text.clone(), ..foot.look.clone() }, t, faces)
+        amount.push(.Num(rounded(t.x + t.w - std.f64.max(w, last))))
+        if fit.len() > 1 { fit[fit.len() - 1] = std.f64.max(fit[fit.len() - 1], w) }
+    }
+    // Rounded up, so that nothing breaks at this width.
+    for i in 0..fit.len() { fit[i] = std.f64.ceil(fit[i] * 10.0) / 10.0 }
+    .Obj([JField { key: "x", val: number_list(x) }, JField { key: "y", val: number_list(y) }, JField { key: "amount", val: .Arr(amount) }, JField { key: "fit", val: number_list(fit) }])
+}
+
+priv fn find_parts(els: Vec<Element>, prefix: str, id: str, faces: Vec<Face>) -> Option<JVal> {
+    for i in 0..els.len() {
+        let el = els[i]
+        let name = el.name(prefix, i)
+        match el.shape {
+            .Table(t) if name == id => return .Some(table_parts(t, faces)),
+            .Graph(g) if name == id => return .Some(graph_parts(g)),
+            .Group(children) => if find_parts(children, name, id, faces) is .Some(found) { return .Some(found) },
+            _ => (),
+        }
+    }
+    .None
+}
+
+/// The lines inside the element with this id, or with this place like `p0.3`.
+pub fn element_parts(input: [u8], id: str) -> str fails { Error } {
+    let p = drawable(input)?
+    for i in 0..p.doc.pages.len() {
+        if find_parts(p.doc.pages[i].elements, "p$i", id, p.faces) is .Some(found) { return std.text.from_utf8_lossy(dump_json(found)) }
+        if find_parts(p.doc.pages[i].every, "every", id, p.faces) is .Some(found) { return std.text.from_utf8_lossy(dump_json(found)) }
+    }
+    fail .Element
+}

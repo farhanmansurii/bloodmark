@@ -1,0 +1,53 @@
+{
+  "title": "Learn the ropes",
+  "school": "Harbour Sailing School",
+  "dates": "12 to 16 July 2027",
+  "week": [
+    {
+      "day": "Mon",
+      "morning": "Names, boats and life jackets",
+      "afternoon": "Out with an instructor",
+      "knot": "Figure eight"
+    },
+    {
+      "day": "Tue",
+      "morning": "Where the wind comes from",
+      "afternoon": "Steer, stop, steer again",
+      "knot": "Reef knot"
+    },
+    {
+      "day": "Wed",
+      "morning": "Turning through the wind",
+      "afternoon": "Capsize on purpose",
+      "knot": "Bowline"
+    },
+    {
+      "day": "Thu",
+      "morning": "Right of way in the harbour",
+      "afternoon": "Your first triangle alone",
+      "knot": "Clove hitch"
+    },
+    {
+      "day": "Fri",
+      "morning": "A small race around the buoys",
+      "afternoon": "To the lighthouse and back",
+      "knot": "Your own"
+    }
+  ],
+  "bag": [
+    "Shoes that may get wet",
+    "A warm jumper, also in July",
+    "Rain jacket",
+    "Towel and dry clothes",
+    "Sun cream and a hat",
+    "Water and something for lunch",
+    "Glasses on a string"
+  ],
+  "we_lend": "We lend you a life jacket, gloves and, on cold days, a wetsuit.",
+  "way": {
+    "from": "Railway station",
+    "past": "Fish market",
+    "walk": "12 minutes on foot",
+    "door": "Pier 2, the house with the red door. We start on Monday at nine."
+  }
+}

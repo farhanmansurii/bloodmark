@@ -1,0 +1,83 @@
+/* The tab Insert. The pictures lie on the panel without boxes, and a soft ground says which one is under the pointer. */
+.ed-side[popover] { --panel: var(--float); }
+.ed-insert { padding: 0 9px 16px; }
+.ed-seek { position: sticky; z-index: 2; top: 0; margin: 0 -9px; padding: 12px 12px 8px; background: var(--panel, var(--sheet)); }
+.ed-seek svg { color: var(--ink-3); }
+.ed-seek .bm-btn { margin-right: -8px; }
+.ed-insert section { margin-bottom: 14px; }
+.ed-insert h3 { position: sticky; z-index: 1; top: calc(var(--h) + 20px); padding: 4px 9px 6px; background: var(--panel, var(--sheet)); }
+.ed-tiles { display: grid; }
+.ed-tiles[data-kind="says"] { grid-template-columns: 1fr 1fr; }
+.ed-tiles:is([data-kind="dense"], [data-kind="lately"]) { grid-template-columns: repeat(6, 1fr); }
+.ed-tiles[data-kind="wide"] { grid-template-columns: repeat(4, 1fr); }
+.ed-tiles[data-kind="named"] { grid-template-columns: 1fr 1fr; }
+.ed-tile {
+  display: grid; justify-items: center; align-content: center; min-width: 0; min-height: 36px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--ink-2);
+  cursor: default; user-select: none; touch-action: pan-y; -webkit-touch-callout: none; transition: transform 140ms var(--ease-out), background-color 120ms ease;
+}
+.ed-tile:active { transform: scale(0.97); }
+.ed-tile:focus-visible { outline-offset: -2px; }
+.ed-tile > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-tiles[data-kind="says"] > .ed-tile { justify-items: start; padding: 0 9px; }
+.ed-tiles[data-kind="says"] > [data-large] { grid-column: 1 / -1; }
+.ed-tiles[data-kind="named"] > .ed-tile { gap: 6px; padding: 9px 4px 7px; font-size: 12px; line-height: 16px; }
+.ed-tiles[data-kind="rows"] > .ed-tile { grid-template-columns: 36px 1fr; justify-items: start; align-items: center; gap: 12px; padding: 5px 9px; color: var(--ink); }
+/* What Enter puts on the page while people type in the search. */
+.ed-insert:has(.ed-seek input:focus) .ed-tiles[data-kind="rows"] > :first-child { background: var(--hover); }
+@media (pointer: coarse) {
+  .ed-tile { min-height: 44px; }
+}
+.ed-picture { display: block; opacity: 0; transition: opacity 120ms ease; }
+.ed-picture[data-drawn] { opacity: 1; }
+@media (hover: hover) and (pointer: fine) {
+  .ed-tile { cursor: grab; }
+  .ed-tile:hover { background: var(--hover); }
+}
+[data-pulling] .ed-tile { cursor: grabbing; }
+
+/* What hangs on the pointer between the panel and a page. */
+.bm .ed-ghost[popover] { position: fixed; left: 0; top: 0; pointer-events: none; transition: opacity 120ms ease; }
+.ed-ghost > canvas { display: block; transition: transform 140ms var(--ease-out); }
+.ed-ghost[data-off] { visibility: hidden; }
+.ed-ghost[data-leaving] { opacity: 0; }
+
+/* All shapes in a small panel, to give what is selected another one. */
+.ed-shapes { width: 220px; margin: -6px; }
+.ed-shapes > .ed-tile { cursor: default; }
+.ed-shapes > [aria-pressed="true"] { background: var(--press); }
+
+/* The form of a block. Numbers stand beside each other, everything else has its own line. */
+.ed-form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ed-form > * { grid-column: 1 / -1; }
+.ed-form > [data-half] { grid-column: auto; }
+.ed-form .bm-switch { justify-content: space-between; flex-direction: row-reverse; min-height: var(--h); }
+.ed-well[data-long] { align-items: flex-start; height: auto; }
+.ed-well[data-long] > .ed-name-in { line-height: 18px; padding: 7px 0; }
+.ed-well textarea { flex: 1; display: block; width: 100%; min-width: 0; max-height: 200px; padding: 7px 0; border: 0; outline: none; background: none; line-height: 18px; font-weight: 500; resize: none; field-sizing: content; overscroll-behavior: contain; }
+.ed-well textarea::placeholder { color: var(--ink-3); font-weight: 400; }
+.ed-wrong { display: flex; gap: 8px; color: var(--blood); }
+
+.ed-points { display: grid; gap: 6px; justify-items: start; }
+.ed-points h4 { margin: 4px 0 0; font-size: 13px; line-height: 18px; font-weight: 400; color: var(--ink-3); }
+.ed-points > ol { position: relative; display: grid; gap: 6px; width: 100%; margin: 0; padding: 0; list-style: none; }
+/* The lines of one point lie together on one ground. */
+.ed-points li:not(.ed-drop) { position: relative; padding: 2px 0; border-radius: 8px; background: var(--well); }
+.ed-points li[data-pulled] { opacity: 0.45; }
+.ed-points li .ed-well { min-height: calc(var(--h) - 4px); background: none; }
+.ed-points li .ed-well:not([data-long]) { height: calc(var(--h) - 4px); }
+.ed-points li .ed-well[data-long] > textarea { padding: 5px 0; }
+.ed-points li .ed-well:focus-within { background: var(--sheet); }
+.ed-points li .ed-well:not(:first-child) :is(input, textarea) { font-weight: 400; }
+.ed-points li .ed-well:first-child { padding-right: 52px; }
+.ed-point-acts { position: absolute; right: 2px; top: 2px; display: flex; opacity: 0; }
+.ed-point-acts > .ed-grip { display: grid; }
+.ed-point-acts .bm-btn { color: var(--ink-3); }
+.ed-points li:focus-within > .ed-point-acts { opacity: 1; }
+.ed-points > .bm-btn { margin-left: -8px; color: var(--ink-2); }
+@media (hover: hover) and (pointer: fine) {
+  .ed-points li:hover > .ed-point-acts { opacity: 1; }
+  .ed-point-acts .bm-btn:hover { color: var(--ink); }
+}
+@media (hover: none) {
+  .ed-point-acts { opacity: 1; }
+}

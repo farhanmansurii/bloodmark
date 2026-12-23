@@ -1,0 +1,48 @@
+namespace expr
+
+pub const SCALE: i64 = 1000000
+pub const MAX_LENGTH: u64 = 4096
+pub const MAX_DEPTH: u64 = 64
+pub const MAX_OPS: u64 = 10000000
+pub const MAX_CONTEXT: u64 = 100000000
+
+/// `message` is a part of a sentence for people, such as `there is no "rat"`.
+/// `missing` is true when the data does not have `name`; `??` then takes its right side.
+/// `known` lists what exists instead, inside `owner` (empty for the data itself).
+/// `hint` says how to write it right, when the message alone does not.
+pub struct ExprError { pub message: str, pub position: u64, pub missing: bool = false, pub name: str = "", pub owner: str = "", pub known: Vec<str> = [], pub hint: str = "" }
+pub fn ExprError.format(e: ExprError) -> str { "${e.message} at byte ${e.position}" }
+
+/// Round a scaled number to 0 through 6 decimal places, half away from zero.
+pub fn round(value: i64, decimals: u64) -> i64 fails { ExprError } {
+    if decimals > 6 { fail ExprError { message: "decimal places must be between 0 and 6", position: 0 } }
+    let unit: i64 = 1
+    for i in decimals..6 { unit *= 10 }
+    let remainder = value % unit
+    let base = value - remainder
+    let magnitude = if remainder < 0 { -remainder } else { remainder }
+    if magnitude * 2 < unit { return base }
+    let delta = if value < 0 { -unit } else { unit }
+    try { std.i64.checked_add(base, delta)? } catch { std.Overflow {} => { fail ExprError { message: "the number is too big", position: 0 } } }
+}
+
+/// Indian currency formatting with two decimal places.
+pub fn inr(value: i64) -> str fails { ExprError } {
+    let n = round(value, 2)? / 10000
+    let negative = n < 0
+    // Dividing the scaled value first means negation is always representable.
+    let magnitude = if negative { -n } else { n }
+    let whole = magnitude / 100
+    let fraction = magnitude % 100
+    let digits = std.text.show(whole)
+    let out = if negative { "-₹" } else { "₹" }
+    for i in 0..digits.len() {
+        let remaining = digits.len() - i
+        if i > 0 && (remaining == 3 || (remaining > 3 && (remaining - 3) % 2 == 0)) { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    out.push(".")
+    if fraction < 10 { out.push("0") }
+    out.push(std.text.show(fraction))
+    out
+}

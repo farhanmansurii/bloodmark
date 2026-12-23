@@ -1,0 +1,49 @@
+namespace bloodmark
+
+/// The warnings about the printed pages, one in a line.
+fn warned(elements: str, data: str) -> str {
+    let out = ""
+    for x in reviewed(prepared(page_of(elements), data)).report.problems { out.push("${x.code} ${x.path[9..]}: ${x.text()}\n") }
+    out
+}
+
+test "a letter that the font does not have" {
+    assert warned(r#"{"type":"text","x":9,"y":9,"text":"José ₹ 5 अ"}"#, "") == "missing_character elements[0]: The font \"Helvetica\" has no \"₹\" and \"अ\", so they would not print.\n"
+    let table = r#"{"type":"table","x":9,"y":9,"w":200,"header":false,"columns":[{"key":"grams","label":"₹"}],"rows":"{{parts}}"}"#
+    assert warned(table, r#"{"parts":[{"grams":"5"},{"grams":"₹ 6"},{"grams":"₹ 7"}]}"#) == "missing_character elements[0]: The font \"Helvetica\" has no \"₹\", so it would not print.\n"
+    provide { std.sys.Host } {
+        let lost: Vec<Lost> = []
+        add_lost("₹ 5 अ\u{200b}\u{a0}", Font { face: 1 }, "", inter()?, mut lost)
+        assert lost.len() == 1 && lost[0].font == "Inter" && lost[0].letters == ["अ"]
+    }
+}
+
+test "words that print over other words" {
+    let name = r#"{"type":"text","x":9,"y":100,"font_size":36,"max_width":400,"text":"Maria Alexandra Konstantinopoulou-Papadimitriou"},"#
+    assert warned("$name${r#"{"type":"text","x":9,"y":150,"text":"has passed the course"}"#}", "") == "overlap elements[1]: \"Maria Alexandra\" goes down to y 220 and prints 70 points over \"has passed the course\", which starts at y 150.\n"
+    // A shadow, a watermark, turned words, a line to write on and a subtitle close to its title.
+    assert warned("$name${r##"{"type":"text","x":10,"y":101,"font_size":36,"max_width":400,"text":"Maria Alexandra Konstantinopoulou-Papadimitriou"},{"type":"text","x":9,"y":90,"font_size":90,"color":"#e5e7eb","text":"DRAFT"},{"type":"text","x":9,"y":90,"opacity":0.2,"text":"COPY of the copy"},{"type":"text","x":9,"y":90,"transform":{"rotate":30},"text":"TURNED words"},{"type":"text","x":9,"y":300,"text":"Name ______________"},{"type":"text","x":60,"y":299,"text":"Asha"},{"type":"text","x":9,"y":400,"font_size":30,"text":"Annual report"},{"type":"text","x":9,"y":434,"text":"for 2026"}"##}", "") == ""
+}
+
+test "a text or a table that is too long for its place" {
+    let body = r#"{"type":"text","x":9,"y":100,"max_width":200,"font_size":10,"line_height":12,"text":"{{body}}"},"#
+    let sign = r##"{"type":"group","id":"sign-off","elements":[{"type":"rect","x":9,"y":130,"w":90,"h":60,"fill":"#eeeeee"},{"type":"path","d":"M 9 160 L 90 150","stroke":"#113355"}]}"##
+    assert warned("$body$sign", r#"{"body":"one\ntwo"}"#) == ""
+    assert warned("$body$sign", r#"{"body":"one\ntwo\nthree\nfour"}"#) == "overlap elements[1]: \"one\" goes down to y 145 and prints 15 points over the group \"sign-off\", which starts at y 130.\n"
+    // Backgrounds and rules may lie under words.
+    assert warned("$body${r##"{"type":"rect","x":9,"y":110,"w":90,"h":60,"fill":"#eeeeee"},{"type":"line","x1":9,"y1":120,"x2":90,"y2":120}"##}", r#"{"body":"one\ntwo\nthree\nfour"}"#) == ""
+    let days = r#"{"type":"table","id":"days","x":9,"y":100,"w":200,"columns":[{"key":"day","label":"Day"},{"key":"note","label":""}],"rows":"{{days}}"},"#
+    let data = r#"{"days":[{"day":1,"note":""},{"day":2,"note":""},{"day":3,"note":""}]}"#
+    assert warned("$days${r#"{"type":"text","x":9,"y":140,"text":"3 days"}"#}", data) == "overlap elements[1]: The table \"days\" goes down to y 176 and prints 36 points over \"3 days\", which starts at y 140.\n"
+    // An empty column has room for other words.
+    assert warned("$days${r#"{"type":"text","x":120,"y":140,"text":"3 days"}"#}", data) == ""
+}
+
+test "what an edge of the page cuts" {
+    assert warned(r#"{"type":"text","x":560,"y":9,"text":"Harbour"},{"type":"rect","x":-20,"y":0,"w":700,"h":40}"#, "") == "off_page elements[0]: A part of \"Harbour\" is lost: it goes 8 points past the right edge of the page.\n"
+    assert warned(r#"{"type":"repeat","each":[1,2,3],"as":"n","elements":[{"type":"rect","id":"bar","x":"{{n * 400}}","y":9,"w":9,"h":9}]}"#, "") == "off_page elements[0].elements[0]: The shape \"bar\" is completely outside the page in item 2 and in 1 more item.\n"
+    let row = r#"{"type":"table","id":"parts","x":36,"y":36,"w":90,"columns":[{"key":"name","label":"Name"}],"rows":[{"name":"a"},{"name":"b"},{"name":"{{long}}"}]}"#
+    let long = ""
+    for _ in 0..900 { long.push("word ") }
+    assert warned(row, "{\"long\":\"$long\"}") == "off_page elements[0]: Row 3 of the table \"parts\" is higher than a page, so its end is lost.\n"
+}

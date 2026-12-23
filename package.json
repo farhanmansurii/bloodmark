@@ -1,5 +1,5 @@
 {
-  "name": "a4-page-engine",
+  "name": "bloodmark",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -7,8 +7,13 @@
     "demo"
   ],
   "scripts": {
-    "test": "node --experimental-strip-types packages/editor/commands.test.mjs && node --experimental-strip-types packages/editor/richtext.test.mjs && node --experimental-strip-types packages/core/pdf.test.mjs && npm test --workspace=@render/schema",
-    "schema": "npm run generate --workspace=@render/schema",
-    "demo": "npm run build --workspace=page-editor-demo"
+    "dev": "npm run dev --workspace=bloodmark-playground",
+    "build": "npm run build --workspace=bloodmark-playground",
+    "build:engine": "cd engine && BLOOD_CPU=-mno-simd128 blood build bloodmark.main --target wasm32-unknown-unknown --emit cdylib -o ../demo/public/engine.wasm",
+    "test": "npm run typecheck && node --experimental-strip-types --test --test-reporter=spec \"packages/*/*.test.mjs\" \"demo/src/**/*.test.mjs\" && npm run test:examples && npm test --workspace=@bloodmark/schema",
+    "test:examples": "if [ -f demo/public/engine.wasm ]; then node --experimental-strip-types --test --test-reporter=spec \"scripts/*.test.mjs\"; else echo 'The examples are not tested. Make demo/public/engine.wasm first: npm run build:engine'; fi",
+    "test:engine": "cd engine && blood test && blood build bloodmark.main --release -o .blood/bloodmark && cd .blood && for name in invoice showcase proposal large; do ./bloodmark render ../../examples/$name.json -o $name.pdf || exit 1; done && shasum -a 256 -c ../../goldens/sha256.txt",
+    "typecheck": "tsc -p demo/tsconfig.json && npm run typecheck --workspace=@bloodmark/schema",
+    "schema": "npm run generate --workspace=@bloodmark/schema"
   }
 }

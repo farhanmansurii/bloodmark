@@ -9,8 +9,8 @@ export default defineConfig({
     assetsInlineLimit: 0,
     rollupOptions: {
       input: {
-        main: "index.html",
-        playground: "playground.html",
+        playground: "index.html",
+        editor: "editor.html",
         docs: "docs.html",
       },
     },

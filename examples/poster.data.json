@@ -1,0 +1,12 @@
+{
+  "title": "Harbour Night",
+  "day": 28,
+  "month": "August",
+  "about": "Lanterns, boats and music between Pier 2 and the lighthouse",
+  "programme": [
+    { "time": "19.00", "what": "The lanterns are lit" },
+    { "time": "20.00", "what": "Brass band on the ferry" },
+    { "time": "21.30", "what": "All boats set out" },
+    { "time": "23.00", "what": "The last song" }
+  ]
+}

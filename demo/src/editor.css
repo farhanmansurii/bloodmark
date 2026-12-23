@@ -1,0 +1,3 @@
+/* The page around the editor. The editor brings its own styles. */
+html, body, #root { height: 100%; margin: 0; }
+body { overflow: hidden; overscroll-behavior: none; }

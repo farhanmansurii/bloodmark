@@ -1,0 +1,166 @@
+namespace bloodmark
+
+// The one way from a JSON text to something that can be drawn. Checking, filling, the preview and the PDF all start here.
+
+/// A template or a document after filling and reading. `root` is the filled document.
+pub struct Prepared {
+    pub template: bool
+    pub root: JVal
+    pub doc: Document
+    pub faces: Vec<Face>
+    pub report: Report
+}
+
+/// Says in words what is broken in a JSON text.
+priv fn broken_json(text: [u8], bad: std.json.Bad, in_data: bool) -> Problem {
+    let at = std.num.min(bad.at, text.len())
+    let sign = if at < text.len() { text[at] } else { 0 }
+    let what = if in_data { "The data" } else { "The template" }
+    let (message, hint) = if text.is_empty() { ("$what is empty.", "Write a group of fields: { ... }.") }
+        else if sign == '\'' { ("Names and texts need double quotes.", "Write \"name\" in place of 'name'.") }
+        else if sign == '/' { ("A comment is not allowed in JSON.", "Take the comment out.") }
+        else if sign == ',' { ("There is one comma too many.", "Take the comma out.") }
+        else if (sign == '}' || sign == ']') && before(text, at) == ',' { ("There is a comma before the closing ${sign_text(sign)}.", "Take the comma out.") }
+        else if at >= text.len() { ("The text ends too early.", "A closing }, ] or \" is missing.") }
+        else if sign == '"' && before(text, at) != ',' && bad.expected.contains(",") { ("A comma is missing before this place.", "Put a comma between two fields or items.") }
+        else if sign == '"' { ("A text is not closed, or it has a line break inside.", "Close it with \". Write a line break as \\n and a quote as \\\".") }
+        else if bad.expected.contains(":") { ("A colon is missing after the name.", "Write \"name\": value.") }
+        else if bad.expected.contains(",") { ("A comma or a closing bracket is missing before this place.", "Put a comma between two fields or items.") }
+        else if bad.expected == "str" { ("A name needs double quotes.", "Write \"name\": value.") }
+        else { ("This is not a value.", "A value is a \"text\", a number, true, false, null, a [list] or a {group}.") }
+    Problem { error: true, code: "bad_json", in_data, path: "", message: message, hint: hint, at: .Some(at) }
+}
+
+priv fn sign_text(b: u8) -> str { if b == '}' { "}" } else { "]" } }
+
+/// The last sign before `at` that is not a space.
+priv fn before(text: [u8], at: u64) -> u8 {
+    let i = at
+    while i > 0 {
+        i -= 1
+        if text[i] > ' ' { return text[i] }
+    }
+    0
+}
+
+/// Reads a template or a document as a tree. Nothing comes back when it cannot be used at all.
+priv fn read_root(text: [u8], mut r: Report) -> Option<JVal> {
+    let root = load_json_tree(text) catch { bad => { r.add(broken_json(text, bad, false)); return .None } }
+    if !(root is .Obj(_)) { r.error("bad_type", "", "The template must be a group of fields, but it is ${root.in_words()}.", "Start with { \"version\": 1, \"kind\": \"template\", \"pages\": [] }."); return .None }
+    match j_view(root, "version") {
+        .None => { r.error("missing_key", "", "\"version\" is missing.", "Add \"version\": 1."); return .None },
+        .Some(.Num(n)) if n == 1.0 => (),
+        .Some(v) => { r.error("bad_version", "version", "This engine reads version 1, but this is ${v.in_words()}.", "Write \"version\": 1."); return .None },
+    }
+    match j_view(root, "kind") {
+        .None | .Some(.Null) => (),
+        .Some(.Str(s)) if s == "template" || s == "document" => (),
+        .Some(v) => { r.error("wrong_kind", "kind", "\"kind\" cannot be ${v.in_words()}.", "Write \"template\" when the data is still to be filled in, or \"document\" when it is ready to draw."); return .None },
+    }
+    .Some(root)
+}
+
+/// The data with the names in it. No data at all is an empty group.
+priv fn read_data(data: [u8], mut r: Report) -> Option<std.json.Value> {
+    let given: [u8] = if data.is_empty() { "{}" } else { data }
+    let v = std.json.Value.parse_bytes(given) catch { bad => { r.add(broken_json(data, bad, true)); return .None } }
+    if v is .Object { .. } { return .Some(v) }
+    r.add(Problem { error: true, code: "bad_type", in_data: true, path: "", message: "The data must be a group of fields.", hint: "Write it like { \"name\": \"Asha Verma\" }.", at: .None })
+    .None
+}
+
+priv fn fill_root(root: JVal, data: [u8], mut r: Reader) -> JVal needs { Files } {
+    let .Some(values) = read_data(data, mut r.report) else { return .Failed }
+    let ctx = expr.Context.new(values) catch { err => {
+        r.report.add(Problem { error: true, code: "bad_value", in_data: true, path: "", message: "The data cannot be used: ${err.message}.", hint: "Make it smaller.", at: .None })
+        return .Failed
+    } }
+    let f = Fill { ctx, broken_totals: false }
+    fill_template(root, mut f, mut r)
+}
+
+/// Fills a template, or takes a document as it is, and reads the result. It never stops at the first problem.
+pub fn prepare(text: [u8], data: [u8]) -> Prepared needs { Files } {
+    let r = Reader.new()
+    let template = true
+    let root = JVal.Failed
+    let doc = Document { dpi: DEFAULT_DPI, pages: [], files: FileTable { names: [], blobs: [] } }
+    if read_root(text, mut r.report) is .Some(tree) {
+        root = tree
+        template = j_text(root, "kind") != "document"
+        check_keys(root, "file", "", template, mut r.report)
+        check_names(root, template, mut r.report)
+        read_fonts(root, mut r)
+        if template { root = fill_root(root, data, mut r) }
+        if root is .Obj(_) { doc = read_document(root, mut r) }
+    } else { let _ = read_data(data, mut r.report) }
+    Prepared { template, root, doc, faces: r.fonts.faces, report: r.report }
+}
+
+/// The report of a check: `{"ok":true,"kind":"template","pages":1,"problems":[]}`.
+pub fn check_json(p: Prepared, text: [u8], data: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"ok\":${p.report.errors == 0},\"kind\":\"${if p.template { "template" } else { "document" }}\",\"pages\":${p.doc.pages.len()},\"problems\":")
+    p.report.push_json(mut out, text, data)
+    out.push_byte('}')
+    out.into_vec()
+}
+
+/// A part of a document without the notes of programs, `name` and `meta`.
+priv fn without_notes(v: JVal) -> JVal {
+    match v {
+        .Arr(items) => .Arr(items.map({ x => without_notes(x) })),
+        .Obj(fields) => {
+            let out: Vec<JField> = []
+            for f in fields { if f.key != "name" && f.key != "meta" { out.push(JField { key: f.key.clone(), val: without_notes(f.val) }) } }
+            .Obj(out)
+        },
+        _ => v.clone(),
+    }
+}
+
+/// The document as JSON. Of its assets only those are in it that it uses and that hold data.
+/// The one `in_pdf` holds nothing that is not on its pages.
+pub fn document_json(p: Prepared, in_pdf: bool) -> Vec<u8> {
+    let .Obj(fields) = p.root else { return [] }
+    let names = p.doc.files.names.clone()
+    for font in j_items(p.root, "font_files") ?? [] { names.push(j_text(font, "src")) }
+    let assets: Vec<JField> = []
+    for name in names {
+        let key = asset_name(name, p.root)
+        if field_view(assets, key) is .None && asset_data(key, p.root) is .Some(data) { assets.push(JField { key, val: .Obj([JField { key: "data", val: .Str(data.to_owned()) }]) }) }
+    }
+    let out: Vec<JField> = []
+    for f in fields {
+        if in_pdf && (f.key == "pages" || f.key == "every_page") { out.push(JField { key: f.key.clone(), val: without_notes(f.val) }) }
+        else if f.key != "assets" { out.push(f.clone()) }
+        else if !assets.is_empty() { out.push(JField { key: "assets", val: .Obj(assets.clone()) }) }
+    }
+    dump_json(.Obj(out))
+}
+
+/// The filled document with the report: `{"ok":true,"document":{},"problems":[]}`. Without a document when there is an error.
+pub fn fill_json(p: Prepared, text: [u8], data: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let ok = p.report.errors == 0
+    out.push_str("{\"ok\":$ok")
+    if ok { out.push_str(",\"document\":"); out.push_bytes(document_json(p, false)) }
+    out.push_str(",\"problems\":")
+    p.report.push_json(mut out, text, data)
+    out.push_byte('}')
+    out.into_vec()
+}
+
+/// Draws the PDF. `embed` puts the document into it, so that it can be opened again.
+pub fn make_pdf(p: Prepared, embed: bool) -> Vec<u8> fails { Error } {
+    if p.report.errors > 0 { fail .Json }
+    let dl = layout_document(p.doc, p.faces, false, ImageCache.new())?
+    let source: Vec<u8> = if embed { document_json(p, true) } else { [] }
+    write_pdf(dl, p.faces, source)
+}
+
+pub fn format_ms(ns: u64) -> str {
+    let s = ""
+    std.text.push_f64_trimmed(mut s, ns.to_f64() / 1000000.0, 3)
+    s
+}

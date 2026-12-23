@@ -1,0 +1,126 @@
+namespace bloodmark
+
+/// A piece of a template or a document. A field with an empty name is a note for the engine itself and is never written.
+pub enum JVal {
+    Null
+    Bool(bool)
+    Num(f64)
+    Str(str)
+    Arr(Vec<JVal>)
+    Obj(Vec<JField>)
+    /// Could not be worked out. Its problem is already in the report.
+    Failed
+}
+
+pub struct JField {
+    pub key: str
+    pub val: JVal
+}
+
+priv fn read_tree(mut p: std.json.Pull) -> JVal fails { std.json.Bad } {
+    match p.peek_kind()? {
+        .Null => { p.read_null()?; JVal.Null },
+        .Bool => .Bool(p.read_bool()?),
+        .Number => .Num(p.read_f64()?),
+        .Str => .Str(p.read_str()?),
+        .Array => {
+            p.enter_array()?
+            let items: Vec<JVal> = []
+            while p.next_elem_kind()? is .Some(_) { items.push(read_tree(mut p)?) }
+            .Arr(items)
+        },
+        .Object => {
+            p.enter_object()?
+            let fields: Vec<JField> = []
+            while true {
+                let key = if p.next_field_key()? is .Some(raw) { std.json.key_str(raw)? } else { break }
+                fields.push(JField { key, val: read_tree(mut p)? })
+            }
+            .Obj(fields)
+        },
+    }
+}
+
+pub fn load_json_tree(bytes: [u8]) -> JVal fails { std.json.Bad } {
+    let p = std.json.Pull.new(bytes)
+    let tree = read_tree(mut p)?
+    if !p.at_end() { fail std.json.Bad { at: p.offset(), expected: "the end", found: .End } }
+    tree
+}
+
+/// The value of a field. The last one wins when a name is there twice, as in JavaScript.
+pub fn field_view(fields: [JField], key: str) -> Option<view JVal> {
+    let i = fields.len()
+    while i > 0 {
+        i -= 1
+        if fields[i].key == key { return .Some(fields[i].val) }
+    }
+    .None
+}
+
+pub fn j_view(v: JVal, key: str) -> Option<view JVal> {
+    match v { .Obj(fields) => field_view(fields, key), _ => .None }
+}
+
+/// A number the way a person writes it.
+priv fn push_number(mut out: str, n: f64) {
+    let whole = n.to_i64()
+    if n == whole.to_f64() && n < 9007199254740992.0 && n > -9007199254740992.0 { std.text.push_i64(mut out, whole) }
+    else { std.text.push_f64_shortest(mut out, n) }
+}
+
+/// Does this word stand in a text somewhere in here?
+pub fn JVal.has_text(v: JVal, word: str) -> bool {
+    match v {
+        .Str(s) => s.contains(word),
+        .Arr(items) => items.any({ x => x.has_text(word) }),
+        .Obj(fields) => fields.any({ f => f.val.has_text(word) }),
+        _ => false,
+    }
+}
+
+/// The text in a field, or an empty text when it is missing or is not a text.
+pub fn j_text(v: JVal, key: str) -> str {
+    if j_view(v, key) is .Some(.Str(s)) { s.clone() } else { "" }
+}
+
+priv fn list_view(v: JVal) -> Option<[JVal]> { match v { .Arr(items) => .Some(items.view_of()), _ => .None } }
+
+/// The items of a list field, or nothing when it is no list.
+pub fn j_items(v: JVal, key: str) -> Option<[JVal]> { if j_view(v, key) is .Some(x) { list_view(x) } else { .None } }
+
+priv fn dump_into(mut out: std.bytes.Bytes, v: JVal) {
+    match v {
+        .Null | .Failed => out.push_str("null"),
+        .Bool(b) => out.push_str(if b { "true" } else { "false" }),
+        .Num(n) => { let s = ""; push_number(mut s, n); out.push_str(s) },
+        .Str(s) => std.json.push_str(mut out, s),
+        .Arr(items) => {
+            out.push_byte('[')
+            for i in 0..items.len() {
+                if i > 0 { out.push_byte(',') }
+                dump_into(mut out, items[i])
+            }
+            out.push_byte(']')
+        },
+        .Obj(fields) => {
+            out.push_byte('{')
+            let first = true
+            for f in fields {
+                if f.key.is_empty() { continue }
+                if !first { out.push_byte(',') }
+                first = false
+                std.json.push_str(mut out, f.key)
+                out.push_byte(':')
+                dump_into(mut out, f.val)
+            }
+            out.push_byte('}')
+        },
+    }
+}
+
+pub fn dump_json(v: JVal) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    dump_into(mut out, v)
+    out.into_vec()
+}

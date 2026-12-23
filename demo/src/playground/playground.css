@@ -1,0 +1,32 @@
+/* The desk: a panel over the full height, the paper, and above the paper its name and what to do with it. */
+html, body { height: 100%; margin: 0; overscroll-behavior: none; }
+body { overflow: hidden; }
+.pg {
+  /* `clip`, because a field with the focus can scroll what is only `hidden`. */
+  position: relative; display: grid; height: 100dvh; overflow: clip; background: var(--desk);
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  /* However wide the panel was before, a small window keeps room for the page. */
+  grid-template: 52px minmax(0, 1fr) / min(var(--panel, 424px), 100vw - 380px) 12px minmax(0, 1fr);
+  grid-template-areas: "panel split bar" "panel split stage";
+}
+.pg-panel {
+  grid-area: panel; display: flex; flex-direction: column; min-height: 0; min-width: 0; margin: 10px 0 10px 10px;
+  border-radius: var(--r-l); background: var(--sheet); box-shadow: var(--inset); overflow: hidden;
+}
+.pg .bm-split { grid-area: split; z-index: 1; }
+
+/* The head of the panel: whose tool this is, what to start with, and what to look at. */
+.pg-top { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 52px; padding: 0 8px 0 18px; }
+.pg-head {
+  position: relative; z-index: 2; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 0 8px 0 18px; box-shadow: 0 1px 0 var(--rule);
+}
+
+/* The blue thread from the field with the focus to its print. It lies on the paper and under everything that floats. */
+.pg-thread { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; visibility: hidden; fill: none; stroke: var(--blue); stroke-width: 1.25; }
+.pg-thread[data-on] { visibility: visible; }
+.pg-thread circle { fill: var(--blue); stroke: none; }
+/* On the paper it keeps the light colour, and an edge of white for a dark picture. */
+.pg-thread g { color-scheme: light; }
+.pg-thread g path { stroke: var(--blue); }
+.pg-thread g path:first-child { stroke: white; stroke-width: 3.5; opacity: 0.7; }

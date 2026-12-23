@@ -1,10 +1,20 @@
-# @render/schema
+# @bloodmark/schema
 
-Zod schema for document format v1. This package is the source of truth. `schema/document-v1.schema.json` is generated from it.
+The JSON format, version 1, as a [Zod](https://zod.dev) schema. `schema/document-v1.schema.json` is made from it: run `npm run schema` after a change.
 
-```sh
-npm test
-npm run generate
+```ts
+import { checkShape } from "@bloodmark/schema";
+
+const { ok, problems } = checkShape(JSON.parse(text));
 ```
 
-`parseDocument` returns `{ ok, errors }` with paths such as `pages[0].elements[2].fill`. Unknown keys fail. `defineTemplate({ input, document })` checks the document once and parses template data with the input schema.
+`checkShape` finds wrong keys and values in a template or a document, in the same shape as the problems of the engine. An unknown key is a warning. It does not look at the data, the files or the page. For that, use `check` of `@bloodmark/core`.
+
+| Export | What it is |
+|---|---|
+| `templateSchema`, `documentSchema` | one kind of file. In a template, a `{{placeholder}}` can stand for any value |
+| `formatSchema` | both, told apart by `kind` |
+| `toJSONSchema()` | both as JSON Schema |
+| `defineTemplate({ data, template })` | joins a template with your own Zod schema for its data |
+
+A test compares the keys with the ones that the engine reads, so the two stay the same.

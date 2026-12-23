@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "kind": "template",
+  "styles": {
+    "huge": {
+      "font": "Helvetica-Bold",
+      "font_size": 84.9,
+      "letter_spacing": -4.25,
+      "line_height": 1,
+      "color": "#6a0d2b",
+      "shrink": true
+    },
+    "small": { "font": "Helvetica", "font_size": 9.5, "line_height": 1.45, "color": "#6a0d2b" }
+  },
+  "pages": [
+    {
+      "size": "A6",
+      "landscape": true,
+      "fill": "#ffc2d1",
+      "margins": 24,
+      "elements": [
+        {
+          "type": "text",
+          "id": "headline",
+          "style": "huge",
+          "x": 20.19,
+          "y": 24,
+          "max_width": 380.34,
+          "text": "{{headline}}"
+        },
+        {
+          "type": "group",
+          "id": "slip",
+          "transform": { "translate": [0, 193], "rotate": 9 },
+          "elements": [
+            { "type": "rect", "x": -60, "y": 0, "w": 600, "h": 300, "fill": "#ff8fa9" },
+            {
+              "type": "group",
+              "id": "boat",
+              "transform": { "translate": [196.7, -91.14], "rotate": -4, "scale": 5.7 },
+              "elements": [
+                {
+                  "type": "path",
+                  "d": "M0 0C30 7.5 68 6.5 100 -9C97 5 91 13 80 16C55 21 24 19 6 14Z",
+                  "fill": "#6a0d2b"
+                },
+                {
+                  "type": "path",
+                  "d": "M1.2 2.8C28.8 9.8 65.4 9.4 98.4 -1.7M2.5 5.7C27.5 12.2 62.7 12.4 95 5.3M3.7 8.7C26.3 14.6 59.9 15.5 90.5 11.1M4.9 11.5C25.1 16.9 57.3 18.4 85.7 14.4",
+                  "stroke": "#ffc2d1",
+                  "stroke_width": 0.6
+                },
+                {
+                  "type": "text",
+                  "id": "name",
+                  "style": "small",
+                  "x": 5,
+                  "y": 1.7,
+                  "max_width": 14,
+                  "text": "{{boat}}",
+                  "font_size": 2.1,
+                  "color": "#ffc2d1",
+                  "shrink": true,
+                  "transform": { "rotate": 10.5 }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "push",
+              "style": "huge",
+              "x": 26.7,
+              "y": -60.96,
+              "max_width": 190.1,
+              "align": "right",
+              "text": "{{push}}",
+              "italic": true
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "id": "details",
+          "style": "small",
+          "x": 24,
+          "y": 238,
+          "max_width": 250,
+          "text": "We launch {{boat}} on {{day}}\nat {{time}}, when the water is highest.\n{{place}}. {{after}}"
+        }
+      ]
+    }
+  ]
+}

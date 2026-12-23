@@ -1,0 +1,363 @@
+{
+  "version": 1,
+  "kind": "template",
+  "font_files": [{ "name": "Inter", "src": "fonts/Inter-Regular.ttf" }],
+  "styles": {
+    "body": { "font": "Inter", "font_size": 9.5, "color": "#1d2126", "line_height": 1.55, "wrap": true },
+    "label": { "font": "Inter", "font_size": 8, "color": "#6b7280", "wrap": false }
+  },
+  "pages": [
+    {
+      "size": "A4",
+      "margins": { "top": 48, "right": 48, "bottom": 48, "left": 48 },
+      "elements": [
+        {
+          "id": "picture",
+          "type": "group",
+          "clip": { "type": "rect", "x": 0, "y": 0, "w": 595.28, "h": 304 },
+          "elements": [
+            {
+              "type": "rect",
+              "x": 0,
+              "y": 0,
+              "w": 595.28,
+              "h": 226,
+              "fill": {
+                "type": "linear",
+                "x1": 0,
+                "y1": 0,
+                "x2": 0,
+                "y2": 226,
+                "stops": [
+                  { "offset": 0, "color": "#17294a" },
+                  { "offset": 0.45, "color": "#4a5f94" },
+                  { "offset": 0.78, "color": "#d88f7c" },
+                  { "offset": 1, "color": "#ffd49a" }
+                ]
+              }
+            },
+            { "type": "ellipse", "x": 366, "y": 151, "w": 150, "h": 150, "fill": "#ffe1a8", "opacity": 0.22 },
+            { "type": "ellipse", "x": 396, "y": 181, "w": 90, "h": 90, "fill": "#fff0cf" },
+            {
+              "type": "path",
+              "d": "M 0 226 L 0 206 C 40 196 70 214 116 208 C 160 200 196 190 238 204 C 270 214 300 219 336 226 Z",
+              "fill": "#5a5c86"
+            },
+            {
+              "type": "path",
+              "d": "M 470 226 C 506 214 540 216 595.28 200 L 595.28 226 Z",
+              "fill": "#6d5f82"
+            },
+            {
+              "type": "rect",
+              "x": 0,
+              "y": 226,
+              "w": 595.28,
+              "h": 78,
+              "fill": {
+                "type": "linear",
+                "x1": 0,
+                "y1": 226,
+                "x2": 0,
+                "y2": 304,
+                "stops": [{ "offset": 0, "color": "#3f5f92" }, { "offset": 1, "color": "#14233f" }]
+              }
+            },
+            {
+              "type": "rect",
+              "x": 404,
+              "y": 238,
+              "w": 74,
+              "h": 3,
+              "radius": 1.5,
+              "fill": "#ffd49a",
+              "opacity": 0.75
+            },
+            {
+              "type": "rect",
+              "x": 390,
+              "y": 247,
+              "w": 44,
+              "h": 2.6,
+              "radius": 1.3,
+              "fill": "#ffd49a",
+              "opacity": 0.75
+            },
+            {
+              "type": "rect",
+              "x": 446,
+              "y": 247,
+              "w": 52,
+              "h": 2.6,
+              "radius": 1.3,
+              "fill": "#ffd49a",
+              "opacity": 0.75
+            },
+            {
+              "type": "rect",
+              "x": 412,
+              "y": 257,
+              "w": 66,
+              "h": 2.4,
+              "radius": 1.2,
+              "fill": "#ffd49a",
+              "opacity": 0.75
+            },
+            {
+              "type": "rect",
+              "x": 398,
+              "y": 267,
+              "w": 30,
+              "h": 2.2,
+              "radius": 1.1,
+              "fill": "#ffd49a",
+              "opacity": 0.75
+            },
+            {
+              "type": "rect",
+              "x": 440,
+              "y": 268,
+              "w": 34,
+              "h": 2.2,
+              "radius": 1.1,
+              "fill": "#ffd49a",
+              "opacity": 0.75
+            },
+            {
+              "type": "rect",
+              "x": 420,
+              "y": 279,
+              "w": 44,
+              "h": 2,
+              "radius": 1,
+              "fill": "#ffd49a",
+              "opacity": 0.75
+            },
+            {
+              "type": "polygon",
+              "points": [[131, 131], [595.28, 62], [595.28, 128]],
+              "fill": {
+                "type": "linear",
+                "x1": 131,
+                "y1": 0,
+                "x2": 595.28,
+                "y2": 0,
+                "stops": [{ "offset": 0, "color": "#fff3d6" }, { "offset": 1, "color": "#8791b5" }]
+              },
+              "opacity": 0.2
+            },
+            {
+              "type": "polygon",
+              "points": [[117, 236], [122, 142], [138, 142], [143, 236]],
+              "fill": "#f7f3ea"
+            },
+            {
+              "type": "polygon",
+              "points": [[120.1, 178], [121.1, 159], [138.9, 159], [139.9, 178]],
+              "fill": "#c2432f"
+            },
+            {
+              "type": "polygon",
+              "points": [[118.1, 216], [119.1, 197], [140.9, 197], [141.9, 216]],
+              "fill": "#c2432f"
+            },
+            { "type": "rect", "x": 118, "y": 138, "w": 24, "h": 4, "radius": 1, "fill": "#16263f" },
+            { "type": "rect", "x": 124, "y": 125, "w": 12, "h": 13, "fill": "#ffe7ad" },
+            {
+              "type": "path",
+              "d": "M 121 125 L 139 125 C 137 117 133 114 130 113 C 127 114 123 117 121 125 Z",
+              "fill": "#16263f"
+            },
+            {
+              "type": "path",
+              "d": "M 60 262 C 72 240 92 238 104 232 C 118 226 146 226 160 235 C 176 242 196 246 210 262 Z",
+              "fill": "#14233f"
+            },
+            { "type": "path", "d": "M 296 196 C 308 208 314 224 316 238 L 296 238 Z", "fill": "#fdf6e6" },
+            { "type": "path", "d": "M 292 204 C 286 216 281 228 279 238 L 292 238 Z", "fill": "#e9dcc2" },
+            {
+              "type": "path",
+              "d": "M 274 242 L 322 242 C 319 250 314 253 306 253 L 288 253 C 280 253 276 249 274 242 Z",
+              "fill": "#14233f"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "x": 48,
+          "y": 44,
+          "text": "{{station.name}}",
+          "font": "Inter",
+          "font_size": 10.5,
+          "color": "#ffffff",
+          "opacity": 0.86,
+          "wrap": false
+        },
+        {
+          "id": "title",
+          "type": "text",
+          "x": 46,
+          "y": 60,
+          "text": "{{month}}",
+          "font": "Inter",
+          "font_size": 36,
+          "color": "#ffffff",
+          "wrap": false
+        },
+        {
+          "type": "text",
+          "x": 47,
+          "y": 330,
+          "text": "{{number(max(high), 1)}}°",
+          "font": "Inter",
+          "font_size": 26,
+          "color": "#1d2126",
+          "wrap": false
+        },
+        { "type": "text", "style": "label", "x": 48, "y": 364, "text": "the warmest hour" },
+        {
+          "type": "text",
+          "x": 171,
+          "y": 330,
+          "text": "{{number(min(low), 1)}}°",
+          "font": "Inter",
+          "font_size": 26,
+          "color": "#1d2126",
+          "wrap": false
+        },
+        { "type": "text", "style": "label", "x": 172, "y": 364, "text": "the coldest hour" },
+        {
+          "type": "text",
+          "x": 285,
+          "y": 330,
+          "text": "{{number(sum(rain), 1)}} mm",
+          "font": "Inter",
+          "font_size": 26,
+          "color": "#1d2126",
+          "wrap": false
+        },
+        { "type": "text", "style": "label", "x": 286, "y": 364, "text": "of rain" },
+        {
+          "type": "text",
+          "x": 438,
+          "y": 330,
+          "text": "{{number(max(rain), 1)}} mm",
+          "font": "Inter",
+          "font_size": 26,
+          "color": "#1d2126",
+          "wrap": false
+        },
+        { "type": "text", "style": "label", "x": 439, "y": 364, "text": "on the wettest day" },
+        {
+          "type": "line",
+          "x1": 48,
+          "y1": 394,
+          "x2": 547.28,
+          "y2": 394,
+          "stroke": "#1d2126",
+          "stroke_width": 0.8
+        },
+        {
+          "type": "text",
+          "style": "body",
+          "x": 48,
+          "y": 406,
+          "max_width": 499.28,
+          "text": "Each bar goes from the coldest to the warmest hour of a day. The rain hangs below it."
+        },
+        {
+          "type": "line",
+          "x1": 48,
+          "y1": 452,
+          "x2": 547.28,
+          "y2": 452,
+          "stroke": "#e4e6ea",
+          "stroke_width": 0.7
+        },
+        { "type": "text", "style": "label", "x": 48, "y": 441, "text": "20°" },
+        {
+          "type": "line",
+          "x1": 48,
+          "y1": 532,
+          "x2": 547.28,
+          "y2": 532,
+          "stroke": "#e4e6ea",
+          "stroke_width": 0.7
+        },
+        { "type": "text", "style": "label", "x": 48, "y": 521, "text": "10°" },
+        {
+          "type": "line",
+          "x1": 48,
+          "y1": 612,
+          "x2": 547.28,
+          "y2": 612,
+          "stroke": "#e4e6ea",
+          "stroke_width": 0.7
+        },
+        { "type": "text", "style": "label", "x": 48, "y": 601, "text": "0°" },
+        {
+          "type": "repeat",
+          "each": "high",
+          "as": "top",
+          "elements": [
+            {
+              "type": "rect",
+              "x": "{{76 + (index + 0.5) * 471.28 / count(high) - 4.5}}",
+              "y": "{{612 - top * 8}}",
+              "w": 9,
+              "h": "{{(top - (low[index] ?? top)) * 8}}",
+              "radius": 4.5,
+              "fill": "{{top >= 15 ? '#ee7b48' : top >= 12 ? '#f2b03c' : top >= 9 ? '#74b8a4' : '#5f93d8'}}"
+            },
+            {
+              "type": "if",
+              "when": "index % 5 == 4 || index == 0",
+              "elements": [
+                {
+                  "type": "text",
+                  "style": "label",
+                  "x": "{{76 + (index + 0.5) * 471.28 / count(high) - 10}}",
+                  "y": 632,
+                  "max_width": 20,
+                  "align": "center",
+                  "text": "{{index + 1}}"
+                }
+              ]
+            },
+            {
+              "type": "rect",
+              "x": "{{76 + (index + 0.5) * 471.28 / count(high) - 4.5}}",
+              "y": 650,
+              "w": 9,
+              "h": "{{(rain[index] ?? 0) * 2.6}}",
+              "radii": [0, 0, 4.5, 4.5],
+              "fill": "#2f5d8c",
+              "opacity": 0.85
+            }
+          ]
+        },
+        {
+          "type": "line",
+          "x1": 48,
+          "y1": 650,
+          "x2": 547.28,
+          "y2": 650,
+          "stroke": "#1d2126",
+          "stroke_width": 0.8
+        },
+        { "type": "text", "style": "body", "x": 48, "y": 732, "max_width": 318, "text": "{{note}}" },
+        {
+          "type": "text",
+          "style": "label",
+          "x": 397.28,
+          "y": 734,
+          "max_width": 150,
+          "align": "right",
+          "line_height": 1.5,
+          "wrap": true,
+          "text": "Read by {{station.keeper}}\n{{station.place}}"
+        }
+      ]
+    }
+  ]
+}

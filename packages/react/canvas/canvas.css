@@ -1,0 +1,95 @@
+/* What stands on the pages for moving, sizing and colouring. */
+
+/* The strip with the name and the dock stay in front of all that floats on the pages. */
+.ed-scroll { isolation: isolate; }
+
+/* The bar beside the selection */
+.ed-bar {
+  position: absolute; z-index: 1; left: 0; top: 0; display: flex; align-items: center; gap: 1px; width: max-content; height: calc(var(--h-s) + 8px); padding: 0 4px; border-radius: 10px;
+  background: var(--float); box-shadow: var(--lift); cursor: default; user-select: none; transition: opacity 120ms ease 40ms;
+}
+@starting-style { .ed-bar:not([data-still]) { opacity: 0; } }
+.ed-bar[data-out] { visibility: hidden; }
+.ed-bar > .ed-rule { margin: 0 5px; }
+
+/* A colour on a button. The ring around it keeps white in sight. */
+.ed-ink { position: relative; display: block; width: 16px; height: 16px; margin: 0 -3px; border-radius: 50%; background: var(--paint, none); box-shadow: inset 0 0 0 1px var(--rule-2); font-style: normal; }
+.ed-ink[data-look="ring"] { mask: radial-gradient(circle, transparent 4.5px, black 5px); }
+.ed-ink[data-mixed] { background: repeating-linear-gradient(135deg, var(--rule-2) 0 2px, transparent 2px 4px); }
+.ed-ink[data-none] { mask: none; background: linear-gradient(to top left, transparent calc(50% - 0.75px), var(--ink-3) calc(50% - 0.75px) calc(50% + 0.75px), transparent calc(50% + 0.75px)); }
+.ed-ink[data-look="letter"] { border-radius: 0; background: none; box-shadow: none; font-size: 13px; line-height: 12px; font-weight: 600; text-align: center; }
+.ed-ink[data-look="letter"]::after { content: ""; position: absolute; inset: auto 0 0; height: 3px; border-radius: 1.5px; background: var(--paint, var(--rule-2)); box-shadow: 0 0 0 1px var(--rule); }
+
+/* A number between its two steps */
+.ed-count { display: flex; align-items: center; }
+.ed-count input, .ed-pulled label input { padding: 0; border: 0; outline: none; background: none; border-radius: var(--r-s); font-weight: 500; font-variant-numeric: tabular-nums; transition: background-color 120ms ease, box-shadow 120ms ease; }
+.ed-count input { display: block; width: 36px; height: var(--h-s); text-align: center; }
+.ed-count input::placeholder { font-size: 12px; font-weight: 400; color: var(--ink-3); }
+.ed-count input:focus, .ed-pulled label input:focus { background: var(--sheet); box-shadow: inset 0 0 0 1px var(--blue), 0 0 0 3px var(--blue-tint); }
+@media (hover: hover) and (pointer: fine) {
+  .ed-count input:hover:not(:focus), .ed-pulled label input:hover:not(:focus) { background: var(--hover); }
+}
+
+/* A number with its sign, which people can pull at */
+.ed-bar > .ed-well { width: 74px; height: var(--h-s); min-height: 0; margin: 0 2px; }
+
+/* The lines that a drag stops at. A space has two ends and its size in mm. */
+.ed-guide { background: var(--blue); }
+.ed-guide[data-axis="x"] { width: 1px; }
+.ed-guide[data-axis="y"] { height: 1px; }
+.ed-guide[data-gap]::before, .ed-guide[data-gap]::after { content: ""; position: absolute; background: var(--blue); }
+.ed-guide[data-gap][data-axis="x"]::before, .ed-guide[data-gap][data-axis="x"]::after { left: -3px; width: 7px; height: 1px; }
+.ed-guide[data-gap][data-axis="y"]::before, .ed-guide[data-gap][data-axis="y"]::after { top: -3px; width: 1px; height: 7px; }
+.ed-guide[data-axis="x"]::after { bottom: 0; }
+.ed-guide[data-axis="y"]::after { right: 0; }
+.ed-guide[data-thin] { background: repeating-linear-gradient(var(--way), var(--blue) 0 3px, transparent 3px 6px); }
+.ed-guide[data-thin][data-axis="x"] { --way: 180deg; }
+.ed-guide[data-thin][data-axis="y"] { --way: 90deg; }
+.ed-guide small, .ed-between small {
+  position: absolute; left: 50%; top: 50%; z-index: 1; padding: 0 5px; border-radius: 5px; background: var(--blue); color: white; translate: -50% -50%;
+  font: 500 11px/16px var(--sans); font-variant-numeric: tabular-nums;
+}
+.ed-guide[data-axis="x"] > small[data-beside] { left: 7px; translate: 0 -50%; }
+.ed-guide[data-axis="y"] > small[data-beside] { top: 7px; translate: -50% 0; }
+.ed-tag { margin: 18px 0 0 14px; transform: none; }
+.ed-tag[data-finger] { margin: -64px 0 0; transform: translateX(-50%); }
+
+/* The spaces of a row, a column or a grid. A narrow one is still 12px wide for the pointer. */
+.ed-between { pointer-events: auto; touch-action: none; }
+.ed-between[data-axis="x"] { cursor: ew-resize; }
+.ed-between[data-axis="y"] { cursor: ns-resize; }
+.ed-between::before { content: ""; position: absolute; }
+.ed-between[data-axis="x"]::before { inset: 0 min(0px, (100% - 12px) / 2); }
+.ed-between[data-axis="y"]::before { inset: min(0px, (100% - 12px) / 2) 0; }
+.ed-between::after { content: ""; position: absolute; left: 50%; top: 50%; border: 1.5px solid var(--blue); border-radius: 3px; background: white; translate: -50% -50%; }
+.ed-between[data-axis="x"]::after { top: var(--mark); width: 6px; height: 16px; }
+.ed-between[data-axis="y"]::after { left: var(--mark); width: 16px; height: 6px; }
+.ed-between[data-axis="x"] > small { top: var(--mark); }
+.ed-between[data-axis="y"] > small { left: var(--mark); }
+.ed-between[data-quiet]::after, .ed-between[data-on]::after, .ed-between > small { display: none; }
+.ed-between[data-on] { background: color-mix(in oklab, var(--blue), transparent 86%); }
+.ed-between[data-on] > small { display: block; }
+@media (hover: hover) and (pointer: fine) {
+  .ed-between:hover { background: color-mix(in oklab, var(--blue), transparent 86%); }
+  .ed-between:hover::after { display: none; }
+  .ed-between:hover > small { display: block; }
+}
+/* The bar makes room for the distances, but the keys can still go to it. */
+.ed-bar[data-aside] { opacity: 0; pointer-events: none; transition: none; }
+
+/* The panels of the bar */
+.ed-card { display: grid; gap: 12px; width: 212px; }
+.ed-card h4 { margin: 2px 0 -6px; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--ink-2); }
+.ed-pulled { display: grid; }
+.ed-pulled > label { display: flex; align-items: center; justify-content: space-between; }
+.ed-pulled h4 { margin: 0; }
+.ed-pulled label input { width: 68px; height: var(--h-s); margin-right: -6px; padding: 0 6px; text-align: right; }
+.ed-tries { display: flex; gap: 2px; margin: -7px; }
+
+@media (max-width: 759.98px) {
+  .ed-bar { max-width: calc(100vw - 16px); overflow-x: auto; scrollbar-width: none; }
+  .ed-bar > * { flex: none; }
+}
+
+/* A hidden element keeps its row, so people can bring it back. */
+.ed-item[data-away] .ed-name { opacity: 0.5; }

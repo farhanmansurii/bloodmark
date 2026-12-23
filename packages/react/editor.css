@@ -1,0 +1,358 @@
+@import "./writing/writing.css";
+@import "./canvas/canvas.css";
+@import "./insert/insert.css";
+@import "./pages/pages.css";
+@import "./command/command.css";
+@import "./table/table.css";
+@import "./start/start.css";
+
+/* The editor: two panels over the full height, and between them the desk with the pages. It stands on the tokens of ui.css. */
+.bm .ed.bm { color-scheme: inherit; }
+.ed {
+  position: relative; display: grid; height: 100%; min-width: 0; overflow: hidden; background: var(--desk);
+  grid-template: minmax(0, 1fr) / auto minmax(0, 1fr) auto;
+}
+/* It holds the focus after a click beside a button, so the keys go on. */
+.bm .ed:focus { outline: none; }
+.ed-gap { flex: 1; }
+.ed-set, .ed-zoom, .ed-tools, .ed-acts { display: flex; align-items: center; }
+
+/* The panels */
+.ed-panel {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 10px;
+  border-radius: var(--r-l); background: var(--sheet); box-shadow: var(--inset); overflow: hidden;
+}
+.ed-side { width: 232px; }
+.ed-inspector { width: 276px; grid-column: 3; }
+.ed-top { flex: none; display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 10px; }
+.ed-side > .ed-top { justify-content: space-between; padding-left: 18px; }
+.ed-inspector > .ed-top { box-shadow: 0 1px 0 var(--rule); }
+.ed-brand { display: flex; align-items: center; gap: 9px; min-width: 0; font-size: 15px; line-height: 20px; font-weight: 600; letter-spacing: -0.01em; user-select: none; }
+.ed-brand a { color: inherit; text-decoration: none; }
+.ed-tabs { position: relative; z-index: 1; flex: none; padding: 0 18px; box-shadow: 0 1px 0 var(--rule); }
+.ed-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+
+/* Without room beside the pages, the left panel is a drawer. */
+.ed-side[popover] {
+  position: fixed; inset: 10px auto 10px 10px; height: auto; margin: 0; background: var(--float); box-shadow: var(--lift); overflow: hidden;
+  transform: translateX(calc(-100% - 24px)); transition: transform 200ms var(--ease-drawer), overlay 200ms allow-discrete, display 200ms allow-discrete;
+}
+.ed-side:popover-open { transform: none; transition-duration: 320ms; }
+.ed-side[popover]:not(:popover-open) { display: none; }
+@starting-style { .ed-side:popover-open { transform: translateX(calc(-100% - 24px)); } }
+
+/* A group of properties */
+.ed-group { display: grid; gap: 8px; padding: 14px 16px 16px; }
+.ed-group, .ed-hint { box-shadow: 0 1px 0 var(--rule); }
+.ed-group > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 18px; }
+.ed-group h3 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-acts { margin: -5px -7px -5px 0; color: var(--ink-2); }
+.ed-acts .bm-btn { color: inherit; }
+.ed-group > .ed-fields { display: grid; gap: 8px; }
+.ed-group > .ed-fields:empty { display: none; }
+.ed-fields { transition: opacity 120ms ease; }
+.ed-fields[inert] { opacity: 0.5; }
+.ed-dim { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.ed-hint { display: grid; gap: 8px; padding: 14px 16px 16px; color: var(--ink-2); }
+.ed-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ed-line-of { display: flex; gap: 8px; }
+.ed-icons { display: flex; align-items: center; justify-content: space-between; margin: 0 -7px -5px; color: var(--ink-2); }
+.ed-icons .bm-btn { color: inherit; }
+.ed-rule { width: 1px; height: 18px; background: var(--rule-2); }
+.ed-together { display: flex; gap: 8px; }
+.ed-together > :first-child { flex: 1; }
+.ed-locked { display: flex; align-items: center; gap: 8px; color: var(--ink-2); }
+.ed-locked p { flex: 1; }
+@media (hover: hover) and (pointer: fine) {
+  :is(.ed-acts, .ed-icons) .bm-btn:hover { color: var(--ink); }
+}
+
+/* A field is a filled well with its name inside. It has no border until people use it. */
+.ed-well, .ed-words, .ed-choice > .bm-btn { min-width: 0; min-height: var(--h); border-radius: 8px; background: var(--well); font-weight: 500; transition: background-color 120ms ease, box-shadow 120ms ease; }
+.ed-well { display: flex; align-items: center; gap: 8px; height: var(--h); padding: 0 10px; cursor: text; }
+.ed-well:focus-within:not(:has(.ed-swatch:focus, .bm-btn:focus)), .ed-words:focus { outline: none; background: var(--sheet); box-shadow: inset 0 0 0 1px var(--blue), 0 0 0 3px var(--blue-tint); }
+.ed-well input {
+  flex: 1; width: 100%; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: none;
+  font-weight: 500; font-variant-numeric: tabular-nums; text-overflow: ellipsis;
+}
+.ed-well input::placeholder { color: var(--ink-3); font-weight: 400; }
+.ed-pull, .ed-name-in, .ed-choice i { flex: none; color: var(--ink-3); font-style: normal; font-weight: 400; user-select: none; }
+.ed-pull { display: flex; align-items: center; min-width: 32px; height: 100%; margin: 0 -8px 0 -10px; padding: 0 8px 0 10px; cursor: ew-resize; touch-action: none; }
+.ed-pull[data-off] { cursor: inherit; }
+.ed-well[data-off] { cursor: default; }
+.ed-well[data-off] input { color: var(--ink-3); }
+.ed-name-in { min-width: 54px; }
+.ed-words { display: block; width: 100%; max-height: 200px; padding: 7px 10px; border: 0; line-height: 18px; resize: none; field-sizing: content; overscroll-behavior: contain; }
+.ed-words::placeholder { color: var(--ink-3); font-weight: 400; }
+@media (hover: hover) and (pointer: fine) {
+  .ed-well:not([data-off]):hover:not(:focus-within), .ed-words:hover:not(:focus) { box-shadow: inset 0 0 0 1px var(--rule-2); }
+  .ed-pull:hover:not([data-off]) { color: var(--ink); }
+}
+
+.ed-choice { display: flex; min-width: 0; }
+.ed-choice > .bm-btn { width: 100%; padding: 0 8px 0 10px; }
+.ed-choice > .bm-btn:active { transform: none; }
+.ed-choice > .bm-btn[data-on] { background: var(--press); }
+.ed-choice .bm-btn-label { width: 100%; min-width: 0; gap: 8px; }
+.ed-choice .bm-btn-label > span { flex: 1; overflow: hidden; text-align: left; text-overflow: ellipsis; }
+.ed-choice .bm-btn-label > svg { color: var(--ink-3); }
+
+.ed-options { flex: 1; display: flex; min-width: 0; padding: 2px; border-radius: 9px; background: var(--well); }
+.ed-options > button {
+  flex: 1; display: grid; place-items: center; height: calc(var(--h) - 4px); padding: 0; border: 0; border-radius: 7px; background: none;
+  color: var(--ink-2); cursor: default; user-select: none; touch-action: manipulation; transition: background-color 120ms ease, color 120ms ease;
+}
+.ed-options > [aria-checked="true"] { background: light-dark(var(--sheet), var(--press)); color: var(--ink); box-shadow: var(--inset); }
+.ed-bold { border-radius: 8px; background: var(--well); color: var(--ink-2); }
+.ed-bold[aria-pressed="true"] { color: var(--ink); }
+@media (hover: hover) and (pointer: fine) {
+  .ed-options > button:hover { color: var(--ink); }
+}
+.ed-file { padding-right: 2px; }
+.ed-file > svg { color: var(--ink-3); }
+.ed-file > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Colours */
+.ed-swatch {
+  position: relative; flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px; background: none; box-shadow: 0 0 0 1px var(--rule-2);
+  cursor: default; touch-action: manipulation; transition: transform 140ms var(--ease-out);
+}
+.ed-swatch:active { transform: scale(0.94); }
+.ed-swatch::before { content: ""; position: absolute; inset: -7px; }
+.ed-swatch[data-none] { background: linear-gradient(to top left, transparent calc(50% - 0.75px), var(--ink-3) calc(50% - 0.75px) calc(50% + 0.75px), transparent calc(50% + 0.75px)); }
+.ed-tail { flex: none; width: 46px; height: 100%; }
+.ed-tail input { text-align: right; font-weight: 400; color: var(--ink-3); }
+.ed-tail input:focus { color: var(--ink); }
+.ed-picker[popover] {
+  position: fixed; width: 236px; padding: 12px; border-radius: 14px; background: var(--float); box-shadow: var(--lift); cursor: default; font-weight: 400;
+  opacity: 0; transform: scale(0.97); transform-origin: top right;
+  transition: opacity 110ms ease, transform 110ms var(--ease-out), overlay 110ms allow-discrete, display 110ms allow-discrete;
+}
+.ed-picker:popover-open { display: grid; gap: 12px; opacity: 1; transform: none; transition-duration: 160ms; }
+@starting-style { .ed-picker:popover-open { opacity: 0; transform: scale(0.97); } }
+.ed-picker h4 { margin: 2px 0 -6px; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--ink-2); }
+/* Strong colours to the right, dark ones below: what a colour picker has to show. */
+.ed-shade { position: relative; height: 128px; border-radius: var(--r-s); background: linear-gradient(to top, black, transparent), linear-gradient(to right, white, var(--hue)); touch-action: none; }
+.ed-hue { position: relative; height: 14px; border-radius: var(--r-s); background: linear-gradient(to right, red, yellow, lime, cyan, blue, magenta, red); touch-action: none; }
+.ed-hue::before { content: ""; position: absolute; inset: -8px 0; }
+.ed-shade > i, .ed-hue > i { position: absolute; width: 14px; height: 14px; margin-left: -7px; border: 2px solid white; border-radius: 50%; box-shadow: 0 0 0 1px oklch(0 0 0 / 0.35); pointer-events: none; }
+.ed-shade > i { margin-top: -7px; }
+.ed-hue > i { top: 0; }
+.ed-used { display: grid; grid-template-columns: repeat(8, 20px); justify-content: space-between; gap: 7px 0; }
+.ed-used > .ed-swatch { width: 20px; height: 20px; }
+.ed-used > .ed-swatch::before { inset: -3px; }
+.ed-used > [aria-pressed="true"] { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+/* The list of elements */
+.ed-list { position: relative; padding: 6px; }
+.ed-item { position: relative; scroll-margin: 6px; display: flex; align-items: center; height: calc(var(--h) - 2px); padding-right: 1px; border-radius: 8px; }
+.ed-item[data-hover] { background: var(--hover); }
+.ed-item[data-selected="some"] { background: color-mix(in oklab, var(--blue-tint), transparent 45%); }
+.ed-item[data-selected="all"] { background: var(--blue-tint); }
+.ed-item[data-pulled] { opacity: 0.45; }
+.ed-name { flex: 1; display: flex; align-items: center; gap: 9px; min-width: 0; height: 100%; padding: 0; border: 0; border-radius: 8px; background: none; text-align: left; cursor: default; touch-action: manipulation; }
+.ed-name:focus-visible { outline-offset: -2px; }
+.ed-name > svg { color: var(--ink-3); }
+.ed-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-item[data-selected] .ed-name > svg { color: var(--blue); }
+/* An icon in the colours of the element. The ring keeps white in sight. */
+.ed-pile { position: relative; flex: none; width: 16px; height: 16px; }
+.ed-pile > i { position: absolute; inset: 0; }
+.ed-pile svg { display: block; fill: var(--paint); stroke: color-mix(in oklab, var(--ink), transparent 72%); stroke-width: 1; }
+.ed-pile[data-many] > i { transform: translate(calc(var(--n) * 3.5px - 2px), calc(var(--n) * 3.5px - 2px)) scale(0.72); }
+.ed-pile[data-many] svg { stroke-width: 1.4; }
+/* The arrow stands in the margin, so all icons share one line. */
+.ed-fold { position: relative; flex: none; display: grid; place-items: center; width: 14px; height: 100%; margin-left: -14px; padding: 0; border: 0; background: none; color: var(--ink-3); cursor: default; }
+.ed-fold::before { content: ""; position: absolute; inset: 0 0 0 -8px; }
+.ed-fold > svg { transition: transform 140ms var(--ease-out); }
+.ed-fold[aria-expanded="true"] > svg { transform: rotate(90deg); }
+/* The lock and the grip take no room from the name until people point at the row. */
+.ed-lock { display: none; color: var(--ink-2); }
+.ed-lock[data-on] { display: inline-flex; background: none; }
+.ed-item:focus-within > .ed-lock { display: inline-flex; }
+.ed-grip { display: none; align-self: stretch; place-items: center; width: 22px; color: var(--ink-3); cursor: grab; touch-action: none; }
+@media (hover: hover) and (pointer: fine) {
+  .ed-item:hover > .ed-lock { display: inline-flex; }
+  .ed-item:hover > .ed-grip { display: grid; }
+  .ed-grip:hover { color: var(--ink-2); }
+}
+@media not ((hover: hover) and (pointer: fine)) {
+  .ed-item[data-selected] > .ed-grip { display: grid; width: 40px; }
+}
+[data-pulling], [data-pulling] * { cursor: grabbing; }
+[data-pulling] .ed-item:not([data-pulled]) > :is(.ed-lock:not([data-on]), .ed-grip) { display: none; }
+.ed-drop { position: absolute; z-index: 1; right: 6px; height: 2px; margin-top: -1px; border-radius: 1px; background: var(--blue); pointer-events: none; }
+.ed-drop::before { content: ""; position: absolute; left: -4px; top: -2px; width: 6px; height: 6px; border-radius: 50%; background: var(--sheet); box-shadow: inset 0 0 0 1.5px var(--blue); }
+.ed-none { padding: 16px 18px; color: var(--ink-2); }
+
+.ed-problems { display: grid; margin: 0 -8px; }
+.ed-problems button { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 7px 8px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: default; }
+.ed-problems svg { margin-top: 1px; color: var(--amber); }
+.ed-problems [data-level="error"] svg { color: var(--blood); }
+.ed-problems small { display: block; margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--ink-2); }
+@media (hover: hover) and (pointer: fine) {
+  .ed-problems button:hover:not(:disabled) { background: var(--hover); }
+}
+
+/* The strip above the paper. It has no ground of its own, and gets one when a page goes under it. */
+.ed-stage { grid-column: 2; position: relative; min-width: 0; min-height: 0; }
+.ed-strip {
+  position: absolute; z-index: 1; inset: 0 0 auto; display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: center; gap: 8px;
+  height: 52px; pointer-events: none;
+}
+.ed-strip::before { content: ""; position: absolute; z-index: -1; inset: 0; background: var(--desk); box-shadow: 0 1px 0 var(--rule); opacity: 0; transition: opacity 120ms ease; }
+.ed-strip[data-under]::before { opacity: 1; }
+.ed-strip > * { pointer-events: auto; }
+.ed-right { justify-self: end; gap: 6px; }
+.ed-small { gap: 6px; }
+.ed-title {
+  display: flex; align-items: center; min-width: 0; max-width: 340px; height: var(--h-s); padding: 0 8px; border-radius: var(--r-s); font-weight: 500; cursor: text;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+.ed-title > i { font-style: normal; font-weight: 400; color: var(--ink-2); transition: opacity 120ms ease; }
+.ed-fit { display: grid; min-width: 0; }
+.ed-fit > * { grid-area: 1 / 1; }
+.ed-fit > span { visibility: hidden; min-width: 2ch; overflow: hidden; white-space: pre; }
+.ed-fit > input { width: 0; min-width: 100%; padding: 0; border: 0; outline: none; background: none; text-overflow: ellipsis; }
+.ed-title:focus-within { background: var(--sheet); box-shadow: inset 0 0 0 1px var(--blue), 0 0 0 3px var(--blue-tint); }
+@media (hover: hover) and (pointer: fine) {
+  .ed-title:hover:not(:focus-within) { background: var(--hover); }
+}
+
+/* The desk with the pages */
+.ed-scroll {
+  position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; user-select: none;
+  /* A pinch belongs to the pages, not to the browser. */
+  touch-action: pan-x pan-y;
+}
+.ed-scroll:focus { outline: none; }
+/* With something selected, its frame already shows where the keys go. */
+.ed:not([data-picked]) .ed-scroll:focus-visible .ed-paper { outline: 1.5px solid var(--blue); outline-offset: 3px; }
+.ed-scroll[data-tool] { cursor: crosshair; }
+.ed-scroll[data-copy] { cursor: copy; }
+.ed-spoken { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ed-space { position: relative; overflow: clip; }
+.ed-desk { position: absolute; inset: 0; }
+.ed-paper { position: absolute; background: white; box-shadow: var(--paper); }
+.ed-paper > canvas { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity 200ms ease; }
+.ed-paper > canvas[data-empty] { opacity: 0; }
+.ed-number { position: absolute; inset: auto 0 -26px; text-align: center; font-size: 12px; line-height: 16px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* An empty page says what to do. The paper is white in the dark too. */
+.ed-start {
+  position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 24px; text-align: center;
+  color-scheme: light; color: var(--ink); pointer-events: none;
+}
+.ed-start h2 { font-size: 15px; line-height: 20px; }
+.ed-start p { max-width: 34ch; color: var(--ink-2); }
+.ed-start > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px; pointer-events: auto; }
+
+/* The rulers lie on the desk, 6px from the paper. */
+.ed-ruler { position: absolute; pointer-events: none; font-size: 10px; line-height: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; user-select: none; }
+.ed-ruler > * { position: absolute; }
+.ed-ruler[data-axis="x"] { inset: auto 0 100%; height: 0; }
+.ed-ruler[data-axis="y"] { inset: 0 100% 0 auto; width: 0; }
+.ed-ruler > svg { fill: none; stroke: var(--ink-3); stroke-width: 1; opacity: 0.7; overflow: visible; shape-rendering: crispEdges; }
+[data-axis="x"] > svg { left: 0; bottom: 6px; width: 100%; height: 12px; }
+[data-axis="y"] > svg { top: 0; right: 6px; width: 12px; height: 100%; }
+[data-axis="x"] > span { bottom: 9px; margin-left: 4px; }
+[data-axis="y"] > span { right: 14px; margin-top: -14px; }
+/* The part that the selection covers */
+.ed-ruler > i { background: var(--blue); }
+[data-axis="x"] > i { bottom: 4px; height: 3px; min-width: 1px; }
+[data-axis="y"] > i { right: 4px; width: 3px; min-height: 1px; }
+.ed-ruler b { position: absolute; padding: 0 3px; border-radius: 3px; background: var(--desk); color: var(--blue); font-style: normal; font-weight: 600; }
+[data-axis="x"] b { bottom: 5px; }
+[data-axis="x"] b:first-child { right: 100%; }
+[data-axis="x"] b:last-child { left: 100%; }
+[data-axis="y"] b { right: 7px; }
+[data-axis="y"] b:first-child { bottom: 100%; }
+[data-axis="y"] b:last-child { top: 100%; }
+
+/* Blue pencil. It keeps the light colours, because the paper is white. */
+.ed-marks { position: absolute; inset: 0; pointer-events: none; color-scheme: light; }
+.ed-marks > * { position: absolute; }
+.ed-hover, .ed-frame { outline: 1.5px solid var(--blue); }
+.ed-one { outline: 1px solid color-mix(in oklab, var(--blue), transparent 50%); }
+.ed-frame b, .ed-line b { position: absolute; pointer-events: auto; touch-action: none; }
+/* The place to grab is 24px wide. In a small box most of it lies outside, so the inside can still be moved. */
+.ed-frame b { --out: 12px; --in: min(12px, 25%); }
+.ed-frame b::after, .ed-line b::after { content: ""; position: absolute; width: 8px; height: 8px; border: 1.5px solid var(--blue); border-radius: 2px; background: white; }
+.ed-frame b[data-quiet]::after { display: none; }
+.ed-frame b[data-off], .ed-frame[data-off] b { visibility: hidden; }
+.ed-frame[data-off] { outline-color: transparent; }
+[data-handle^="n"], [data-handle^="s"] { height: calc(var(--out) + var(--in)); }
+[data-handle$="w"], [data-handle$="e"] { width: calc(var(--out) + var(--in)); }
+[data-handle^="n"] { top: calc(-1 * var(--out)); }
+[data-handle^="s"] { bottom: calc(-1 * var(--out)); }
+[data-handle$="w"] { left: calc(-1 * var(--out)); }
+[data-handle$="e"] { right: calc(-1 * var(--out)); }
+[data-handle="n"], [data-handle="s"] { left: 0; right: 0; }
+[data-handle="e"], [data-handle="w"] { top: 0; bottom: 0; }
+[data-handle^="n"]::after { top: 7px; }
+[data-handle^="s"]::after { bottom: 7px; }
+[data-handle$="w"]::after { left: 7px; }
+[data-handle$="e"]::after { right: 7px; }
+/* A side has a flat handle, so it does not look like a corner. */
+.ed-frame [data-handle="n"]::after, .ed-frame [data-handle="s"]::after { left: 50%; width: 16px; height: 6px; margin: 1px 0 1px -8px; border-radius: 3px; }
+.ed-frame [data-handle="e"]::after, .ed-frame [data-handle="w"]::after { top: 50%; width: 6px; height: min(16px, 100%); margin: 0 1px; border-radius: 3px; transform: translateY(-50%); }
+.ed-frame .ed-turn { left: calc(50% - 11px); top: calc(100% + 16px); display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: white; box-shadow: 0 0 0 1.5px var(--blue); color: var(--blue); cursor: grab; }
+.ed-frame .ed-turn::after { inset: -6px; width: auto; height: auto; border: 0; background: none; }
+.ed-frame[data-still], .ed-line[data-still] { outline-style: dashed; }
+.ed-badge { position: absolute; right: -9px; top: -9px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--blue); color: white; }
+.ed-line { height: 0; outline: 0.75px solid var(--blue); }
+.ed-line b { top: -12px; width: 24px; height: 24px; cursor: move; }
+.ed-line b:first-child { left: -12px; }
+.ed-line b:last-child { right: -12px; }
+.ed-line b::after { left: 8px; top: 8px; }
+.ed-size, .ed-tag {
+  margin-top: 10px; padding: 0 6px; border-radius: 5px; background: var(--blue); color: white; transform: translateX(-50%);
+  font: 500 11px/18px var(--sans); font-variant-numeric: tabular-nums; white-space: pre;
+}
+.ed-marquee { background: color-mix(in oklab, var(--blue), transparent 90%); outline: 1px solid var(--blue); }
+
+/* The dock at the foot: the tools, and the size of the pages */
+.ed-dock {
+  position: absolute; left: 50%; bottom: 14px; display: flex; align-items: center; padding: 4px; border-radius: 13px;
+  background: var(--float); box-shadow: var(--lift); transform: translateX(-50%);
+}
+.ed-dock .bm-btn { border-radius: 9px; }
+.ed-tools { gap: 2px; }
+.ed-more[data-on] > .bm-btn { background: var(--press); }
+/* The shared icons have no triangle. The sign for a warning is one, with a mark inside. */
+.ed-zoom::before { content: ""; width: 1px; height: 18px; margin: 0 6px 0 8px; background: var(--rule-2); }
+.ed-zoom > .bm-btn:not([data-square]) { padding: 0; }
+.ed-percent { min-width: 44px; text-align: center; font-weight: 400; font-variant-numeric: tabular-nums; }
+.ed-note {
+  position: absolute; left: 50%; bottom: 66px; display: flex; align-items: center; gap: 9px; width: max-content; max-width: calc(100% - 28px); min-height: 40px; padding: 6px 6px 6px 12px;
+  border-radius: 11px; background: var(--float); box-shadow: var(--lift); transform: translateX(-50%); transition: opacity 160ms ease;
+}
+@starting-style { .ed-note { opacity: 0; } }
+/* A message comes up from the dock, where it covers no field. 252px and 296px are the panels with their margins. */
+@media (min-width: 760px) {
+  .ed .bm-toasts[popover] { inset: auto 296px 66px 0; width: auto; justify-items: center; }
+  .ed:has(.ed-note) .bm-toasts[popover] { bottom: 114px; }
+  .ed .bm-toasts > .bm-toast[data-leaving] { transform: translateY(8px) scale(0.98); }
+}
+@media (min-width: 1080px) {
+  .ed .bm-toasts[popover] { left: 252px; }
+}
+@starting-style { .ed .bm-toasts > .bm-toast { transform: translateY(14px) scale(0.98); } }
+.ed-note[role="alert"] svg, .ed-note[data-icon="problem"] > svg { color: var(--blood); }
+.ed-note p { padding-right: 6px; }
+
+@media (max-width: 1079.98px) {
+  .ed-strip { padding-left: 8px; }
+}
+@media (min-width: 760px) {
+  .ed-small { display: none; }
+}
+@media (max-width: 759.98px) {
+  .ed { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .ed-stage { grid-column: 1; }
+  .ed-side { width: min(300px, calc(100vw - 72px)); }
+  .ed-strip { padding: 0 8px; }
+  .ed-ruler, .ed-zoom { display: none; }
+  .ed-inspector { grid-column: 1; width: auto; max-height: 42dvh; margin: 0 8px 8px; }
+  .ed-inspector > .ed-top, .ed:not([data-picked]) .ed-inspector { display: none; }
+}

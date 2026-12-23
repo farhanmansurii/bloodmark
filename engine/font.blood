@@ -1,0 +1,210 @@
+namespace bloodmark
+
+pub fn font_widths(font: FontId) -> [u16; 256] {
+    match font {
+        .Helvetica => HELVETICA_WIDTHS,
+        .HelveticaBold => HELVETICA_BOLD_WIDTHS,
+        .TimesRoman => TIMES_ROMAN_WIDTHS,
+        .Courier => COURIER_WIDTHS,
+    }
+}
+
+pub fn font_ascender(font: FontId) -> i32 {
+    match font {
+        .Helvetica => HELVETICA_ASCENDER,
+        .HelveticaBold => HELVETICA_BOLD_ASCENDER,
+        .TimesRoman => TIMES_ROMAN_ASCENDER,
+        .Courier => COURIER_ASCENDER,
+    }
+}
+
+pub fn font_descender(font: FontId) -> i32 {
+    match font {
+        .Helvetica => HELVETICA_DESCENDER,
+        .HelveticaBold => HELVETICA_BOLD_DESCENDER,
+        .TimesRoman => TIMES_ROMAN_DESCENDER,
+        .Courier => COURIER_DESCENDER,
+    }
+}
+
+/// How high small letters like "x" are, in thousandths of the size.
+pub fn font_x_height(font: FontId) -> i32 {
+    match font { .Helvetica => 523, .HelveticaBold => 532, .TimesRoman => 450, .Courier => 426 }
+}
+
+/// What to print for a sign: a space for every kind of space, 0 for a sign that has no width, and else the sign itself.
+pub fn seen_sign(cp: u32) -> u32 {
+    if cp > 32 && cp < 127 { cp }
+    else if cp == 9 || cp == 13 || cp == 32 || cp == 160 || (cp >= 0x2000 && cp <= 0x200A) || cp == 0x202F || cp == 0x205F || cp == 0x3000 { 32 }
+    else if cp < 32 || cp == 0xAD || (cp >= 0x200B && cp <= 0x200F) || (cp >= 0x2028 && cp <= 0x202E) || (cp >= 0x2060 && cp <= 0x206F) || cp == 0xFEFF || (cp >= 0xFE00 && cp <= 0xFE0F) { 0 }
+    else { cp }
+}
+
+/// The sign of a built-in font for a letter: 0 when it prints nothing, '?' when the font does not have it.
+pub fn unicode_to_winansi(letter: u32) -> u8 {
+    let cp = seen_sign(letter)
+    if cp < 128 { cp.to_u8() }
+    else if cp >= 160 && cp <= 255 { cp.to_u8() }
+    else {
+        let i: u64 = 0
+        while i < UNI_WINANSI_LEN {
+            if UNI_WINANSI_CP[i] == cp { return UNI_WINANSI_CODE[i] }
+            i += 1
+        }
+        '?'
+    }
+}
+
+pub fn winansi_width(font: FontId, code: u8) -> u16 {
+    font_widths(font)[code.to_u64()]
+}
+
+/// Advance width of `text` in points. Walks UTF-8 and looks up AFM widths.
+pub fn measure_text(font: FontId, size: f64, text: str) -> f64 {
+    let units: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        units += winansi_width(font, unicode_to_winansi(d.c)).to_u64()
+        at += d.len
+    }
+    units.to_f64() * size / 1000.0
+}
+
+pub fn encode_winansi(text: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(text.len())
+    let at: u64 = 0
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        let sign = unicode_to_winansi(d.c)
+        if sign != 0 { out.push(sign) }
+        at += d.len
+    }
+    out
+}
+
+pub struct Line {
+    pub text: str
+    pub width: f64
+}
+
+priv fn is_space(cp: u32) -> bool {
+    cp == 32 || cp == 9 || cp == 10 || cp == 13
+}
+
+priv fn slice_owned(s: str, from: u64, to: u64) -> str {
+    let v: view str = s[from..to]
+    v.to_owned()
+}
+
+/// Break `text` into lines. Honors `\n`. When `wrap` is true, greedily wraps on spaces
+/// to `max_width`. A single word wider than `max_width` is split by characters.
+pub fn wrap_text(font: FontId, size: f64, text: str, max_width: f64, wrap: bool) -> Vec<Line> {
+    let lines: Vec<Line> = []
+    if text.len() == 0 {
+        lines.push(Line { text: "", width: 0.0 })
+        return lines
+    }
+    let para_start: u64 = 0
+    let at: u64 = 0
+    while at <= text.len() {
+        let at_end = at == text.len()
+        let is_nl = !at_end && text.byte(at) == '\n'
+        if at_end || is_nl {
+            wrap_paragraph(font, size, text, para_start, at, max_width, wrap, mut lines)
+            para_start = at + 1
+            if at_end { break }
+        }
+        if !at_end {
+            if is_nl { at += 1 }
+            else {
+                let d = std.text.decode_char(text, at)
+                at += d.len
+            }
+        }
+    }
+    lines
+}
+
+priv fn wrap_paragraph(
+    font: FontId,
+    size: f64,
+    text: str,
+    from: u64,
+    to: u64,
+    max_width: f64,
+    wrap: bool,
+    mut lines: Vec<Line>,
+) {
+    if from == to {
+        lines.push(Line { text: "", width: 0.0 })
+        return
+    }
+    if !wrap || max_width <= 0.0 {
+        let piece = slice_owned(text, from, to)
+        let w = measure_text(font, size, piece)
+        lines.push(Line { text: piece, width: w })
+        return
+    }
+
+    let line_start = from
+    let cursor = from
+    let last_break: u64 = from
+    let line_units: u64 = 0
+    let max_units = (max_width * 1000.0 / size).to_u64()
+
+    while cursor < to {
+        let d = std.text.decode_char(text, cursor)
+        let code = unicode_to_winansi(d.c)
+        let adv = winansi_width(font, code).to_u64()
+        let next = cursor + d.len
+        if is_space(d.c) { last_break = next }
+
+        if line_units + adv > max_units && cursor > line_start {
+            let break_at = if last_break > line_start { last_break } else { cursor }
+            emit_line(font, size, text, line_start, trim_end_space(text, line_start, break_at), mut lines)
+            line_start = skip_spaces(text, break_at, to)
+            cursor = line_start
+            last_break = line_start
+            line_units = 0
+        } else {
+            line_units += adv
+            cursor = next
+        }
+    }
+    if line_start < to {
+        emit_line(font, size, text, line_start, trim_end_space(text, line_start, to), mut lines)
+    } else if lines.len() == 0 || from == to {
+        lines.push(Line { text: "", width: 0.0 })
+    }
+}
+
+priv fn skip_spaces(text: str, start: u64, to: u64) -> u64 {
+    let at = start
+    while at < to {
+        let d = std.text.decode_char(text, at)
+        if !is_space(d.c) || d.c == 10 { break }
+        at += d.len
+    }
+    at
+}
+
+priv fn trim_end_space(text: str, from: u64, end: u64) -> u64 {
+    let to = end
+    while to > from {
+        let b = text.byte(to - 1)
+        if b != ' ' && b != '\t' { break }
+        to -= 1
+    }
+    to
+}
+
+priv fn emit_line(font: FontId, size: f64, text: str, from: u64, to: u64, mut lines: Vec<Line>) {
+    if to <= from {
+        lines.push(Line { text: "", width: 0.0 })
+        return
+    }
+    let piece = slice_owned(text, from, to)
+    let w = measure_text(font, size, piece)
+    lines.push(Line { text: piece, width: w })
+}

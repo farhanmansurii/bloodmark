@@ -5,5 +5,5 @@
   "access": "restricted",
   "baseBranch": "main",
   "updateInternalDependencies": "patch",
-  "ignore": ["page-editor-demo"]
+  "ignore": ["bloodmark-playground"]
 }

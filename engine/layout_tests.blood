@@ -1,0 +1,168 @@
+namespace bloodmark
+
+fn inter() -> Vec<Face> needs { std.sys.Fs } fails { Error } { [Face { name: "Inter", font: parse_ttf(example_font("Inter-Regular.ttf"))? }] }
+
+fn text_of(runs: Vec<(str, Font)>, max_width: f64, align: Align) -> TextEl {
+    let list: Vec<TextRun> = []
+    for (text, font) in runs { list.push(TextRun { text: text.clone(), font, size: 10.0, color: Color.black() }) }
+    TextEl { x: 0.0, y: 0.0, max_width, wrap: true, font_size: 10.0, color: Color.black(), paragraphs: [Paragraph { align, line_height: 12.0, list: .None, runs: list }] }
+}
+
+/// The printed lines of a text, one below the other.
+fn printed_lines(t: TextEl, faces: Vec<Face>) -> str {
+    let out = ""
+    for line in layout_text(t, faces) {
+        for piece in line.pieces { out.push(t.paragraphs[line.para].runs[piece.run].text[piece.from..piece.to]) }
+        out.push("|")
+    }
+    out
+}
+
+test "a line breaks only at a space or a line break" {
+    let plain = Font {}
+    let bold = Font { id: .HelveticaBold }
+    // The comma belongs to the word before it, also when it is a piece of its own.
+    let wide = text_width("We come at 11:00", bold, 10.0, []) + 1.0
+    assert printed_lines(text_of([("We come at 11:00", bold), (", to measure", plain)], wide, .Left), []) == "We come at|11:00, to measure|"
+    assert printed_lines(text_of([("one  two \n\nx", plain)], 0.0, .Left), []) == "one  two||x|"
+    assert printed_lines(text_of([("Donaudampfschiff", plain)], 40.0, .Left), []) == "Donaud|ampfsch|iff|"
+}
+
+test "an embedded font keeps line breaks and the right edge" {
+    provide { std.sys.Host } {
+        let faces = inter()?
+        let font = Font { face: 1 }
+        assert printed_lines(text_of([("Asha Verma\nFlat 402", font)], 200.0, .Left), faces) == "Asha Verma|Flat 402|"
+        for line in layout_text(text_of([("some words that wrap here ", font)], 60.0, .Right), faces) {
+            assert line.x + line.w > 59.99 && line.x + line.w < 60.01
+        }
+        // Two of these letters are wider together than each one alone.
+        for line in layout_text(text_of([("WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", font)], 224.0, .Left), faces) { assert line.w < 224.02 }
+    }
+}
+
+test "room between letters counts for a line, but not at its end" {
+    // Five letters of 6 points and four times 2 between them.
+    let t = text_of([("AB CD", Font { id: .Courier })], 38.0, .Right)
+    t.paragraphs[0].runs[0].spacing = 2.0
+    assert printed_lines(t, []) == "AB CD|"
+    t.max_width = 37.0
+    assert printed_lines(t, []) == "AB|CD|"
+    let line = layout_text(t, [])[1]
+    assert line.x == 23.0 && line.w == 14.0
+    assert line.cursor(t, 4, []).0 == 31.0 && line.cursor(t, 5, []).0 == 37.0
+    // The browser gets each letter alone at the place where the PDF has it.
+    let dl = DisplayList.new()
+    emit_text_el(mut dl, t, Pen { m: Matrix.identity(), page_h: 100.0, opacity: 1.0, canvas: true }, [])
+    assert dl.ops.map({ op => op.x }) == [23.0, 31.0, 23.0, 31.0]
+    provide { std.sys.Host } {
+        let files: Vec<Face> = [Face { name: "Hindi", font: parse_ttf(example_font("NotoSansDevanagari-Regular.ttf"))? }]
+        let font = Font { face: 1 }
+        // Two letters, the first one with a mark that prints before it.
+        assert is_near(spaced_width("किक", font, 24.0, Extra { letter: 3.0 }, files) - text_width("किक", font, 24.0, files), 6.0)
+        // This font prints one arrow for the two signs, but not when there is room between them.
+        assert spaced_glyphs(inter()?[0].font, "->", 24.0, Extra {}).len() == 1 && spaced_glyphs(inter()?[0].font, "->", 24.0, Extra { letter: 3.0 }).len() == 2
+    }
+}
+
+test "a line is as high as its largest letters" {
+    let t = text_of([("Large ", Font {}), ("small\nplain\n", Font {}), ("Large ", Font {}), ("small\nplain\n", Font {}), ("Large", Font {}), ("2", Font {})], 0.0, .Left)
+    t.font_size = 12.0
+    t.paragraphs[0].line_height = 14.4
+    for i in 0..6 { t.paragraphs[0].runs[i].size = if i % 2 == 0 { 22.0 } else { 12.0 } }
+    t.paragraphs[0].runs[5].position = .Super
+    let lines = layout_text(t, [])
+    assert lines.len() == 5
+    let y = 0.0
+    for i in 0..5 {
+        let size = if i % 2 == 0 { 22.0 } else { 12.0 }
+        assert is_near(lines[i].y, y) && is_near(lines[i].h, size * 1.2) && is_near(lines[i].base, y + size * 0.718)
+        y += size * 1.2
+    }
+    // The cursor is as high as the letters before it: the large ones, the small ones beside them, the raised ones.
+    assert is_near(lines[0].cursor(t, 3, []).2, 26.4)
+    let (_, top, h) = lines[0].cursor(t, 9, [])
+    assert is_near(top, 10.0 * 0.718) && is_near(h, 14.4)
+    let (_, up, low) = lines[4].cursor(t, 100, [])
+    assert is_near(up, lines[4].base - 12.0 * (0.35 + 0.65 * 0.718)) && is_near(low, 12.0 * 0.65 * 1.2)
+}
+
+fn table_of(rows: u64, cell: str, font: Font) -> TableEl {
+    let look = TableCell { font, color: Color.black() }
+    let right = TableCell { align: .Right, ..look.clone() }
+    let list: Vec<Vec<TableCell>> = []
+    for _ in 0..rows { list.push([TableCell { text: cell.clone(), ..look.clone() }, TableCell { text: "1", ..right.clone() }]) }
+    TableEl {
+        x: 0.0, y: 0.0, w: 100.0, columns: [TableCol { label: "Item", width: 60.0, look: look.clone() }, TableCol { label: "Qty", width: 0.0, look: right }],
+        rows: list, footer: [TableFooter { label: "Sum", text: "9", look: look.clone() }, TableFooter { label: "Total", text: "9", look }], header: true,
+        font, bold_font: font, font_size: 10.0, color: Color.black(), header_color: Color.black(), header_fill: .None, rule: .None,
+        border: false, padding: 0.0, row_height: 20.0, header_height: 20.0, footer_right: false,
+    }
+}
+
+test "a long cell wraps in its column and the row grows" {
+    let l = layout_table(table_of(1, "a very long name of an item", Font {}), [])
+    let cell = l.rows[0].cells[0]
+    assert cell.lines.len() == 3
+    for (from, to) in cell.lines { assert text_width(cell.text[from..to], cell.font, 10.0, []) <= 60.0 }
+    assert l.rows[0].h == 44.0
+    assert l.height() == 20.0 + 44.0 + 40.0
+}
+
+/// The rows of a table on each page, like "0-2, 2-3 end". It starts at `y`, and on the next pages at 0.
+fn parts_of(rows: u64, y: f64, limit: f64) -> str {
+    let t = Heights.of(layout_table(table_of(rows, "a", Font {}), []), true)
+    let out: Vec<str> = []
+    let a: u64 = 0
+    for page in 0..9 {
+        let .Some((b, all)) = t.take(a, Room { y: if page == 0 { y } else { 0.0 }, limit, first: page > 0 }) else { out.push("none"); continue }
+        out.push("$a-$b${if all { " end" } else { "" }}")
+        if all { break }
+        a = b
+    }
+    std.text.join(out, ", ")
+}
+
+test "the footer stays together with the last row" {
+    // Header, 3 rows and 2 footer lines are 120 high.
+    assert parts_of(3, 0.0, 120.0) == "0-3 end"
+    assert parts_of(3, 0.0, 119.0) == "0-2, 2-3 end"
+    // Nothing fits under the start of the table, so it begins on the next page.
+    assert parts_of(1, 90.0, 100.0) == "none, 0-1 end"
+    // A page that is too small for one row still ends.
+    assert parts_of(2, 0.0, 10.0) == "none, 0-1, 1-2 end"
+}
+
+/// The table lines and backgrounds of a document as text: what it is, then x, y and the far corner.
+fn painted(table: str) -> str {
+    let p = prepared("{\"version\":1,\"kind\":\"document\",\"pages\":[{\"elements\":[$table]}]}", "")
+    assert p.report.problems.is_empty()
+    let out: Vec<str> = []
+    for op in (layout_document(p.doc, p.faces, false, ImageCache.new()) catch { _ => DisplayList.new() }).ops {
+        if op.kind is .Text { out.push("${std.text.from_utf8_lossy(op.text)} ${op.x.to_i64()}"); continue }
+        let b = box_around(op.path, Matrix { a: 1.0, b: 0.0, c: 0.0, d: -1.0, e: 0.0, f: A4_HEIGHT })
+        out.push("${if op.kind is .StrokePath { "line" } else { "fill ${op.color.r}" }} ${whole(b.left)} ${whole(b.top)} ${whole(b.right)} ${whole(b.bottom)}")
+    }
+    std.text.join(out, ", ")
+}
+
+test "a cell covers the columns of its span, and wins over its column and the stripe" {
+    let table = r##"{"type":"table","x":0,"y":0,"w":90,"header":false,"border":false,"rule_color":"none","row_height":20,"cell_padding":0,"stripe":"#030303","column_rules":"#000000","columns":[{"label":"A","width":30},{"label":"B","width":30,"fill":"#040404"},{"label":"C"}],"rows":[["a","b"],[{"text":"c","span":2,"fill":"#050505"},{"text":"d","align":"right"}],["",{"text":"","fill":"none"},""],["","",""]],"footer":[{"cells":["e",{"text":"f","span":2}],"fill":"#060606"},{"label":"g","text":"h"}]}"##
+    let d = whole(90.0 - measure_text(.Helvetica, 9.0, "d") - 0.5)
+    let h = whole(90.0 - measure_text(.Helvetica, 9.0, "h") - 0.5)
+    // Backgrounds, then the line after column A and the one after column B, then the words.
+    assert painted(table) == "fill 4 30 0 60 20, fill 3 0 20 90 40, fill 5 0 20 60 40, fill 3 0 60 90 80, fill 4 30 60 60 80, fill 6 0 80 90 100, line 30 0 30 20, line 30 40 30 100, line 60 0 60 80, line 60 100 60 120, a 0, b 30, c 0, d $d, e 0, f 30, g 0, h $h"
+}
+
+test "a table can be bare and uses its own fonts" {
+    provide { std.sys.Host } {
+        let faces = inter()?
+        let dl = DisplayList.new()
+        emit_table(mut dl, table_of(1, "₹", Font { face: 1 }), Pen { m: Matrix.identity(), page_h: 100.0, opacity: 1.0, canvas: false }, faces)
+        // Only letters: no background, line or frame. The first cell starts at the edge of the table.
+        for op in dl.ops { assert op.kind is .Glyph }
+        assert dl.ops[2].x == 0.0
+        assert dl.ops[2].glyphs[0].gid == glyph_index(faces[0].font, 0x20B9)
+        assert dl.ops[2].glyphs[0].gid != 0
+    }
+}

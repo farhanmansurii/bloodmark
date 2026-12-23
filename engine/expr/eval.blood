@@ -1,0 +1,208 @@
+namespace expr
+
+fn same(a: Value, b: Value, mut budget: u64, depth: u64, pos: u64) -> bool fails { ExprError } {
+    if depth > MAX_DEPTH { fail ExprError { message: "the data is nested too deep", position: pos } }
+    if budget == 0 { fail ExprError { message: "this is too much work for one formula", position: pos } }
+    budget -= 1
+    match a {
+        .Null => b is .Null,
+        .Bool(x) => match b { .Bool(y) => x == y, _ => false },
+        .Number(x) => match b { .Number(y) => x == y, _ => false },
+        .String(x) => match b { .String(y) => x == y, _ => false },
+        .Array(x) => match b { .Array(y) => {
+            if x.len() != y.len() { return false }
+            for i in 0..x.len() { if !same(x[i], y[i], mut budget, depth + 1, pos)? { return false } }
+            true
+        }, _ => false },
+        .Object(x) => match b { .Object(y) => {
+            if x.len() != y.len() { return false }
+            match x {
+                .Object { keys, values } => {
+                    for i in 0..keys.len() {
+                        if y.get_view(keys[i]) is .Some(other) {
+                            let left = json_value(values[i], mut budget, depth + 1)?
+                            let right = json_value(other, mut budget, depth + 1)?
+                            if !same(left, right, mut budget, depth + 1, pos)? { return false }
+                        } else { return false }
+                    }
+                    true
+                },
+                _ => false,
+            }
+        }, _ => false },
+    }
+}
+fn checked_mul(a: i64, b: i64, pos: u64) -> i64 fails { ExprError } {
+    try { std.i64.checked_mul(a, b)? } catch { std.Overflow {} => { fail ExprError { message: "the number is too big", position: pos } } }
+}
+fn checked_add(a: i64, b: i64, pos: u64) -> i64 fails { ExprError } {
+    try { std.i64.checked_add(a, b)? } catch { std.Overflow {} => { fail ExprError { message: "the number is too big", position: pos } } }
+}
+fn arithmetic(op: str, a: i64, b: i64, pos: u64) -> i64 fails { ExprError } {
+    if op == "+" { try { std.i64.checked_add(a, b)? } catch { std.Overflow {} => { fail ExprError { message: "the number is too big", position: pos } } } }
+    else if op == "-" { try { std.i64.checked_sub(a, b)? } catch { std.Overflow {} => { fail ExprError { message: "the number is too big", position: pos } } } }
+    else if op == "*" {
+        let qa = a / SCALE
+        let qb = b / SCALE
+        let ra = a % SCALE
+        let rb = b % SCALE
+        let whole = checked_mul(checked_mul(qa, qb, pos)?, SCALE, pos)?
+        let x = checked_mul(qa, rb, pos)?
+        let y = checked_mul(qb, ra, pos)?
+        let z = (ra * rb) / SCALE
+        checked_add(checked_add(checked_add(whole, x, pos)?, y, pos)?, z, pos)?
+    } else if op == "/" {
+        if b == 0 { fail ExprError { message: "this divides by zero", position: pos } }
+        let q = try { std.i64.checked_div(a, b)? } catch { std.Overflow {} => { fail ExprError { message: "the number is too big", position: pos } }, std.DivByZero {} => { fail ExprError { message: "this divides by zero", position: pos } } }
+        let rem = try { std.i64.checked_rem(a, b)? } catch { std.Overflow {} => { fail ExprError { message: "the number is too big", position: pos } }, std.DivByZero {} => { fail ExprError { message: "this divides by zero", position: pos } } }
+        let divisor = if b < 0 { (-(b + 1)).to_u64() + 1 } else { b.to_u64() }
+        let r = if rem < 0 { (-rem).to_u64() } else { rem.to_u64() }
+        let fraction: i64 = 0
+        for i in 0..6 {
+            let next: u64 = 0
+            let digit: i64 = 0
+            for j in 0..10 {
+                if next >= divisor - r { next -= divisor - r; digit += 1 } else { next += r }
+            }
+            r = next
+            fraction = fraction * 10 + digit
+        }
+        let whole = checked_mul(q, SCALE, pos)?
+        let signed = if (a < 0) != (b < 0) { -fraction } else { fraction }
+        checked_add(whole, signed, pos)?
+    } else {
+        if b == 0 { fail ExprError { message: "this divides by zero", position: pos } }
+        try { std.i64.checked_rem(a, b)? } catch { std.Overflow {} => { fail ExprError { message: "the number is too big", position: pos } }, std.DivByZero {} => { fail ExprError { message: "this divides by zero", position: pos } } }
+    }
+}
+fn charge(mut budget: u64, amount: u64, pos: u64) fails { ExprError } {
+    if amount > budget { fail ExprError { message: "this is too much work for one formula", position: pos } }
+    budget -= amount
+}
+fn binary(op: str, a: Value, b: Value, pos: u64, mut budget: u64) -> Value fails { ExprError } {
+    if a is .String(s) { charge(mut budget, s.len(), pos)? }
+    if b is .String(s) { charge(mut budget, s.len(), pos)? }
+    if op == "==" { return Value.Bool(same(a, b, mut budget, 0, pos)?) }
+    if op == "!=" { return Value.Bool(!same(a, b, mut budget, 0, pos)?) }
+    if op == "+" && (a is .String(_) || b is .String(_)) { let s = a.display(); s.push(b.display()); return Value.String(move s) }
+    if op == "<" || op == "<=" || op == ">" || op == ">=" {
+        let ordering = match a {
+            .Number(x) => match b { .Number(y) => x.cmp(y), _ => { fail ExprError { message: "${a.kind()} and ${b.kind()} cannot be compared", position: pos } } },
+            .String(x) => match b { .String(y) => x.cmp(y), _ => { fail ExprError { message: "${a.kind()} and ${b.kind()} cannot be compared", position: pos } } },
+            _ => { fail ExprError { message: "${a.kind()} and ${b.kind()} cannot be compared", position: pos } },
+        }
+        return Value.Bool(if op == "<" { ordering is .Less } else if op == "<=" { !(ordering is .Greater) } else if op == ">" { ordering is .Greater } else { !(ordering is .Less) })
+    }
+    Value.Number(arithmetic(op, num(a, pos)?, num(b, pos)?, pos)?)
+}
+/// Every name a formula can use here, the nearest first.
+pub fn Context.names(ctx: Context) -> Vec<str> {
+    let out: Vec<str> = []
+    let i = ctx.scopes.len()
+    while i > 0 { i -= 1; if !out.contains(ctx.scopes[i].name) { out.push(ctx.scopes[i].name.clone()) } }
+    for key in field_names(ctx.root) { if !out.contains(key) { out.push(key.clone()) } }
+    out
+}
+/// Does the formula use this name of the data?
+pub fn Expr.has_name(e: Expr, name: str) -> bool { e.nodes.any({ node => match node { .Name { name: own, pos: _ } => own == name, _ => false } }) }
+pub fn field_names(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if v is .Object { keys, values: _ } { for i in 0..keys.len() { out.push(keys[i].clone()) } }
+    out
+}
+fn lookup(ctx: Context, name: str, pos: u64, mut budget: u64) -> Value fails { ExprError } {
+    let i = ctx.scopes.len()
+    while i > 0 {
+        i -= 1
+        charge(mut budget, 1, pos)?
+        if ctx.scopes[i].name == name { validate_value(ctx.scopes[i].value, mut budget, 0)?; return ctx.scopes[i].value.clone() }
+    }
+    if ctx.root.get_view(name) is .Some(v) { return json_value(v, mut budget, 0)? }
+    fail ExprError { message: "there is no \"$name\"", position: pos, missing: true, name: name.clone(), known: ctx.names() }
+}
+/// The dotted path of a node, such as `person.address`, or nothing when it is a calculation.
+fn path_of(e: Expr, i: u64) -> str {
+    match e.nodes[i] {
+        .Name { name, pos: _ } => name.clone(),
+        .Field { object, name, pos: _ } => { let path = path_of(e, object); if path.is_empty() { name.clone() } else { "$path.$name" } },
+        .Index { object, .. } => path_of(e, object),
+        _ => "",
+    }
+}
+fn walk(e: Expr, i: u64, ctx: Context, mut budget: u64, depth: u64) -> Value fails { ExprError } {
+    if budget == 0 { fail ExprError { message: "this is too much work for one formula", position: 0 } }
+    budget -= 1
+    if depth > MAX_DEPTH { fail ExprError { message: "too many brackets are inside each other", position: 0 } }
+    match e.nodes[i] {
+        .Literal { value, pos: _ } => { validate_value(value, mut budget, depth)?; value.clone() },
+        .Name { name, pos } => lookup(ctx, name, pos, mut budget)?,
+        .Unary { op, child, pos } => {
+            let v = walk(e, child, ctx, mut budget, depth + 1)?
+            if op == "!" { Value.Bool(!truth(v)) } else {
+                let n = num(v, pos)?
+                Value.Number(try { std.i64.checked_neg(n)? } catch { std.Overflow {} => { fail ExprError { message: "the number is too big", position: pos } } })
+            }
+        },
+        .Binary { op, left, right, pos } => {
+            if op == "??" {
+                let a = walk(e, left, ctx, mut budget, depth + 1) catch { err => { if err.missing { Value.Null } else { fail err } } }
+                return if a is .Null { walk(e, right, ctx, mut budget, depth + 1)? } else { a }
+            }
+            let a = walk(e, left, ctx, mut budget, depth + 1)?
+            if op == "&&" && !truth(a) { a }
+            else if op == "||" && truth(a) { a }
+            else { let b = walk(e, right, ctx, mut budget, depth + 1)?; if op == "&&" || op == "||" { b } else { binary(op, a, b, pos, mut budget)? } }
+        },
+        .Conditional { condition, yes, no, pos: _ } => {
+            let c = walk(e, condition, ctx, mut budget, depth + 1)?
+            walk(e, if truth(c) { yes } else { no }, ctx, mut budget, depth + 1)?
+        },
+        .Field { object, name, pos } => {
+            let obj = walk(e, object, ctx, mut budget, depth + 1)?
+            let owner = path_of(e, object)
+            match obj {
+                .Object(v) => if v.get_view(name) is .Some(found) { json_value(found, mut budget, 0)? } else { fail ExprError { message: "\"$owner\" has no \"$name\"", position: pos, missing: true, name: name.clone(), owner, known: field_names(v) } },
+                // `rooms.price` is the price of every room, so that `sum(rooms.price)` and `max(rooms.price)` work.
+                .Array(items) => {
+                    let out: Vec<Value> = []
+                    for j in 0..items.len() {
+                        charge(mut budget, 1, pos)?
+                        match items[j] {
+                            .Object(v) => if v.get_view(name) is .Some(found) { out.push(json_value(found, mut budget, 0)?) } else { fail ExprError { message: "\"$owner[$j]\" has no \"$name\"", position: pos, missing: true, name: name.clone(), owner: "$owner[$j]", known: field_names(v) } },
+                            _ => { fail ExprError { message: "\"$owner[$j]\" is ${items[j].kind()}, so it has no \"$name\"", position: pos, missing: true, name: name.clone(), owner: "$owner[$j]" } },
+                        }
+                    }
+                    Value.Array(move out)
+                },
+                _ => { fail ExprError { message: "\"$owner\" is ${obj.kind()}, so it has no \"$name\"", position: pos, missing: true, name: name.clone(), owner } },
+            }
+        },
+        .Index { object, index, pos } => {
+            let obj = walk(e, object, ctx, mut budget, depth + 1)?
+            let n = num(walk(e, index, ctx, mut budget, depth + 1)?, pos)?
+            if n < 0 || n % SCALE != 0 { fail ExprError { message: "the number in [ ] must be 0, 1, 2 and so on", position: pos } }
+            let j = (n / SCALE).to_u64()
+            let owner = path_of(e, object)
+            match obj { .Array(items) => if j < items.len() { items[j].clone() } else { fail ExprError { message: "\"$owner\" has no [$j]", position: pos, missing: true, name: "[$j]", owner, known: if items.is_empty() { [] } else { ["[0] to [${items.len() - 1}]"] } } }, _ => { fail ExprError { message: "\"$owner\" is ${obj.kind()}, not a list", position: pos } } }
+        },
+        .Array { items, pos: _ } => {
+            let out: Vec<Value> = []
+            for j in items { out.push(walk(e, j, ctx, mut budget, depth + 1)?) }
+            Value.Array(move out)
+        },
+        .Call { name, args, pos } => {
+            if name == "if" {
+                if args.len() != 3 { fail ExprError { message: "if expects three arguments", position: pos } }
+                let c = walk(e, args[0], ctx, mut budget, depth + 1)?
+                walk(e, if truth(c) { args[1] } else { args[2] }, ctx, mut budget, depth + 1)?
+            } else {
+                let values: Vec<Value> = []
+                for j in args { values.push(walk(e, j, ctx, mut budget, depth + 1)?) }
+                call(name, values, pos, mut budget)?
+            }
+        },
+    }
+}
+pub fn evaluate_with_budget(e: Expr, ctx: Context, limit: u64) -> Value fails { ExprError } { let budget = limit; walk(e, e.root, ctx, mut budget, 0)? }
+pub fn evaluate(e: Expr, ctx: Context) -> Value fails { ExprError } { evaluate_with_budget(e, ctx, MAX_OPS)? }
+pub fn eval_str(src: str, ctx: Context) -> Value fails { ExprError } { evaluate(parse(src)?, ctx)? }

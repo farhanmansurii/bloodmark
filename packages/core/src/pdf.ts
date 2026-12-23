@@ -1,4 +1,4 @@
-/** PDF to JSON. Level 1 reads the embedded document. Level 2 recovers positioned text. */
+/** PDF to JSON: the embedded source when there is one, else the texts and their places. */
 
 const te = new TextDecoder("latin1");
 
@@ -21,22 +21,22 @@ function readNumber(bytes: Uint8Array, at: number): number {
   return n;
 }
 
-/** Exact recovery of JSON embedded by this engine under `/A4JSON`. */
+const MARKER = "/BloodmarkSource ";
+
+/** Reads the embedded source of a PDF: the document, exactly as it was printed. */
 export function pdfToJson(pdf: Uint8Array): unknown {
-  const marker = findAscii(pdf, "/A4JSON ");
-  if (marker < 0) throw new Error("pdf has no embedded document json");
-  const obj = readNumber(pdf, marker + 8);
-  const label = `\n${obj} 0 obj`;
-  const objAt = findAscii(pdf, label);
-  if (objAt < 0) throw new Error("embedded document object missing");
-  const lenAt = findAscii(pdf, "/Length ", objAt);
-  if (lenAt < 0) throw new Error("embedded document length missing");
-  const length = readNumber(pdf, lenAt + 8);
-  const streamAt = findAscii(pdf, "stream\n", objAt);
-  if (streamAt < 0) throw new Error("embedded document stream missing");
-  const start = streamAt + 7;
-  const json = new TextDecoder().decode(pdf.subarray(start, start + length));
-  return JSON.parse(json);
+  const marker = findAscii(pdf, MARKER);
+  if (marker < 0) throw new Error("This PDF has no embedded source.");
+  const id = readNumber(pdf, marker + MARKER.length);
+  const object = findAscii(pdf, `\n${id} 0 obj`);
+  const length = findAscii(pdf, "/Length ", object);
+  const stream = findAscii(pdf, "stream\n", object);
+  if (object < 0 || length < 0 || stream < 0) {
+    throw new Error("The embedded source of this PDF is damaged.");
+  }
+  const start = stream + "stream\n".length;
+  const end = start + readNumber(pdf, length + "/Length ".length);
+  return JSON.parse(new TextDecoder().decode(pdf.subarray(start, end)));
 }
 
 async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
@@ -44,12 +44,17 @@ async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
     const zlib = await import("node:zlib");
     return new Uint8Array(zlib.inflateSync(bytes));
   }
-  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+  const stream = new Blob([bytes as Uint8Array<ArrayBuffer>])
+    .stream()
+    .pipeThrough(new DecompressionStream("deflate"));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
 function decodePdfString(raw: string): string {
-  return raw.replace(/\\([nrt\\()])/g, (_, ch: string) => ({ n: "\n", r: "\r", t: "\t", "\\": "\\", "(": "(", ")": ")" }[ch] ?? ch));
+  return raw.replace(
+    /\\([nrt\\()])/g,
+    (_, ch: string) => ({ n: "\n", r: "\r", t: "\t", "\\": "\\", "(": "(", ")": ")" })[ch] ?? ch,
+  );
 }
 
 type Placed = { text: string; x: number; y: number; size: number };
@@ -74,7 +79,9 @@ function collectText(content: string, pageH: number): Placed[] {
   let x = 0;
   let y = 0;
   let size = 12;
-  const tokens = content.match(/\/[A-Za-z0-9]+|\((?:\\.|[^\\)])*\)|-?\d*\.?\d+|Tj|TJ|Td|TD|Tm|Tf|BT|ET|re/g) ?? [];
+  const tokens =
+    content.match(/\/[A-Za-z0-9]+|\((?:\\.|[^\\)])*\)|-?\d*\.?\d+|Tj|TJ|Td|TD|Tm|Tf|BT|ET|re/g) ??
+    [];
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
     if (tok === "Tf" && i >= 1) size = Number(tokens[i - 1]) || size;
@@ -94,12 +101,12 @@ function collectText(content: string, pageH: number): Placed[] {
   return out;
 }
 
-/** Best-effort positioned text from a digital PDF. Embedded engine documents use `pdfToJson`. */
+/** The embedded source, or else the texts of any other PDF with their places. Pictures, shapes and scanned pages are left out. */
 export async function pdfToJsonBestEffort(pdf: Uint8Array): Promise<unknown> {
   try {
     return pdfToJson(pdf);
   } catch {
-    // Fall through to content-stream recovery.
+    // No embedded source, so read the pages.
   }
   const raw = te.decode(pdf);
   const pageH = 841.89;
@@ -114,7 +121,10 @@ export async function pdfToJsonBestEffort(pdf: Uint8Array): Promise<unknown> {
     if (raw[dataStart] === "\n") dataStart += 1;
     const end = raw.indexOf("endstream", dataStart);
     if (end < 0) break;
-    let payload = pdf.subarray(dataStart, end);
+    // The line end before `endstream` is not part of the data, and a packed page cannot be opened with it.
+    // shortcut: a page whose last packed byte is a carriage return is lost, read /Length when that matters.
+    const lineEnd = /\r?\n$/.exec(raw.slice(end - 2, end))?.[0].length ?? 0;
+    let payload = pdf.subarray(dataStart, end - lineEnd);
     if (dict.includes("/FlateDecode")) {
       try {
         payload = await inflate(payload);
@@ -139,5 +149,5 @@ export async function pdfToJsonBestEffort(pdf: Uint8Array): Promise<unknown> {
     }
     search = end + 9;
   }
-  return { version: 1, pages: [{ size: "A4", elements }] };
+  return { version: 1, kind: "document", pages: [{ size: "A4", elements }] };
 }

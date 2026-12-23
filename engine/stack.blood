@@ -1,0 +1,772 @@
+namespace bloodmark
+
+// Stacks and rows, and how long texts and tables go on over the pages. Filling measures every element of a stack once and gives
+// each one its place, so a document has only elements with fixed places.
+
+/// Where an element of a template stands: on a page or in a group, or directly in a stack or a row.
+@derive(Copy, Eq)
+pub enum Inside { Page, Stack, Row }
+
+/// The keys that only an element of a stack has.
+priv const IN_STACK: str = "new_page with_next keep"
+
+/// The place and the width for a stack that does not say where it is.
+@derive(Copy)
+priv struct Area { x: f64 = 0.0, y: f64 = 0.0, w: f64 }
+
+/// The room around and between the elements of a stack or a row. `side` is 0 for left or top, 1 for the middle, 2 for right or bottom.
+/// `box` is the `rect` behind all of it, at its own `x` and `y` and still without its height, or nothing.
+priv struct Frame { gap: f64, side: u64, top: f64, right: f64, bottom: f64, left: f64, box: Vec<JField> }
+
+/// An element of a stack after measuring, counted from the place that it gets.
+priv struct Item {
+    body: Body
+    /// How far it is moved to the right. For a stack it is its `x`.
+    x: f64 = 0.0
+    /// The room above it, where it begins.
+    y: f64 = 0.0
+    /// How far it goes to the right.
+    reach: f64 = 0.0
+    /// Prints nothing, so it takes no room and no gap.
+    blank: bool = false
+    /// Its first element is a box around all the others.
+    boxed: bool = false
+    new_page: bool = false
+    with_next: bool = false
+}
+
+priv enum Body {
+    /// Stays in one piece: finished elements, and how far they go down.
+    Solid(Vec<JVal>, f64)
+    Text(JVal, Vec<CutLine>)
+    Table(JVal, Heights)
+    Stack(Frame, Vec<Item>)
+}
+
+/// A printed line of a text. Its words are `from` to `to` in the paragraph `para`, and its letters go down to `foot`.
+priv struct CutLine {
+    para: u64
+    from: u64
+    to: u64
+    top: f64
+    foot: f64
+    blank: bool
+    heading: bool
+    /// Goes on with the words of the line above.
+    soft: bool
+    /// A page can end above this line.
+    free: bool = false
+}
+
+/// The heights in a table. The lines of the footer are one height, because they stay together.
+pub struct Heights { header: f64, rows: Vec<f64>, footer: f64, repeats: bool }
+
+/// The room for an element on a page. Nothing stands above it when it is the `first`, then a part of it always gets on the page.
+/// `leave` keeps a part of it for the next page.
+@derive(Copy)
+pub struct Room { x: f64 = 0.0, y: f64, limit: f64, first: bool, leave: bool = false }
+
+/// Where an element ended on a page. `rest` is where it goes on on the next one: the number of a line, a row or an element,
+/// and then the place in that element. It is empty when nothing is left.
+priv struct Put { bottom: f64, rest: Vec<u64> = [] }
+
+/// An element of a stack that is on the page: where it began, and its place in the list of elements.
+priv struct Done { item: u64, from: Vec<u64>, y: f64, bottom: f64, out: u64 }
+
+/// Fills what only an element of a stack or a row has. Its keys get their names of today, so that measuring needs only one of them.
+priv fn fill_stacked(el: JVal, kind: str, path: str, root: JVal, mut f: Fill, mut r: Report, mut fields: Vec<JField>) {
+    for i in 0..fields.len() { if !fields[i].key.is_empty() { fields[i].key = new_name(kind, fields[i].key) } }
+    for key in IN_STACK.split(" ") {
+        let .Some(v) = j_view(el, key) else { continue }
+        if v is .Null { continue }
+        if f.inside is .Row { r.warn("unknown_key", join_path(path, key), "The key \"$key\" does nothing here.", "It works for an element that stands directly in a \"stack\". A row stays on one page."); continue }
+        match fill_value(v, key, join_path(path, key), root, mut f, mut r) {
+            .Bool(on) => if on { fields.push(JField { key: key.clone(), val: .Bool(true) }) },
+            .Null => (),
+            got => wrong_type(got, key, "true or false", path, mut r),
+        }
+    }
+    // It gets no place when it is only read for its mistakes, and what a stack would give it is no mistake.
+    if f.blind { for key in ["x", "y", "w", "max_width", "x2", "y2", "cx", "cy", if kind == "image" || kind == "qr" { "h" } else { "w" }] { if lacks(fields, key) { fields.push(JField { key: key.clone(), val: .Failed }) } } }
+}
+
+/// Reports wrong values of a stack that these data do not print.
+priv fn check_stack(el: JVal, path: str, mut r: Report) {
+    for key in ["x", "y", "w"] { let _ = num(el, key, 0.0, path, mut r) }
+    let frame = read_frame(el, 0.0, 0.0, 0.0, path, mut r)
+    if !frame.box.is_empty() { let _ = read_rect(frame.behind(0.0, 0.0, 0.0), path, mut r) }
+}
+
+priv fn lacks(fields: [JField], key: str) -> bool { field_view(fields, key) is .None | .Some(.Null) }
+
+priv fn number_of(fields: [JField], key: str, otherwise: f64) -> f64 { if field_view(fields, key) is .Some(.Num(n)) { n } else { otherwise } }
+
+priv fn set_number(mut fields: Vec<JField>, key: str, n: f64) {
+    fields.retain({ x => x.key != key })
+    fields.push(num_field(key, n))
+}
+
+priv fn shifted(v: JVal, by: f64) -> JVal { if by != 0.0 && v is .Num(n) { .Num(rounded(n + by)) } else { v.clone() } }
+
+/// Moves a finished element. One that has no numbers for its place, or turns around a point, gets a `translate`.
+priv fn moved(el: JVal, x: f64, y: f64) -> JVal {
+    let .Obj(fields) = el else { return el.clone() }
+    if x == 0.0 && y == 0.0 { return el.clone() }
+    let out: Vec<JField> = []
+    if !["d", "clip", "matrix", "transform"].any({ key => !lacks(fields, key) }) {
+        for f in fields { out.push(JField { key: f.key.clone(), val: moved_value(f.key, f.val, x, y) }) }
+        return .Obj(out)
+    }
+    for f in fields { if f.key != "transform" { out.push(f.clone()) } }
+    let turn = JVal.Obj([])
+    match field_view(fields, "transform") {
+        .Some(.Arr(m)) if m.len() == 6 => { let to = m.clone(); to[4] = shifted(m[4], x); to[5] = shifted(m[5], y); turn = .Arr(to) },
+        .Some(.Obj(own)) => {
+            let quiet = Report.new()
+            let old = JVal.Obj(own.clone())
+            let (tx, ty) = pair(old, "translate", num(old, "translate_x", 0.0, "", mut quiet), num(old, "translate_y", 0.0, "", mut quiet), "", mut quiet)
+            let to = own.clone()
+            to.retain({ f => !has_word("translate translate_x translate_y", f.key) })
+            to.push(JField { key: "translate", val: .Arr([.Num(rounded(tx + x)), .Num(rounded(ty + y))]) })
+            turn = .Obj(to)
+        },
+        _ => turn = .Obj([JField { key: "translate", val: .Arr([.Num(rounded(x)), .Num(rounded(y))]) }]),
+    }
+    out.push(JField { key: "transform", val: turn })
+    .Obj(out)
+}
+
+priv fn moved_value(key: str, v: JVal, x: f64, y: f64) -> JVal {
+    if has_word("x x1 x2 cx fx", key) { return shifted(v, x) }
+    if has_word("y y1 y2 cy fy", key) { return shifted(v, y) }
+    match v {
+        .Arr(list) if key == "points" || key == "elements" => {
+            let out: Vec<JVal> = []
+            for one in list { out.push(if key == "elements" { moved(one, x, y) } else if one is .Arr(at) && at.len() == 2 { .Arr([shifted(at[0], x), shifted(at[1], y)]) } else { one.clone() }) }
+            .Arr(out)
+        },
+        // The positions of a gradient belong to the page too. What it does not say is written down before it moves.
+        .Obj(own) if has_word("fill stroke color header_fill rule_color", key) => {
+            let full = own.clone()
+            for name in (if j_text(v, "type") == "radial" { "cx cy" } else { "x1 y1 x2 y2" }).split(" ") { if lacks(full, name) { set_number(mut full, name, if name == "x2" { 1.0 } else { 0.0 }) } }
+            let out: Vec<JField> = []
+            for f in full { out.push(JField { key: f.key.clone(), val: moved_value(f.key, f.val, x, y) }) }
+            .Obj(out)
+        },
+        _ => v.clone(),
+    }
+}
+
+/// Reads how a stack or a row places its elements. `x`, `y` and `w` are its own place and width.
+priv fn read_frame(el: JVal, x: f64, y: f64, w: f64, path: str, mut r: Report) -> Frame {
+    let .Obj(fields) = el else { return Frame { gap: 0.0, side: 0, top: 0.0, right: 0.0, bottom: 0.0, left: 0.0, box: [] } }
+    let all = 0.0
+    let pad: Vec<f64> = [0.0, 0.0, 0.0, 0.0]
+    match field_view(fields, "padding") {
+        .Some(.Arr(_)) => pad = exactly(j_view(el, "padding") ?? JVal.Null, 4, "padding", "Write one number, or [top, right, bottom, left].", path, mut r) ?? pad,
+        _ => all = num(el, "padding", 0.0, path, mut r),
+    }
+    let box: Vec<JField> = []
+    if !lacks(fields, "fill") || !lacks(fields, "stroke") {
+        box.push(text_field("type", "rect"))
+        for f in fields { if f.key.is_empty() || has_word("id fill stroke stroke_width radius", f.key) { box.push(f.clone()) } }
+        box.append_move([num_field("x", x), num_field("y", y), num_field("w", w)])
+    }
+    let sides: [str; 3] = if j_text(el, "type") == "row" { ["top", "middle", "bottom"] } else { ["left", "center", "right"] }
+    Frame { gap: num(el, "gap", 0.0, path, mut r), side: choice(el, "align", sides, path, mut r) ?? 0, top: pad[0] + all, right: pad[1] + all, bottom: pad[2] + all, left: pad[3] + all, box }
+}
+
+/// The box behind a stack, for the part that is on one page.
+priv fn Frame.behind(frame: Frame, x: f64, y: f64, h: f64) -> JVal {
+    let fields = frame.box.clone()
+    fields.push(num_field("h", h))
+    moved(.Obj(fields), x - number_of(frame.box, "x", 0.0), y - number_of(frame.box, "y", 0.0))
+}
+
+/// Does an element print anything? A text without letters does not.
+priv fn prints(el: JVal) -> bool {
+    match j_text(el, "type") {
+        "text" => ["fill", "stroke"].any({ key => !(j_view(el, key) is .None | .Some(.Null)) }) || has_letters(el),
+        "group" | "g" => { for x in j_items(el, "elements") ?? [] { if prints(x) { return true } }; false },
+        _ => true,
+    }
+}
+
+priv fn has_letters(v: JVal) -> bool {
+    match v {
+        .Arr(items) => for x in items { if has_letters(x) { return true } },
+        .Obj(fields) => for f in fields {
+            if match f.val {
+                .Str(s) => has_word("text string label", f.key) && !s.trim().is_empty() || f.key == "list" && s != "none" || f.key == "type" && s.starts_with("page"),
+                .Arr(_) => has_word("paragraphs runs", f.key) && has_letters(f.val),
+                _ => false,
+            } { return true }
+        },
+        _ => (),
+    }
+    false
+}
+
+/// How high a picture is when it is 1 wide. One that cannot be read counts as a square, and its problem is in the report.
+priv fn picture_shape(fields: Vec<JField>, path: str, root: JVal, mut r: Reader) -> f64 needs { Files } {
+    let el = JVal.Obj(fields.clone())
+    let i = image_file(el, path, root, mut r)
+    if i == 0 { return 1.0 }
+    let blob = r.files.blobs[i - 1]
+    let (w, h) = if is_svg(blob) { let (_, _, w, h) = view_box(std.text.from_utf8_slice(blob) catch { _ => "" }) ?? (0.0, 0.0, 1.0, 1.0); (w, h) }
+        else { let (w, h): (u32, u32) = image_pixel_size(blob) catch { _ => (1, 1) }; (w.to_f64(), h.to_f64()) }
+    if j_view(el, "crop") is .Some(crop) {
+        let quiet = Report.new()
+        w = num(crop, "w", w, "", mut quiet)
+        h = num(crop, "h", h, "", mut quiet)
+    }
+    if w > 0.0 && h > 0.0 { h / w } else { 1.0 }
+}
+
+/// How far a finished element goes to the right and down, by the box of `bounds`.
+priv fn extent(el: JVal, path: str, root: JVal, mut r: Reader) -> (f64, f64) {
+    let .Obj(fields) = el else { return (0.0, 0.0) }
+    // Of these only the box counts, so nothing else of them is read.
+    let plain: Vec<JField> = []
+    if has_word("image graph qr barcode", j_text(el, "type")) {
+        plain.push(text_field("type", "rect"))
+        for f in fields { if has_word("x y w h transform matrix", f.key) { plain.push(f.clone()) } }
+        if lacks(plain, "h") { plain.push(num_field("h", number_of(fields, "w", 0.0))) }
+    }
+    let report = std.mem.replace(mut r.report, Report.new())
+    let files = std.mem.replace(mut r.files, FileTable { names: [], blobs: [] })
+    let found = provide { Files.Nowhere } { if plain.is_empty() { read_element(el, path, root, mut r) } else { read_element(.Obj(plain), path, root, mut r) } }
+    r.report = report
+    r.files = files
+    let .Some(one) = found else { return (0.0, 0.0) }
+    let boxes: Vec<(str, Box)> = []
+    collect_boxes([one], Matrix.identity(), "", r.fonts.faces, mut boxes)
+    let b = boxes[boxes.len() - 1].1
+    if b.is_none() { (0.0, 0.0) } else { (std.f64.max(b.right, 0.0), std.f64.max(b.bottom, 0.0)) }
+}
+
+priv fn number_or(el: JVal, key: str, otherwise: f64) -> f64 { if j_view(el, key) is .Some(.Num(n)) { n } else { otherwise } }
+
+/// Does an element of a row take a share of the space that is left? A picture with a height gets its width from its shape.
+priv fn shares(el: JVal) -> bool {
+    let .Obj(fields) = el else { return false }
+    match j_text(el, "type") {
+        "text" => number_of(fields, "max_width", 0.0) <= 0.0,
+        "image" | "qr" => lacks(fields, "w") && lacks(fields, "h"),
+        "line" => lacks(fields, "x2"),
+        "table" | "graph" | "barcode" | "rect" | "ellipse" | "circle" | "stack" | "row" => lacks(fields, "w"),
+        _ => false,
+    }
+}
+
+/// Gives an element the place and the width that it does not say itself. `w` is the width of the stack, or its share of a row.
+priv fn fill_place(kind: str, mut fields: Vec<JField>, w: f64, path: str, root: JVal, mut r: Reader) needs { Files } {
+    let missing: Vec<(str, f64)> = match kind {
+        "line" => [("x1", 0.0), ("y1", 0.0), ("x2", w), ("y2", number_of(fields, "y1", 0.0))],
+        "star" => [("cx", number_of(fields, "r", 20.0)), ("cy", number_of(fields, "r", 20.0))],
+        "text" | "table" | "graph" | "image" | "qr" | "barcode" | "rect" | "ellipse" | "circle" => [("x", 0.0), ("y", 0.0)],
+        _ => return,
+    }
+    for (key, n) in missing { if lacks(fields, key) { set_number(mut fields, key, n) } }
+    if kind == "line" || kind == "star" { return }
+    let room = w - number_of(fields, "x", 0.0)
+    if kind == "text" { if number_of(fields, "max_width", 0.0) <= 0.0 { set_number(mut fields, "max_width", room) }; return }
+    if kind == "image" && (lacks(fields, "w") || lacks(fields, "h")) {
+        let shape = picture_shape(fields, path, root, mut r)
+        // The picture keeps its shape, and is never wider than its place because of a height.
+        if lacks(fields, "w") { set_number(mut fields, "w", std.f64.min(number_of(fields, "h", room * shape) / shape, room)) }
+        set_number(mut fields, "h", number_of(fields, "w", 0.0) * shape)
+    }
+    if lacks(fields, "w") { set_number(mut fields, "w", if kind == "qr" { number_of(fields, "h", room) } else { room }) }
+}
+
+/// The lines of a text with the places where a page can end. In a sentence that takes more lines, at least two of them stay together.
+/// A heading stays with the two lines after it.
+priv fn cut_lines(t: TextEl, headings: Vec<bool>, faces: Vec<Face>) -> Vec<CutLine> {
+    let out: Vec<CutLine> = []
+    for line in layout_text(t, faces) {
+        let para = t.paragraphs[line.para]
+        let blank = line.marker.is_empty()
+        let foot = if blank { line.y } else { line.y + line.h }
+        for piece in line.pieces {
+            let run = para.runs[piece.run]
+            if !run.text[piece.from..piece.to].trim().is_empty() { blank = false }
+            foot = std.f64.max(foot, line.base + run.size * LETTER_FOOT)
+        }
+        let soft = line.from > 0 && !para.breaks_between(out[out.len() - 1].to, line.from)
+        out.push(CutLine { para: line.para, from: line.from, to: line.to, top: line.y, foot, blank, heading: headings.get(line.para) ?? false, soft })
+    }
+    // How many lines are printed since the last heading.
+    let since: u64 = 2
+    let i: u64 = 0
+    while i < out.len() {
+        let end = i + 1
+        while end < out.len() && out[end].soft { end += 1 }
+        let heading = out[i].heading
+        if !out[i].blank {
+            out[i].free = i > 0 && (since >= 2 || heading && since > 0)
+            for k in i + 1..end { out[k].free = !heading && k >= i + 2 && k + 2 <= end }
+            since = if heading { 0 } else { since + end - i }
+        }
+        i = end
+    }
+    out
+}
+
+/// Is there a "\n" between two places in the text of a paragraph?
+priv fn Paragraph.breaks_between(para: Paragraph, from: u64, to: u64) -> bool {
+    let start: u64 = 0
+    for run in para.runs {
+        let end = start + run.text.len()
+        let lo = std.num.max(from, start)
+        let hi = std.num.min(to, end)
+        if lo < hi && run.text[lo - start..hi - start].contains("\n") { return true }
+        start = end
+    }
+    false
+}
+
+/// The lines of a text from `a` on that go on a page: the end of the last one, and the line that the next page begins with.
+priv fn take_lines(lines: Vec<CutLine>, a: u64, room: Room) -> Option<(u64, u64)> {
+    let n = lines.len()
+    if n == 0 { return if room.leave { .None } else { .Some((0, 0)) } }
+    let fit = a
+    while fit < n && (lines[fit].blank || room.y + lines[fit].foot - lines[a].top <= room.limit + 0.01) { fit += 1 }
+    if fit == n && !room.leave { return .Some((n, n)) }
+    let next = std.num.min(fit, n - 1)
+    while next > a && !lines[next].free { next -= 1 }
+    let end = next
+    while end > a && lines[end - 1].blank { end -= 1 }
+    if end > a { return .Some((end, next)) }
+    if !room.first || room.leave { return .None }
+    // Not even the lines that belong together have room on an empty page.
+    end = std.num.max(fit, a + 1)
+    next = end
+    while next < n && lines[next].blank { next += 1 }
+    .Some((end, next))
+}
+
+/// The lines `a` to `b` of a text as a text of their own.
+priv fn text_part(el: JVal, lines: Vec<CutLine>, a: u64, b: u64) -> JVal {
+    let .Obj(fields) = el else { return el.clone() }
+    if a == 0 && b == lines.len() || a == b { return el.clone() }
+    let (first, last) = (lines[a], lines[b - 1])
+    let out: Vec<JField> = []
+    for f in fields {
+        out.push(JField { key: f.key.clone(), val: match f.val {
+            .Str(s) if f.key == "text" => .Str(s[std.num.min(first.from, s.len())..std.num.min(last.to, s.len())].clone()),
+            .Arr(all) if f.key == "paragraphs" => {
+                let some: Vec<JVal> = []
+                for i in first.para..last.para + 1 {
+                    let from = if i == first.para { first.from } else { 0 }
+                    // Only the last paragraph can end before its last word.
+                    let whole = from == 0 && (i < last.para || b == lines.len() || lines[b].para > i)
+                    some.push(if whole { all[i].clone() } else { cut_paragraph(all[i], from, if i < last.para { NEVER_ENDS } else { last.to }) })
+                }
+                .Arr(some)
+            },
+            _ => f.val.clone(),
+        } })
+    }
+    .Obj(out)
+}
+
+priv const NEVER_ENDS: u64 = 0xffffffffffff
+
+/// The words of a paragraph between two places in its text.
+priv fn cut_paragraph(para: JVal, from: u64, to: u64) -> JVal {
+    let .Obj(fields) = para else { return para.clone() }
+    let plain = lacks(fields, "runs")
+    let out: Vec<JField> = []
+    for f in fields {
+        out.push(JField { key: f.key.clone(), val: match f.val {
+            .Str(s) if f.key == "text" && plain => .Str(s[std.num.min(from, s.len())..std.num.min(to, s.len())].clone()),
+            .Arr(runs) if f.key == "runs" => {
+                let some: Vec<JVal> = []
+                let start: u64 = 0
+                for run in runs {
+                    let key = if j_text(run, "type") == "mention" { "label" } else { "text" }
+                    let words = j_text(run, key)
+                    let size = if j_text(run, "type").starts_with("page") { 2 } else { words.len() }
+                    let lo = std.num.max(from, start)
+                    let hi = std.num.min(to, start + size)
+                    if lo < hi && hi - lo == size { some.push(run.clone()) }
+                    else if lo < hi && run is .Obj(own) {
+                        let part = words[lo - start..hi - start].clone()
+                        some.push(.Obj(own.map({ x => if x.key == key { text_field(key, part) } else { x.clone() } })))
+                    }
+                    start += size
+                }
+                .Arr(some)
+            },
+            _ => f.val.clone(),
+        } })
+    }
+    .Obj(out)
+}
+
+pub fn Heights.of(l: TableLayout, repeats: bool) -> Heights { Heights { header: l.header.h, rows: l.rows.map({ b => b.h }), footer: Band.sum(l.footer), repeats } }
+
+/// The header is on top of the first row, and on top of every page when it repeats.
+priv fn Heights.head(t: Heights, a: u64) -> f64 { if a == 0 || t.repeats { t.header } else { 0.0 } }
+
+/// The rows of a table from `a` on that go on a page: the end of the last one, and whether the footer is there too.
+/// The lines of the footer stay together and always have the last row above them.
+pub fn Heights.take(t: Heights, a: u64, room: Room) -> Option<(u64, bool)> {
+    let n = t.rows.len()
+    let left = room.limit + 0.01 - (room.y + t.head(a))
+    let b = a
+    let used = 0.0
+    while b < n && used + t.rows[b] <= left { used += t.rows[b]; b += 1 }
+    let all = b == n && used + t.footer <= left
+    if b == n && n > 0 && (!all || room.leave) { b = n - 1; all = false }
+    if all && !room.leave || b > a { return .Some((b, all)) }
+    if !room.first || room.leave { return .None }
+    // An empty page has no more room than this, so the row prints past the margin.
+    b = std.num.min(a + 1, n)
+    .Some((b, b == n))
+}
+
+/// The rows `a` to `b` of a filled table as a table of their own.
+priv fn table_part(el: JVal, t: Heights, a: u64, b: u64, footer: bool) -> JVal {
+    let .Obj(fields) = el else { return el.clone() }
+    if a == 0 && footer { return el.clone() }
+    let h = t.head(a) + if footer { t.footer } else { 0.0 }
+    for one in t.rows[a..b] { h += one }
+    let out: Vec<JField> = []
+    for f in fields {
+        if f.key == "footer" && !footer || f.key == "header" { continue }
+        out.push(JField { key: f.key.clone(), val: match f.val {
+            .Arr(rows) if f.key == "rows" => .Arr(rows[a..b].to_vec()),
+            _ if f.key == "h" => .Num(rounded(h)),
+            _ => f.val.clone(),
+        } })
+    }
+    if t.head(a) == 0.0 { out.push(JField { key: "header", val: .Bool(false) }) }
+    // The stripes go on where the page before has stopped.
+    if a > 0 && !lacks(fields, "stripe") { out.push(JField { key: "first_row", val: .Num((a + 1).to_f64()) }) }
+    .Obj(out)
+}
+
+/// Measures a filled element. `in_one` keeps it in one piece, and `words` is how a text stands that does not say it itself.
+priv fn measure(el: JVal, area: Area, in_one: bool, words: str, root: JVal, mut r: Reader) -> Item needs { Files } {
+    let path = j_text(el, "")
+    let kind = j_text(el, "type")
+    let .Obj(own) = el else { return Item { body: .Solid([], 0.0), blank: true } }
+    let fields: Vec<JField> = []
+    for f in own { if f.key != "elements" && !has_word(IN_STACK, f.key) { fields.push(f.clone()) } }
+    let one = Item { body: .Solid([], 0.0), new_page: !lacks(own, "new_page"), with_next: !lacks(own, "with_next") }
+    let solid = in_one || !lacks(own, "keep") || ["transform", "matrix", "clip"].any({ key => !lacks(own, key) })
+    let children = j_items(el, "elements") ?? []
+    if kind == "stack" || kind == "row" { return measure_stack(move fields, children, one, area, solid, path, root, mut r) }
+    if kind == "group" || kind == "g" {
+        fields.push(JField { key: "elements", val: .Arr(settle_all(children, Area { w: area.w }, root, mut r)) })
+    }
+    fill_place(kind, mut fields, area.w, path, root, mut r)
+    if kind == "text" && !words.is_empty() && lacks(fields, "align") { fields.push(text_field("align", words)) }
+    if kind == "text" && !lacks(fields, "shrink") { fill_shrink(path, false, mut r, mut fields) }
+    one.reach = number_of(fields, "x", 0.0) + number_of(fields, if kind == "text" { "max_width" } else { "w" }, 0.0)
+    one.y = number_of(fields, "y", 0.0)
+    if kind == "text" && !solid {
+        let element = JVal.Obj(fields)
+        one.blank = !prints(element)
+        let real = std.mem.replace(mut r.report, Report.new())
+        if read_text(element, path, mut r) is .Text(t) {
+            let headings: Vec<bool> = []
+            for p in j_items(element, "paragraphs") ?? [] { headings.push(j_view(p, "") is .Some(_)) }
+            one.body = .Text(element, cut_lines(t, headings, r.fonts.faces))
+        }
+        r.report = real
+        return one
+    }
+    if kind == "table" {
+        let l = layout_table(quietly(mut r, .Obj(fields.clone()), path), r.fonts.faces)
+        set_number(mut fields, "h", l.height())
+        if !solid {
+            one.body = .Table(.Obj(fields), Heights.of(l, !(field_view(own, "header_repeat") is .Some(.Bool(false)))))
+            return one
+        }
+    }
+    let element = JVal.Obj(fields)
+    let (right, bottom) = extent(element, path, root, mut r)
+    one.blank = !prints(element)
+    one.y = 0.0
+    if kind != "text" && kind != "table" { one.reach = right }
+    one.body = .Solid([element], bottom)
+    one
+}
+
+/// Measures a stack or a row with all that is in it. A row is always in one piece.
+priv fn measure_stack(move fields: Vec<JField>, children: [JVal], move one: Item, area: Area, in_one: bool, path: str, root: JVal, mut r: Reader) -> Item needs { Files } {
+    let el = JVal.Obj(fields.clone())
+    let kind = j_text(el, "type")
+    let x = num(el, "x", area.x, path, mut r.report)
+    let y = num(el, "y", area.y, path, mut r.report)
+    let w = num(el, "w", area.x + area.w - x, path, mut r.report)
+    let frame = read_frame(el, x, y, w, path, mut r.report)
+    let room = w - frame.left - frame.right
+    if room < 1.0 {
+        let sides = frame.left + frame.right
+        let pad = if sides > 0.0 { ", and its \"padding\" takes ${whole(sides)}" } else { "" }
+        let place = if lacks(fields, "w") { path.clone() } else { "$path.w" }
+        r.report.error("bad_value", place, "There is no room in this $kind: it is ${whole(std.f64.max(w, 0.0))} points wide$pad.", "Write a larger \"w\", or take \"x\" and \"w\" out. Then it is as wide as the place where it stands.")
+        room = 100.0
+    }
+    one.x = x
+    one.y = y
+    one.reach = x + w
+    if kind == "row" {
+        let items = measure_row(children, frame, room, path, root, mut r)
+        one.blank = !items.any({ x => !x.blank })
+        one.boxed = !frame.box.is_empty() && !one.blank
+        one.body = lay_row(frame, items, one.boxed, if one.blank { 0.0 } else { frame.top + frame.bottom }, x, y)
+    } else {
+        let words = if j_text(el, "align") == "center" || j_text(el, "align") == "right" { j_text(el, "align") } else { "" }
+        let items: Vec<Item> = []
+        for child in children {
+            let item = measure(child, Area { w: room }, in_one, words, root, mut r)
+            if frame.side > 0 { item.x += std.f64.max(room - item.reach, 0.0) * if frame.side == 1 { 0.5 } else { 1.0 } }
+            items.push(item)
+        }
+        one.blank = !items.any({ x => !x.blank })
+        one.boxed = !frame.box.is_empty() && !one.blank
+        one.body = .Stack(frame, items)
+        if !in_one { return one }
+        let out: Vec<JVal> = []
+        let put = one.place([], Room { y: 0.0, limit: std.f64.INFINITY, first: true }, mut out)
+        let bottom = if put is .Some(p) { p.bottom } else { 0.0 }
+        one.body = .Solid(out, bottom)
+    }
+    one.x = 0.0
+    one.y = 0.0
+    one
+}
+
+/// Measures the elements of a row. Those without a width share the space that the others leave.
+priv fn measure_row(children: [JVal], frame: Frame, room: f64, path: str, root: JVal, mut r: Reader) -> Vec<Item> needs { Files } {
+    let items: Vec<Item> = []
+    let open: Vec<u64> = []
+    let used = frame.gap * (std.num.max(children.len(), 1) - 1).to_f64()
+    for i in 0..children.len() {
+        if shares(children[i]) { open.push(i); items.push(Item { body: .Solid([], 0.0) }); continue }
+        let item = measure(children[i], Area { w: room }, true, "", root, mut r)
+        used += item.reach
+        items.push(item)
+    }
+    let share = (room - used) / std.num.max(open.len(), 1).to_f64()
+    if !open.is_empty() && share < 1.0 {
+        r.report.error("bad_value", path, "There is no room in this row for ${if open.len() == 1 { "the element" } else { "the ${open.len()} elements" }} without a width: the others take ${whole(used)} of ${whole(room)} points.", "Make the others narrower, or put it below them.")
+        share = 100.0
+    } else if used > room + 0.5 {
+        r.report.warn("bad_value", path, "The elements of this row are ${whole(used)} points wide, but the row has only ${whole(room)}.", "Make one of them narrower. One without a width takes the space that is left.")
+    }
+    for i in open { items[i] = measure(children[i], Area { w: share }, true, "", root, mut r); items[i].reach = share }
+    items
+}
+
+/// Puts the elements of a row beside each other. The boxes are as high as the highest element. `pad` is the room above and below them.
+priv fn lay_row(frame: Frame, items: Vec<Item>, boxed: bool, pad: f64, x: f64, y: f64) -> Body {
+    let high = 0.0
+    for item in items { if item.body is .Solid(_, h) { high = std.f64.max(high, h) } }
+    let out: Vec<JVal> = []
+    if boxed { out.push(frame.behind(x, y, high + pad)) }
+    let at = x + frame.left
+    for item in items {
+        let .Solid(els, h) = item.body else { continue }
+        let lift = (high - h) * match frame.side { 0 => 0.0, 1 => 0.5, _ => 1.0 }
+        for i in 0..els.len() {
+            if i == 0 && item.boxed {
+                let .Obj(fields) = moved(els[0], at, y + frame.top) else { continue }
+                set_number(mut fields, "h", number_of(fields, "h", 0.0) + high - h)
+                out.push(.Obj(fields))
+            } else { out.push(moved(els[i], at, y + frame.top + lift)) }
+        }
+        at += item.reach + frame.gap
+    }
+    .Solid(out, y + high + pad)
+}
+
+/// Does the end of this element have to be on the page of what comes after it?
+priv fn Item.sticks(item: Item) -> bool {
+    if item.with_next { return true }
+    match item.body {
+        .Text(_, lines) => {
+            let i = lines.len()
+            while i > 0 && lines[i - 1].blank { i -= 1 }
+            i > 0 && lines[i - 1].heading
+        },
+        .Stack(_, items) => {
+            let i = items.len()
+            while i > 0 && items[i - 1].blank { i -= 1 }
+            i > 0 && items[i - 1].sticks()
+        },
+        _ => false,
+    }
+}
+
+/// Puts as much of an element on a page as there is room for, from the place `from` on. Nothing comes back when that is nothing.
+priv fn Item.place(item: Item, from: [u64], room: Room, mut out: Vec<JVal>) -> Option<Put> {
+    // The room above an element counts only where it begins.
+    let y = room.y + if from.is_empty() { item.y } else { 0.0 }
+    let a = if from.is_empty() { 0 } else { from[0] }
+    match item.body {
+        .Solid(els, h) => {
+            if room.leave || !room.first && room.y + h > room.limit + 0.01 { return .None }
+            for el in els { out.push(moved(el, room.x + item.x, room.y)) }
+            .Some(Put { bottom: room.y + h })
+        },
+        .Text(el, lines) => {
+            let .Some((b, next)) = take_lines(lines, a, Room { y, ..room }) else { return .None }
+            let foot = room.y
+            for line in lines[a..b] { foot = std.f64.max(foot, y + line.foot - lines[a].top) }
+            out.push(moved(text_part(el, lines, a, b), room.x + item.x, y - item.y))
+            .Some(Put { bottom: foot, rest: if next < lines.len() { [next] } else { [] } })
+        },
+        .Table(el, t) => {
+            let .Some((b, all)) = t.take(a, Room { y, ..room }) else { return .None }
+            let bottom = y + t.head(a) + if all { t.footer } else { 0.0 }
+            for h in t.rows[a..b] { bottom += h }
+            out.push(moved(table_part(el, t, a, b, all), room.x + item.x, y - item.y))
+            .Some(Put { bottom: std.f64.max(bottom, room.y), rest: if all { [] } else { [b] } })
+        },
+        .Stack(frame, items) => place_stack(item, frame, items, from, Room { x: room.x + item.x, y, ..room }, mut out),
+    }
+}
+
+/// Puts the elements of a stack below each other until the page is full.
+priv fn place_stack(item: Item, frame: Frame, items: Vec<Item>, from: [u64], room: Room, mut out: Vec<JVal>) -> Option<Put> {
+    let start = out.len()
+    if item.boxed { out.push(.Null) }
+    let place = Room { x: room.x + frame.left, y: room.y + frame.top, limit: room.limit - frame.bottom, first: room.first, leave: false }
+    let done: Vec<Done> = []
+    let rest: Vec<u64> = []
+    let full = false
+    let i = if from.is_empty() { 0 } else { from[0] }
+    while i < items.len() {
+        let own: Vec<u64> = if !from.is_empty() && from[0] == i { from[1..].to_vec() } else { [] }
+        if items[i].blank { let _ = items[i].place(own, Room { limit: std.f64.INFINITY, first: true, ..place }, mut out); i += 1; continue }
+        if items[i].new_page && own.is_empty() && !(place.first && done.is_empty()) && place.limit < std.f64.INFINITY { rest = [i]; break }
+        let y = place.y + if done.is_empty() { 0.0 } else { frame.gap }
+        let at = out.len()
+        let .Some(put) = items[i].place(own, Room { y, first: place.first && done.is_empty(), ..place }, mut out) else { full = true; rest = joined(i, own); break }
+        place.y = put.bottom
+        done.push(Done { item: i, from: own, y, bottom: put.bottom, out: at })
+        if !put.rest.is_empty() { rest = joined(i, put.rest); break }
+        i += 1
+    }
+    // What has to be on the page of the next element goes along with it: its end when it can be divided, or all of it.
+    if full || room.leave && rest.is_empty() {
+        let before = out.clone()
+        let k = done.len()
+        let cut = false
+        while k > 0 && !cut && (items[done[k - 1].item].sticks() || k == done.len() && !full) {
+            k -= 1
+            let last = done[k]
+            out.truncate(last.out)
+            rest = joined(last.item, last.from)
+            place.y = if k > 0 { done[k - 1].bottom } else { room.y + frame.top }
+            if items[last.item].place(last.from, Room { y: last.y, first: place.first && k == 0, leave: true, ..place }, mut out) is .Some(put) {
+                rest = joined(last.item, put.rest)
+                place.y = put.bottom
+                cut = true
+            }
+        }
+        if k == 0 && !cut && full && room.first && !done.is_empty() {
+            // All of it began on this page, and the next one has no more room.
+            out = before
+            place.y = done[done.len() - 1].bottom
+            rest = [i]
+        } else if k == 0 && !cut { done = [] }
+    }
+    if done.is_empty() && !rest.is_empty() || done.is_empty() && room.leave { out.truncate(start); return .None }
+    if item.blank { return .Some(Put { bottom: room.y }) }
+    let bottom = place.y + frame.bottom
+    if item.boxed { out[start] = frame.behind(room.x, room.y, bottom - room.y) }
+    .Some(Put { bottom, rest })
+}
+
+priv fn joined(i: u64, rest: [u64]) -> Vec<u64> {
+    let out = [i]
+    for n in rest { out.push(n) }
+    out
+}
+
+/// Gives the stacks and rows in a group or in `every_page` their places. All of them stay in one piece.
+priv fn settle_all(elements: [JVal], area: Area, root: JVal, mut r: Reader) -> Vec<JVal> needs { Files } {
+    let out: Vec<JVal> = []
+    for el in elements { settle(el, area, root, mut r, mut out) }
+    out
+}
+
+priv fn settle(el: JVal, area: Area, root: JVal, mut r: Reader, mut out: Vec<JVal>) needs { Files } {
+    let kind = j_text(el, "type")
+    if kind == "stack" || kind == "row" {
+        if measure(el, area, true, "", root, mut r).body is .Solid(els, _) { for x in els { out.push(x.clone()) } }
+        return
+    }
+    let .Obj(fields) = el else { out.push(el.clone()); return }
+    if kind != "group" && kind != "g" { out.push(el.clone()); return }
+    out.push(.Obj(with_elements(fields, settle_all(j_items(el, "elements") ?? [], area, root, mut r), "")))
+}
+
+/// A stack or a table that goes on on the next page, and how far it goes to the left and right.
+priv struct Flow { item: Item, from: Vec<u64>, left: f64, right: f64 }
+
+/// The space of a page inside its margins, and where it ends.
+priv fn page_area(page: JVal) -> (Area, f64) {
+    let quiet = Report.new()
+    let (width, height) = read_size(page, "", mut quiet)
+    let m = read_margins(page, "", mut quiet)
+    (Area { x: m.left, y: m.top, w: width - m.left - m.right }, height - m.bottom)
+}
+
+/// Gives the elements of a filled page their places. What reaches the bottom margin goes on over as many pages as it needs.
+/// On the next pages, all that goes on starts at the top margin, side by side. What has no room beside the others waits for a page.
+priv fn add_pages(page: JVal, root: JVal, mut r: Reader, mut pages: Vec<JVal>) needs { Files } {
+    let .Obj(keys) = page else { return }
+    let (area, limit) = page_area(page)
+    // shortcut: a page number counts as two digits while the lines are divided, more when a file has 100 pages
+    r.page = 88
+    r.pages = 88
+    let kept: Vec<JVal> = []
+    let open: Vec<Flow> = []
+    for el in j_items(page, "elements") ?? [] {
+        let kind = j_text(el, "type")
+        if kind != "stack" && kind != "table" { settle(el, area, root, mut r, mut kept); continue }
+        let item = if kind == "stack" { measure(el, area, false, "", root, mut r) } else { page_table(el, mut r) }
+        let from: Vec<u64> = []
+        if item.place([], Room { y: 0.0, limit, first: item.y <= area.y + 0.01 }, mut kept) is .Some(put) { if put.rest.is_empty() { continue }; from = put.rest.clone() }
+        let left = if kind == "stack" { item.x } else { item.reach - number_or(el, "w", 0.0) }
+        open.push(Flow { left, right: item.reach, item, from })
+    }
+    pages.push(.Obj(with_elements(keys, move kept, "")))
+    while !open.is_empty() {
+        let next: Vec<JVal> = []
+        let taken: Vec<(f64, f64)> = []
+        let left: Vec<Flow> = []
+        for flow in move open {
+            if taken.any({ t => std.f64.min(t.1, flow.right) - std.f64.max(t.0, flow.left) > 1.0 }) { left.push(flow); continue }
+            taken.push((flow.left, flow.right))
+            // Its own place counts only on the page where it stands.
+            let y = area.y - if flow.from.is_empty() { flow.item.y } else { 0.0 }
+            if flow.item.place(flow.from, Room { y, limit, first: true }, mut next) is .Some(put) && !put.rest.is_empty() { left.push(Flow { from: put.rest, ..flow }) }
+        }
+        open = left
+        pages.push(.Obj(with_elements(keys, move next, "id number")))
+    }
+}
+
+/// A page or a group with other elements, and without some of its keys.
+priv fn with_elements(keys: Vec<JField>, move elements: Vec<JVal>, without: str) -> Vec<JField> {
+    let out: Vec<JField> = []
+    for x in keys { if x.key != "elements" && !has_word(without, x.key) { out.push(x.clone()) } }
+    out.push(JField { key: "elements", val: .Arr(elements) })
+    out
+}
+
+/// A table on the page itself. It has its place and its height already.
+priv fn page_table(el: JVal, mut r: Reader) -> Item {
+    let t = quietly(mut r, el, j_text(el, ""))
+    let repeats = !(j_view(el, "header_repeat") is .Some(.Bool(false)))
+    Item { y: t.y, reach: t.x + t.w, body: .Table(el.clone(), Heights.of(layout_table(t, r.fonts.faces), repeats)) }
+}

@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 
-const bin = process.env.RENDER_BIN || (existsSync("/tmp/render") ? "/tmp/render" : "");
+const bin = process.env.BLOODMARK_BIN || (existsSync("/tmp/render") ? "/tmp/render" : "");
 if (!bin) {
   console.error("native renderer missing");
   process.exit(1);

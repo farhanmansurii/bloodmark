@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke-width="1.6">
+  <style>g { stroke: #1c1f26 } @media (prefers-color-scheme: dark) { g { stroke: #eceef0 } } g:first-child { stroke: #b3151f }</style>
+  <g transform="translate(1.6 1.2)"><circle cx="10" cy="10" r="5"/><path d="M10 1.5v17M1.5 10h17"/></g>
+  <g><circle cx="10" cy="10" r="5"/><path d="M10 1.5v17M1.5 10h17"/></g>
+</svg>

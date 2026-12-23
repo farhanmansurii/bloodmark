@@ -1,0 +1,12 @@
+{
+  "people": [
+    { "name": "José", "family_name": "Fernandes", "role": "Crew", "from": "Harbour Office" },
+    { "name": "Zoë", "family_name": "Lindqvist", "role": "Guest", "from": "Boat builders of the north shore" },
+    { "name": "Meera", "family_name": "Iyer", "role": "Skipper", "from": "Harbour Sailing School" },
+    { "name": "Charlotte", "family_name": "Okoro", "role": "Crew", "from": "Boat hire, Pier 2" },
+    { "name": "Nils", "family_name": "Abernathy", "role": "Guest", "from": "Town museum" },
+    { "name": "Yusuf", "family_name": "Demir", "role": "Speaker", "from": "Weather station" },
+    { "name": "Oskar", "family_name": "Winterbourne", "role": "Crew", "from": "Café on the pier" },
+    { "name": "Femke", "family_name": "van der Linde", "role": "Skipper", "from": "Island ferry" }
+  ]
+}

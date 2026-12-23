@@ -1,0 +1,151 @@
+namespace bloodmark
+
+priv fn push_save(mut dl: DisplayList) {
+    dl.ops.push(Op.blank(.Save))
+}
+
+priv fn push_restore(mut dl: DisplayList) {
+    dl.ops.push(Op.blank(.Restore))
+}
+
+priv fn intern_grad(mut dl: DisplayList, move paint: Paint, m: Matrix, page_h: f64) -> (u64, Color) {
+    match paint {
+        .Linear(x1, y1, x2, y2, stops) => {
+            let color = if stops.len() > 0 { stops[0].color } else { Color.black() }
+            let (ax, ay) = Matrix.apply(m, x1, y1)
+            let (bx, by) = Matrix.apply(m, x2, y2)
+            dl.grads.push(GradRes { radial: false, x1: ax, y1: page_h - ay, x2: bx, y2: page_h - by, r: 0.0, stops })
+            (dl.grads.len(), color)
+        },
+        .Radial(cx, cy, r, fx, fy, stops) => {
+            let color = if stops.len() > 0 { stops[0].color } else { Color.black() }
+            let (ax, ay) = Matrix.apply(m, fx, fy)
+            let (bx, by) = Matrix.apply(m, cx, cy)
+            let (ex, ey) = Matrix.apply(m, cx + r, cy)
+            let dx = ex - bx
+            let dy = ey - by
+            let rr = std.f64.sqrt(dx * dx + dy * dy)
+            dl.grads.push(GradRes { radial: true, x1: ax, y1: page_h - ay, x2: bx, y2: page_h - by, r: rr, stops })
+            (dl.grads.len(), color)
+        },
+        .None => (0, Color.black()),
+        .Solid(c) => (0, c),
+    }
+}
+
+pub fn emit_painted_path(mut dl: DisplayList, move path: Vec<PathCmd>, move fill: Paint, move stroke: Stroke, rule: FillRule, fill_op: f64, stroke_op: f64, m: Matrix, page_h: f64) {
+    if !(fill is .None) {
+        let op = Op.blank(.FillPath)
+        let (grad, color) = intern_grad(mut dl, move fill, m, page_h)
+        dl.ops.push(Op { path: path.clone(), rule, opacity: fill_op, grad, color, ..op })
+    }
+    if !(stroke.paint is .None) {
+        let op = Op.blank(.StrokePath)
+        dl.ops.push(Op {
+            path,
+            opacity: stroke_op,
+            color: paint_color(stroke.paint),
+            stroke_width: stroke.width,
+            dash: stroke.dash,
+            dash_offset: stroke.dash_offset,
+            cap: stroke.cap,
+            join: stroke.join,
+            ..op
+        })
+    }
+}
+
+priv fn begin_style(mut dl: DisplayList, style: Style, parent: Matrix, page_h: f64) -> Matrix {
+    let m = Matrix.mul(parent, style.transform)
+    if style.clip.len() > 0 {
+        push_save(mut dl)
+        let clipped = transform_path(style.clip, m, page_h)
+        let op = Op.blank(.Clip)
+        dl.ops.push(Op { path: clipped, rule: style.clip_rule, ..op })
+    }
+    m
+}
+
+priv fn end_style(mut dl: DisplayList, style: Style) {
+    if style.clip.len() > 0 { push_restore(mut dl) }
+}
+
+priv fn fit_box(fit: Fit, box_x: f64, box_y: f64, box_w: f64, box_h: f64, src_w: f64, src_h: f64) -> (f64, f64, f64, f64) {
+    if fit is .Fill || src_w <= 0.0 || src_h <= 0.0 { return (box_x, box_y, box_w, box_h) }
+    if fit is .None { return (box_x, box_y, src_w, src_h) }
+    let sx = box_w / src_w
+    let sy = box_h / src_h
+    if fit is .Contain {
+        let s = std.f64.min(sx, sy)
+        let dw = src_w * s
+        let dh = src_h * s
+        (box_x + (box_w - dw) / 2.0, box_y + (box_h - dh) / 2.0, dw, dh)
+    } else {
+        // cover: destination stays the box; crop is applied by the caller via focus
+        (box_x, box_y, box_w, box_h)
+    }
+}
+
+priv fn cover_crop(src_w: f64, src_h: f64, box_w: f64, box_h: f64, fx: f64, fy: f64) -> (f64, f64, f64, f64) {
+    let src_aspect = src_w / src_h
+    let box_aspect = box_w / box_h
+    if src_aspect > box_aspect {
+        let cw = src_h * box_aspect
+        let x = std.f64.min(std.f64.max((src_w - cw) * fx, 0.0), src_w - cw)
+        (x, 0.0, cw, src_h)
+    } else {
+        let ch = src_w / box_aspect
+        let y = std.f64.min(std.f64.max((src_h - ch) * fy, 0.0), src_h - ch)
+        (0.0, y, src_w, ch)
+    }
+}
+
+priv fn emit_image(mut dl: DisplayList, im: ImageEl, blob: [u8], pen: Pen, dpi: f64) -> () fails { Error } {
+    if is_svg(blob) { return emit_svg(mut dl, blob, im.x, im.y, im.w, im.h, pen.page_h, pen.m, pen.opacity)? }
+    let (pw, ph) = image_pixel_size(blob)?
+    let src_w = pw.to_f64()
+    let src_h = ph.to_f64()
+    let crop = im.crop
+    if im.fit is .Cover && crop is .None { crop = .Some(cover_crop(src_w, src_h, im.w, im.h, im.focus_x, im.focus_y)) }
+    let (x, y, w, h) = fit_box(im.fit, im.x, im.y, im.w, im.h, src_w, src_h)
+    let tw = std.f64.ceil(w * dpi / 72.0).to_u32()
+    let th = std.f64.ceil(h * dpi / 72.0).to_u32()
+    let prep = prepare_cached(mut dl.cache, blob, tw, th, crop ?? (0.0, 0.0, 0.0, 0.0), crop is .Some(_), pen.canvas)?
+    let id = ingest_prepared(mut dl.images, move prep)
+    // The corners of the picture on the page, then the matrix for the PDF.
+    let (x0, y0) = pen.m.apply(x, y + h)
+    let (x1, y1) = pen.m.apply(x + w, y + h)
+    let (x2, y2) = pen.m.apply(x, y)
+    let op = Op.blank(.Image)
+    dl.ops.push(Op { image: id, opacity: pen.opacity, m0: x1 - x0, m1: y0 - y1, m2: x2 - x0, m3: y0 - y2, m4: x0, m5: pen.page_h - y0, x: x0, y: pen.page_h - y0, w, h, ..op })
+}
+
+priv fn emit_element(mut dl: DisplayList, el: Element, parent: Pen, doc: Document, faces: Vec<Face>) -> () fails { Error } {
+    let style = el.style
+    let pen = Pen { m: begin_style(mut dl, style, parent.m, parent.page_h), opacity: parent.opacity * style.opacity, ..parent }
+    match el.shape {
+        .Path(p) => emit_painted_path(mut dl, transform_path(p.cmds, pen.m, pen.page_h), p.fill.clone(), p.stroke.clone(), p.rule, pen.opacity * style.fill_opacity, pen.opacity * style.stroke_opacity, pen.m, pen.page_h),
+        .Image(im) => if im.file > 0 { emit_image(mut dl, im, doc.files.blobs[im.file - 1], pen, doc.dpi)? },
+        .Text(t) => emit_text_el(mut dl, t, pen, faces),
+        .Table(t) => emit_table(mut dl, t, pen, faces),
+        .Code(c) => emit_code(mut dl, c, pen, faces),
+        .Group(children) => for child in children { emit_element(mut dl, child, pen, doc, faces)? },
+        .Graph(g) => for child in g.elements { emit_element(mut dl, child, pen, doc, faces)? },
+    }
+    end_style(mut dl, style)
+}
+
+/// Everything that is drawn, page by page. `canvas` is for the preview: letters become shapes and pictures become pixels.
+pub fn layout_document(doc: Document, faces: Vec<Face>, canvas: bool, move cache: ImageCache) -> DisplayList fails { Error } {
+    let dl = DisplayList.new()
+    dl.cache = cache
+    for page in doc.pages {
+        let start = dl.ops.len()
+        let pen = Pen { m: Matrix.identity(), page_h: page.height, opacity: 1.0, canvas }
+        emit_painted_path(mut dl, transform_path(rect_path(0.0, 0.0, page.width, page.height), pen.m, page.height), page.fill.clone(), Stroke.none(), .Nonzero, 1.0, 1.0, pen.m, page.height)
+        for el in page.every { emit_element(mut dl, el, pen, doc, faces)? }
+        for el in page.elements { emit_element(mut dl, el, pen, doc, faces)? }
+        dl.pages.push(PageSpan { width: page.width, height: page.height, op_start: start, op_count: dl.ops.len() - start })
+    }
+    dl
+}

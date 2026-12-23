@@ -1,0 +1,16 @@
+/* The command menu keeps its top edge, so the text field stays in place while the list gets shorter. */
+.bm-dialog:has(.pg-commands) { margin-top: min(14dvh, 140px); }
+.pg-commands { display: flex; flex-direction: column; min-height: 0; }
+.pg-ask { display: flex; align-items: center; gap: 10px; height: 48px; flex: none; padding: 0 16px; border-bottom: 1px solid var(--rule); color: var(--ink-2); }
+.pg-ask input { flex: 1; min-width: 0; height: 100%; border: 0; background: none; color: var(--ink); font-size: 15px; line-height: 20px; }
+.pg-ask input:focus-visible { outline: none; }
+.pg-ask input::placeholder { color: var(--ink-3); }
+.pg-commands ul { max-height: min(396px, 56dvh); overflow: auto; overscroll-behavior: contain; padding: 6px; scroll-padding: 6px; }
+.pg-commands li { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-radius: var(--r-s); cursor: default; user-select: none; }
+.pg-commands li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-commands li svg { color: var(--ink-2); }
+.pg-commands li[aria-selected="true"] { background: var(--hover); }
+.pg-commands p { padding: 4px 16px 20px; color: var(--ink-2); }
+@media (pointer: coarse) {
+  .pg-commands li { height: 44px; }
+}

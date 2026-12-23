@@ -1,0 +1,42 @@
+/* The shelf: small real pages to start from */
+.pg-shelf[popover] { max-width: none; max-height: calc(100dvh - 72px); padding: 0; border-radius: var(--r-l); }
+.pg-shelf[data-instant] { transition: none; }
+.pg-shelf-pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px 0; padding: 14px 12px; }
+.pg-shelf-page {
+  display: grid; align-content: start; justify-items: start; padding: 8px 8px 10px; border: 0; border-radius: var(--r-m); background: none; text-align: left;
+  cursor: default; user-select: none; touch-action: manipulation; transition: background-color 120ms ease;
+}
+.pg-shelf-page b { margin-top: 11px; font-weight: 600; }
+.pg-shelf-page small { font-size: 12px; line-height: 16px; color: var(--ink-2); text-wrap: pretty; }
+/* The papers stand on one line, each in its own shape. */
+.pg-stand { display: grid; align-items: end; width: 100%; height: 172px; }
+.pg-small {
+  --w: 595.28; --h: 841.89;
+  display: grid; place-items: center; width: min(100%, 172px * var(--w) / var(--h)); aspect-ratio: var(--w) / var(--h);
+  background: white; box-shadow: var(--paper); transition: transform 180ms var(--ease-out);
+}
+.pg-small canvas { display: block; width: 100%; height: 100%; opacity: 0; transition: opacity 200ms ease; }
+.pg-small[data-ready] canvas { opacity: 1; }
+.pg-small .bm-icon { width: 22px; height: 22px; color: #8b929c; }
+.pg-shelf-page:active .pg-small { transform: scale(0.98); }
+@media (hover: hover) and (pointer: fine) {
+  .pg-shelf-page:hover { background: var(--hover); }
+}
+.pg-shelf-page:focus-visible { outline-offset: -2px; }
+.pg-shelf footer { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 8px 11px; box-shadow: 0 -1px 0 var(--rule); }
+.pg-shelf footer a { margin-left: auto; }
+.pg-shelf-back { min-width: 0; max-width: 220px; }
+.pg-shelf-back .bm-btn-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* The open shelf holds its button down. */
+.pg:has(.pg-shelf:popover-open) .pg-start { background: var(--press); }
+
+/* One small page grows into the large one. The rest changes under it. */
+::view-transition { pointer-events: none; }
+::view-transition-group(sheet) { animation-duration: 380ms; animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1); }
+::view-transition-old(sheet), ::view-transition-new(sheet) { animation-duration: 220ms; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 180ms; }
+
+@media (max-width: 759.98px) {
+  .pg-shelf-pages { padding: 8px 8px 10px; }
+}

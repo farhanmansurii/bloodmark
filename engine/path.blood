@@ -1,0 +1,408 @@
+namespace bloodmark
+
+pub enum PathCmd {
+    Move(f64, f64)
+    Line(f64, f64)
+    Cubic(f64, f64, f64, f64, f64, f64)
+    Close
+}
+
+@derive(Copy)
+pub struct Matrix {
+    pub a: f64
+    pub b: f64
+    pub c: f64
+    pub d: f64
+    pub e: f64
+    pub f: f64
+}
+
+pub fn Matrix.identity() -> Matrix {
+    Matrix { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 }
+}
+
+pub fn Matrix.mul(m: Matrix, n: Matrix) -> Matrix {
+    Matrix {
+        a: m.a * n.a + m.c * n.b,
+        b: m.b * n.a + m.d * n.b,
+        c: m.a * n.c + m.c * n.d,
+        d: m.b * n.c + m.d * n.d,
+        e: m.a * n.e + m.c * n.f + m.e,
+        f: m.b * n.e + m.d * n.f + m.f,
+    }
+}
+
+pub fn Matrix.apply(m: Matrix, x: f64, y: f64) -> (f64, f64) {
+    (m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f)
+}
+
+pub fn Matrix.translate(tx: f64, ty: f64) -> Matrix {
+    Matrix { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: tx, f: ty }
+}
+
+pub fn Matrix.scale(sx: f64, sy: f64) -> Matrix {
+    Matrix { a: sx, b: 0.0, c: 0.0, d: sy, e: 0.0, f: 0.0 }
+}
+
+pub fn Matrix.rotate_deg(deg: f64) -> Matrix {
+    let r = deg * std.f64.PI / 180.0
+    let c = std.f64.cos(r)
+    let s = std.f64.sin(r)
+    Matrix { a: c, b: s, c: 0.0 - s, d: c, e: 0.0, f: 0.0 }
+}
+
+priv fn is_cmd(b: u8) -> bool {
+    b == 'M' || b == 'm' || b == 'L' || b == 'l' || b == 'H' || b == 'h' || b == 'V' || b == 'v'
+        || b == 'C' || b == 'c' || b == 'S' || b == 's' || b == 'Q' || b == 'q' || b == 'T' || b == 't'
+        || b == 'A' || b == 'a' || b == 'Z' || b == 'z'
+}
+
+priv fn skip_sep(s: str, i: u64) -> u64 {
+    let n = s.len()
+    let at = i
+    while at < n {
+        let b = s.byte(at)
+        if b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == ',' { at += 1 }
+        else { break }
+    }
+    at
+}
+
+priv fn parse_number(s: str, i: u64) -> (f64, u64) fails { Error } {
+    let n = s.len()
+    let at = skip_sep(s, i)
+    if at >= n { fail .Element }
+    let start = at
+    if s.byte(at) == '+' || s.byte(at) == '-' { at += 1 }
+    let digits = false
+    while at < n && s.byte(at) >= '0' && s.byte(at) <= '9' { at += 1; digits = true }
+    if at < n && s.byte(at) == '.' {
+        at += 1
+        while at < n && s.byte(at) >= '0' && s.byte(at) <= '9' { at += 1; digits = true }
+    }
+    if !digits { fail .Element }
+    if at < n && (s.byte(at) == 'e' || s.byte(at) == 'E') {
+        at += 1
+        if at < n && (s.byte(at) == '+' || s.byte(at) == '-') { at += 1 }
+        let ed = false
+        while at < n && s.byte(at) >= '0' && s.byte(at) <= '9' { at += 1; ed = true }
+        if !ed { fail .Element }
+    }
+    let text = s[start..at]
+    let v = std.num.parse_f64(text) catch { std.Malformed { .. } => fail .Element }
+    (v, at)
+}
+
+priv fn flag01(s: str, i: u64) -> (f64, u64) fails { Error } {
+    let at = skip_sep(s, i)
+    if at >= s.len() { fail .Element }
+    let b = s.byte(at)
+    if b == '0' { (0.0, at + 1) }
+    else if b == '1' { (1.0, at + 1) }
+    else { parse_number(s, at)? }
+}
+
+priv fn add_cubic(mut out: Vec<PathCmd>, x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64) {
+    out.push(.Cubic(x1, y1, x2, y2, x, y))
+}
+
+priv fn quad_to_cubic(mut out: Vec<PathCmd>, x0: f64, y0: f64, qx: f64, qy: f64, x: f64, y: f64) {
+    let c1x = x0 + 2.0 / 3.0 * (qx - x0)
+    let c1y = y0 + 2.0 / 3.0 * (qy - y0)
+    let c2x = x + 2.0 / 3.0 * (qx - x)
+    let c2y = y + 2.0 / 3.0 * (qy - y)
+    add_cubic(mut out, c1x, c1y, c2x, c2y, x, y)
+}
+
+priv fn arc_to_cubics(
+    mut out: Vec<PathCmd>,
+    x0: f64, y0: f64,
+    mut rx: f64, mut ry: f64,
+    phi_deg: f64, large: bool, sweep: bool,
+    x: f64, y: f64,
+) {
+    if rx == 0.0 || ry == 0.0 || (x0 == x && y0 == y) {
+        out.push(.Line(x, y))
+        return
+    }
+    rx = std.f64.abs(rx)
+    ry = std.f64.abs(ry)
+    let phi = phi_deg * std.f64.PI / 180.0
+    let cos_p = std.f64.cos(phi)
+    let sin_p = std.f64.sin(phi)
+    let dx = (x0 - x) / 2.0
+    let dy = (y0 - y) / 2.0
+    let x1 = cos_p * dx + sin_p * dy
+    let y1 = 0.0 - sin_p * dx + cos_p * dy
+    let mut_rx = rx
+    let mut_ry = ry
+    let lam = (x1 * x1) / (mut_rx * mut_rx) + (y1 * y1) / (mut_ry * mut_ry)
+    if lam > 1.0 {
+        let s = std.f64.sqrt(lam)
+        mut_rx = mut_rx * s
+        mut_ry = mut_ry * s
+    }
+    let rx2 = mut_rx * mut_rx
+    let ry2 = mut_ry * mut_ry
+    let num = rx2 * ry2 - rx2 * y1 * y1 - ry2 * x1 * x1
+    let den = rx2 * y1 * y1 + ry2 * x1 * x1
+    let c = if den == 0.0 { 0.0 } else { std.f64.sqrt(std.f64.max(0.0, num / den)) }
+    let sign = if large == sweep { 0.0 - 1.0 } else { 1.0 }
+    let cx1 = sign * c * (mut_rx * y1 / mut_ry)
+    let cy1 = sign * c * (0.0 - mut_ry * x1 / mut_rx)
+    let cx = cos_p * cx1 - sin_p * cy1 + (x0 + x) / 2.0
+    let cy = sin_p * cx1 + cos_p * cy1 + (y0 + y) / 2.0
+    let ux = (x1 - cx1) / mut_rx
+    let uy = (y1 - cy1) / mut_ry
+    let vx = (0.0 - x1 - cx1) / mut_rx
+    let vy = (0.0 - y1 - cy1) / mut_ry
+    let theta1 = std.f64.atan2(uy, ux)
+    let dtheta = std.f64.atan2(ux * vy - uy * vx, ux * vx + uy * vy)
+    if !sweep && dtheta > 0.0 { dtheta = dtheta - 2.0 * std.f64.PI }
+    if sweep && dtheta < 0.0 { dtheta = dtheta + 2.0 * std.f64.PI }
+    let segs = std.f64.ceil(std.f64.abs(dtheta) / (std.f64.PI / 2.0)).to_u64()
+    let nseg = if segs == 0 { 1 } else { segs }
+    let delta = dtheta / nseg.to_f64()
+    let t = 4.0 / 3.0 * std.f64.sin(delta / 4.0) / std.f64.cos(delta / 4.0)
+    let ang = theta1
+    for _ in 0..nseg {
+        let a1 = ang
+        let a2 = ang + delta
+        let cos1 = std.f64.cos(a1)
+        let sin1 = std.f64.sin(a1)
+        let cos2 = std.f64.cos(a2)
+        let sin2 = std.f64.sin(a2)
+        let e1x = cx + mut_rx * cos_p * cos1 - mut_ry * sin_p * sin1
+        let e1y = cy + mut_rx * sin_p * cos1 + mut_ry * cos_p * sin1
+        let e2x = cx + mut_rx * cos_p * cos2 - mut_ry * sin_p * sin2
+        let e2y = cy + mut_rx * sin_p * cos2 + mut_ry * cos_p * sin2
+        let d1x = 0.0 - mut_rx * cos_p * sin1 - mut_ry * sin_p * cos1
+        let d1y = 0.0 - mut_rx * sin_p * sin1 + mut_ry * cos_p * cos1
+        let d2x = 0.0 - mut_rx * cos_p * sin2 - mut_ry * sin_p * cos2
+        let d2y = 0.0 - mut_rx * sin_p * sin2 + mut_ry * cos_p * cos2
+        add_cubic(mut out, e1x + t * d1x, e1y + t * d1y, e2x - t * d2x, e2y - t * d2y, e2x, e2y)
+        ang = a2
+    }
+}
+
+/// Parse SVG path data into move/line/cubic/close commands.
+pub fn parse_path(d: str) -> Vec<PathCmd> fails { Error } {
+    let out: Vec<PathCmd> = []
+    let i = skip_sep(d, 0)
+    let cx: f64 = 0.0
+    let cy: f64 = 0.0
+    let sx: f64 = 0.0
+    let sy: f64 = 0.0
+    let last_c_x: f64 = 0.0
+    let last_c_y: f64 = 0.0
+    let last_q_x: f64 = 0.0
+    let last_q_y: f64 = 0.0
+    let prev: u8 = 32
+    let cmd: u8 = 32
+    while i < d.len() {
+        i = skip_sep(d, i)
+        if i >= d.len() { break }
+        let b = d.byte(i)
+        if is_cmd(b) {
+            cmd = b
+            i += 1
+        } else if cmd == 32 || cmd == 90 || cmd == 122 { // a number needs a command that uses it
+            fail .Element
+        } else if cmd == 77 { cmd = 76 }
+        else if cmd == 109 { cmd = 108 }
+        let rel = cmd >= 97
+        if cmd == 90 || cmd == 122 {
+            out.push(.Close)
+            cx = sx
+            cy = sy
+            prev = 90
+            continue
+        }
+        if cmd == 77 || cmd == 109 {
+            let (x, n1) = parse_number(d, i)?
+            let (y, n2) = parse_number(d, n1)?
+            i = n2
+            cx = if rel { cx + x } else { x }
+            cy = if rel { cy + y } else { y }
+            sx = cx
+            sy = cy
+            out.push(.Move(cx, cy))
+            prev = 77
+        } else if cmd == 76 || cmd == 108 {
+            let (x, n1) = parse_number(d, i)?
+            let (y, n2) = parse_number(d, n1)?
+            i = n2
+            cx = if rel { cx + x } else { x }
+            cy = if rel { cy + y } else { y }
+            out.push(.Line(cx, cy))
+            prev = 76
+        } else if cmd == 72 || cmd == 104 {
+            let (x, n1) = parse_number(d, i)?
+            i = n1
+            cx = if rel { cx + x } else { x }
+            out.push(.Line(cx, cy))
+            prev = 76
+        } else if cmd == 86 || cmd == 118 {
+            let (y, n1) = parse_number(d, i)?
+            i = n1
+            cy = if rel { cy + y } else { y }
+            out.push(.Line(cx, cy))
+            prev = 76
+        } else if cmd == 67 || cmd == 99 {
+            let (x1, n1) = parse_number(d, i)?
+            let (y1, n2) = parse_number(d, n1)?
+            let (x2, n3) = parse_number(d, n2)?
+            let (y2, n4) = parse_number(d, n3)?
+            let (x, n5) = parse_number(d, n4)?
+            let (y, n6) = parse_number(d, n5)?
+            i = n6
+            let ax1 = if rel { cx + x1 } else { x1 }
+            let ay1 = if rel { cy + y1 } else { y1 }
+            let ax2 = if rel { cx + x2 } else { x2 }
+            let ay2 = if rel { cy + y2 } else { y2 }
+            cx = if rel { cx + x } else { x }
+            cy = if rel { cy + y } else { y }
+            add_cubic(mut out, ax1, ay1, ax2, ay2, cx, cy)
+            last_c_x = ax2
+            last_c_y = ay2
+            prev = 67
+        } else if cmd == 83 || cmd == 115 {
+            let (x2, n1) = parse_number(d, i)?
+            let (y2, n2) = parse_number(d, n1)?
+            let (x, n3) = parse_number(d, n2)?
+            let (y, n4) = parse_number(d, n3)?
+            i = n4
+            let ax1 = if prev == 67 { 2.0 * cx - last_c_x } else { cx }
+            let ay1 = if prev == 67 { 2.0 * cy - last_c_y } else { cy }
+            let ax2 = if rel { cx + x2 } else { x2 }
+            let ay2 = if rel { cy + y2 } else { y2 }
+            cx = if rel { cx + x } else { x }
+            cy = if rel { cy + y } else { y }
+            add_cubic(mut out, ax1, ay1, ax2, ay2, cx, cy)
+            last_c_x = ax2
+            last_c_y = ay2
+            prev = 67
+        } else if cmd == 81 || cmd == 113 {
+            let (qx, n1) = parse_number(d, i)?
+            let (qy, n2) = parse_number(d, n1)?
+            let (x, n3) = parse_number(d, n2)?
+            let (y, n4) = parse_number(d, n3)?
+            i = n4
+            let aqx = if rel { cx + qx } else { qx }
+            let aqy = if rel { cy + qy } else { qy }
+            let nx = if rel { cx + x } else { x }
+            let ny = if rel { cy + y } else { y }
+            quad_to_cubic(mut out, cx, cy, aqx, aqy, nx, ny)
+            cx = nx
+            cy = ny
+            last_q_x = aqx
+            last_q_y = aqy
+            prev = 81
+        } else if cmd == 84 || cmd == 116 {
+            let (x, n1) = parse_number(d, i)?
+            let (y, n2) = parse_number(d, n1)?
+            i = n2
+            let aqx = if prev == 81 { 2.0 * cx - last_q_x } else { cx }
+            let aqy = if prev == 81 { 2.0 * cy - last_q_y } else { cy }
+            let nx = if rel { cx + x } else { x }
+            let ny = if rel { cy + y } else { y }
+            quad_to_cubic(mut out, cx, cy, aqx, aqy, nx, ny)
+            cx = nx
+            cy = ny
+            last_q_x = aqx
+            last_q_y = aqy
+            prev = 81
+        } else if cmd == 65 || cmd == 97 {
+            let (rx, n1) = parse_number(d, i)?
+            let (ry, n2) = parse_number(d, n1)?
+            let (rot, n3) = parse_number(d, n2)?
+            let (lg, n4) = flag01(d, n3)?
+            let (sw, n5) = flag01(d, n4)?
+            let (x, n6) = parse_number(d, n5)?
+            let (y, n7) = parse_number(d, n6)?
+            i = n7
+            let nx = if rel { cx + x } else { x }
+            let ny = if rel { cy + y } else { y }
+            arc_to_cubics(mut out, cx, cy, mut rx, mut ry, rot, lg != 0.0, sw != 0.0, nx, ny)
+            cx = nx
+            cy = ny
+            prev = 65
+        } else {
+            fail .Element
+        }
+    }
+    out
+}
+
+pub fn transform_path(cmds: Vec<PathCmd>, m: Matrix, page_h: f64) -> Vec<PathCmd> {
+    let out: Vec<PathCmd> = []
+    for cmd in cmds {
+        match cmd {
+            .Move(x, y) => {
+                let (px, py) = Matrix.apply(m, x, y)
+                out.push(.Move(px, page_h - py))
+            },
+            .Line(x, y) => {
+                let (px, py) = Matrix.apply(m, x, y)
+                out.push(.Line(px, page_h - py))
+            },
+            .Cubic(x1, y1, x2, y2, x, y) => {
+                let (a, b) = Matrix.apply(m, x1, y1)
+                let (c, d) = Matrix.apply(m, x2, y2)
+                let (e, f) = Matrix.apply(m, x, y)
+                out.push(.Cubic(a, page_h - b, c, page_h - d, e, page_h - f))
+            },
+            .Close => out.push(.Close),
+        }
+    }
+    out
+}
+
+pub fn rect_path(x: f64, y: f64, w: f64, h: f64) -> Vec<PathCmd> {
+    [
+        .Move(x, y),
+        .Line(x + w, y),
+        .Line(x + w, y + h),
+        .Line(x, y + h),
+        .Close,
+    ]
+}
+
+pub fn round_rect_path(x: f64, y: f64, w: f64, h: f64, tl: f64, tr: f64, br: f64, bl: f64) -> Vec<PathCmd> {
+    let max_r = std.f64.min(w / 2.0, h / 2.0)
+    let rtl = std.f64.min(std.f64.max(tl, 0.0), max_r)
+    let rtr = std.f64.min(std.f64.max(tr, 0.0), max_r)
+    let rbr = std.f64.min(std.f64.max(br, 0.0), max_r)
+    let rbl = std.f64.min(std.f64.max(bl, 0.0), max_r)
+    if rtl == 0.0 && rtr == 0.0 && rbr == 0.0 && rbl == 0.0 { return rect_path(x, y, w, h) }
+    let k = 0.5522847498
+    let out: Vec<PathCmd> = []
+    out.push(.Move(x + rtl, y))
+    out.push(.Line(x + w - rtr, y))
+    if rtr > 0.0 { out.push(.Cubic(x + w - rtr + rtr * k, y, x + w, y + rtr - rtr * k, x + w, y + rtr)) }
+    out.push(.Line(x + w, y + h - rbr))
+    if rbr > 0.0 { out.push(.Cubic(x + w, y + h - rbr + rbr * k, x + w - rbr + rbr * k, y + h, x + w - rbr, y + h)) }
+    out.push(.Line(x + rbl, y + h))
+    if rbl > 0.0 { out.push(.Cubic(x + rbl - rbl * k, y + h, x, y + h - rbl + rbl * k, x, y + h - rbl)) }
+    out.push(.Line(x, y + rtl))
+    if rtl > 0.0 { out.push(.Cubic(x, y + rtl - rtl * k, x + rtl - rtl * k, y, x + rtl, y)) }
+    out.push(.Close)
+    out
+}
+
+pub fn ellipse_path(x: f64, y: f64, w: f64, h: f64) -> Vec<PathCmd> {
+    let rx = w / 2.0
+    let ry = h / 2.0
+    let cx = x + rx
+    let cy = y + ry
+    let kx = rx * 0.5522847498
+    let ky = ry * 0.5522847498
+    [
+        .Move(cx + rx, cy),
+        .Cubic(cx + rx, cy + ky, cx + kx, cy + ry, cx, cy + ry),
+        .Cubic(cx - kx, cy + ry, cx - rx, cy + ky, cx - rx, cy),
+        .Cubic(cx - rx, cy - ky, cx - kx, cy - ry, cx, cy - ry),
+        .Cubic(cx + kx, cy - ry, cx + rx, cy - ky, cx + rx, cy),
+        .Close,
+    ]
+}

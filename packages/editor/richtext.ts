@@ -6,7 +6,8 @@ type Element = { type: string; text?: Json; paragraphs?: Json; [key: string]: Js
 export type MentionKind = string;
 
 export type TextRun = {
-  type?: "mention";
+  /** `page` and `pages` print the number of the page and how many there are. */
+  type?: "mention" | "page" | "pages";
   text?: string;
   kind?: MentionKind;
   id?: string;
@@ -15,16 +16,26 @@ export type TextRun = {
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
+  strike?: boolean;
   color?: string;
+  highlight?: string;
   size?: number;
   font?: string;
+  position?: "super" | "sub";
+  letter_spacing?: number;
   link?: string;
 };
 
 export type Paragraph = {
   align?: string;
   line_height?: number;
+  space_before?: number;
+  space_after?: number;
   list?: string;
+  /** From 1 to 3, for a list inside a list. */
+  level?: number;
+  checked?: boolean;
+  quote?: boolean;
   runs: TextRun[];
 };
 
@@ -39,7 +50,10 @@ export type MentionItem = {
   data?: Json;
 };
 
-export type MentionProvider = (query: string, kind: MentionKind) => MentionItem[] | Promise<MentionItem[]>;
+export type MentionProvider = (
+  query: string,
+  kind: MentionKind,
+) => MentionItem[] | Promise<MentionItem[]>;
 
 export const DEFAULT_MENTION_TRIGGERS: MentionTrigger[] = [
   { trigger: "@", kind: "person" },
@@ -72,30 +86,16 @@ export function plainText(paras: Paragraph[]): string {
   return paras.map((para) => para.runs.map(runLabel).join("")).join("\n");
 }
 
-export function paragraphsFromPlain(text: string, style: TextRun = {}): Paragraph[] {
-  return text.split("\n").map((line) => ({
-    runs: [{ text: line, bold: style.bold, italic: style.italic, underline: style.underline, color: style.color, size: style.size, font: style.font }],
-  }));
-}
+const LOOK = [
+  ...["bold", "italic", "underline", "strike", "color", "highlight"],
+  ...["size", "font", "position", "letter_spacing", "link"],
+];
 
-function collectMentions(paras: Paragraph[]): TextRun[] {
-  const out: TextRun[] = [];
-  for (const para of paras) {
-    for (const run of para.runs) if (isMention(run)) out.push({ ...run });
-  }
-  return out;
-}
+/** Letters. Mentions and the number of a page are one piece each. */
+export const isWords = (run: TextRun) => !["mention", "page", "pages"].includes(run.type);
 
-function sameTextStyle(a: TextRun, b: TextRun): boolean {
-  return !isMention(a) && !isMention(b)
-    && Boolean(a.bold) === Boolean(b.bold)
-    && Boolean(a.italic) === Boolean(b.italic)
-    && Boolean(a.underline) === Boolean(b.underline)
-    && (a.color || "") === (b.color || "")
-    && (a.size || 0) === (b.size || 0)
-    && (a.font || "") === (b.font || "")
-    && (a.link || "") === (b.link || "");
-}
+const sameTextStyle = (a: TextRun, b: TextRun): boolean =>
+  isWords(a) && isWords(b) && LOOK.every((key) => (a[key] || "") === (b[key] || ""));
 
 /** Join neighboring text runs that share a style. Mentions stay separate nodes. */
 export function mergeRuns(paras: Paragraph[]): Paragraph[] {
@@ -107,7 +107,7 @@ export function mergeRuns(paras: Paragraph[]): Paragraph[] {
         prev.text = (prev.text || "") + (run.text || "");
         continue;
       }
-      if (!isMention(run) && runLabel(run).length === 0 && para.runs.length > 1) continue;
+      if (isWords(run) && runLabel(run).length === 0 && para.runs.length > 1) continue;
       runs.push({ ...run });
     }
     return { ...para, runs: runs.length ? runs : [{ text: "" }] };
@@ -120,7 +120,15 @@ function styleAt(paras: Paragraph[], index: number): TextRun {
     for (const run of paras[pi].runs) {
       const label = runLabel(run);
       if (!isMention(run) && index >= offset && index <= offset + label.length) {
-        const { text: _text, type: _type, kind: _kind, id: _id, label: _label, data: _data, ...style } = run;
+        const {
+          text: _text,
+          type: _type,
+          kind: _kind,
+          id: _id,
+          label: _label,
+          data: _data,
+          ...style
+        } = run;
         return style;
       }
       offset += label.length;
@@ -167,58 +175,86 @@ function sliceParagraphs(paras: Paragraph[], from: number, to: number): Paragrap
 /** Rebuild paragraphs from edited plain text, keeping mention nodes and run styles outside the edited span. */
 export function reconcileMentions(previous: Paragraph[], nextPlain: string): Paragraph[] {
   const old = plainText(previous);
-  if (old === nextPlain) return mergeRuns(previous.map((para) => ({ ...para, runs: para.runs.map((run) => ({ ...run })) })));
+  if (old === nextPlain)
+    return mergeRuns(
+      previous.map((para) => ({ ...para, runs: para.runs.map((run) => ({ ...run })) })),
+    );
   let prefix = 0;
-  while (prefix < old.length && prefix < nextPlain.length && old[prefix] === nextPlain[prefix]) prefix += 1;
+  while (prefix < old.length && prefix < nextPlain.length && old[prefix] === nextPlain[prefix])
+    prefix += 1;
   let suffix = 0;
   while (
     suffix < old.length - prefix &&
     suffix < nextPlain.length - prefix &&
     old[old.length - 1 - suffix] === nextPlain[nextPlain.length - 1 - suffix]
-  ) suffix += 1;
+  )
+    suffix += 1;
   const inserted = nextPlain.slice(prefix, nextPlain.length - suffix);
   const head = sliceParagraphs(previous, 0, prefix);
   const tail = sliceParagraphs(previous, old.length - suffix, old.length);
   const style = styleAt(previous, Math.max(0, prefix - 1));
-  const middle = inserted.split("\n").map((line) => ({ runs: line ? [{ text: line, ...style }] : [{ text: "", ...style }] }));
+  const middle = inserted
+    .split("\n")
+    .map((line) => ({ runs: line ? [{ text: line, ...style }] : [{ text: "", ...style }] }));
   const merged = [...head];
   const last = merged[merged.length - 1];
   const firstMid = middle[0];
-  last.runs = [...last.runs, ...firstMid.runs].filter((run) => runLabel(run).length > 0 || isMention(run));
+  last.runs = [...last.runs, ...firstMid.runs].filter(
+    (run) => runLabel(run).length > 0 || isMention(run),
+  );
   for (let i = 1; i < middle.length; i++) merged.push(middle[i]);
   const firstTail = tail[0];
   const dest = merged[merged.length - 1];
-  dest.runs = [...dest.runs, ...firstTail.runs].filter((run) => runLabel(run).length > 0 || isMention(run));
+  dest.runs = [...dest.runs, ...firstTail.runs].filter(
+    (run) => runLabel(run).length > 0 || isMention(run),
+  );
   for (let i = 1; i < tail.length; i++) merged.push(tail[i]);
   if (merged.every((para) => para.runs.length === 0)) return [{ runs: [{ text: "" }] }];
-  return mergeRuns(merged.map((para) => ({ ...para, runs: para.runs.length ? para.runs : [{ text: "" }] })));
+  return mergeRuns(
+    merged.map((para) => ({ ...para, runs: para.runs.length ? para.runs : [{ text: "" }] })),
+  );
 }
 
-export function applyStyle(paras: Paragraph[], start: number, end: number, patch: Partial<TextRun>): Paragraph[] {
+export function applyStyle(
+  paras: Paragraph[],
+  start: number,
+  end: number,
+  patch: Partial<TextRun>,
+): Paragraph[] {
   const from = Math.max(0, Math.min(start, end));
   const to = Math.max(start, end);
-  if (from === to) return mergeRuns(paras.map((para) => ({ ...para, runs: para.runs.map((run) => ({ ...run, ...patch })) })));
+  if (from === to)
+    return mergeRuns(
+      paras.map((para) => ({ ...para, runs: para.runs.map((run) => ({ ...run, ...patch })) })),
+    );
   let offset = 0;
-  return mergeRuns(paras.map((para, pi) => {
-    const runs: TextRun[] = [];
-    for (const run of para.runs) {
-      const label = runLabel(run);
-      const runStart = offset;
-      const runEnd = offset + label.length;
-      offset = runEnd;
-      if (isMention(run) || runEnd <= from || runStart >= to) {
-        runs.push({ ...run });
-        continue;
+  return mergeRuns(
+    paras.map((para, pi) => {
+      const runs: TextRun[] = [];
+      for (const run of para.runs) {
+        const label = runLabel(run);
+        const runStart = offset;
+        const runEnd = offset + label.length;
+        offset = runEnd;
+        if (isMention(run) || runEnd <= from || runStart >= to) {
+          runs.push({ ...run });
+          continue;
+        }
+        if (!isWords(run)) {
+          runs.push({ ...run, ...patch });
+          continue;
+        }
+        const localFrom = Math.max(0, from - runStart);
+        const localTo = Math.min(label.length, to - runStart);
+        if (localFrom > 0) runs.push({ ...run, text: label.slice(0, localFrom), type: undefined });
+        runs.push({ ...run, type: undefined, text: label.slice(localFrom, localTo), ...patch });
+        if (localTo < label.length)
+          runs.push({ ...run, text: label.slice(localTo), type: undefined });
       }
-      const localFrom = Math.max(0, from - runStart);
-      const localTo = Math.min(label.length, to - runStart);
-      if (localFrom > 0) runs.push({ ...run, text: label.slice(0, localFrom), type: undefined });
-      runs.push({ ...run, type: undefined, text: label.slice(localFrom, localTo), ...patch });
-      if (localTo < label.length) runs.push({ ...run, text: label.slice(localTo), type: undefined });
-    }
-    if (pi < paras.length - 1) offset += 1;
-    return { ...para, runs };
-  }));
+      if (pi < paras.length - 1) offset += 1;
+      return { ...para, runs };
+    }),
+  );
 }
 
 export function clipboardPayload(paras: Paragraph[]): { text: string; mentions: string } {
@@ -235,7 +271,11 @@ export function parseMentionClipboard(raw: string): Paragraph[] | null {
   }
 }
 
-export function findMentionQuery(text: string, caret: number, triggers: MentionTrigger[] = DEFAULT_MENTION_TRIGGERS): { kind: string; query: string; start: number; trigger: string } | null {
+export function findMentionQuery(
+  text: string,
+  caret: number,
+  triggers: MentionTrigger[] = DEFAULT_MENTION_TRIGGERS,
+): { kind: string; query: string; start: number; trigger: string } | null {
   const before = text.slice(0, caret);
   let best: { kind: string; query: string; start: number; trigger: string } | null = null;
   for (const item of triggers) {
@@ -244,16 +284,30 @@ export function findMentionQuery(text: string, caret: number, triggers: MentionT
     if (at > 0 && !/\s/.test(before[at - 1]) && item.trigger !== "{{") continue;
     const query = before.slice(at + item.trigger.length);
     if (query.includes("\n") || /\s/.test(query)) continue;
-    if (!best || at > best.start) best = { kind: item.kind, query, start: at, trigger: item.trigger };
+    if (!best || at > best.start)
+      best = { kind: item.kind, query, start: at, trigger: item.trigger };
   }
   return best;
 }
 
-export function insertMention(paras: Paragraph[], caret: number, replaceFrom: number, item: MentionItem): { paragraphs: Paragraph[]; caret: number } {
+export function insertMention(
+  paras: Paragraph[],
+  caret: number,
+  replaceFrom: number,
+  item: MentionItem,
+): { paragraphs: Paragraph[]; caret: number } {
   const plain = plainText(paras);
   const nextPlain = plain.slice(0, replaceFrom) + item.label + plain.slice(caret);
   const rebuilt = reconcileMentions(paras, nextPlain);
-  const mention: TextRun = { type: "mention", kind: item.kind, id: item.id, label: item.label, data: item.data };
+  const url = (item.data as { url?: Json } | null | undefined)?.url;
+  // A document has no mention `data`. Only its link is printed.
+  const mention: TextRun = {
+    type: "mention",
+    kind: item.kind,
+    id: item.id,
+    label: item.label,
+    ...(typeof url === "string" ? { link: url } : {}),
+  };
   let seen = 0;
   const target = replaceFrom;
   for (const para of rebuilt) {
@@ -282,7 +336,10 @@ export function insertMention(paras: Paragraph[], caret: number, replaceFrom: nu
     }
     seen += 1;
   }
-  return { paragraphs: reconcileMentions([...paras, { runs: [mention] }], nextPlain), caret: replaceFrom + item.label.length };
+  return {
+    paragraphs: reconcileMentions([...paras, { runs: [mention] }], nextPlain),
+    caret: replaceFrom + item.label.length,
+  };
 }
 
 export function mentionsIn(paras: Paragraph[]): TextRun[] {
@@ -309,5 +366,10 @@ export function mentionAt(paras: Paragraph[], index: number): TextRun | null {
 export function filterMentions(items: MentionItem[], query: string): MentionItem[] {
   const q = query.trim().toLowerCase();
   if (!q) return items;
-  return items.filter((item) => item.label.toLowerCase().includes(q) || item.id.toLowerCase().includes(q) || (item.meta || "").toLowerCase().includes(q));
+  return items.filter(
+    (item) =>
+      item.label.toLowerCase().includes(q) ||
+      item.id.toLowerCase().includes(q) ||
+      (item.meta || "").toLowerCase().includes(q),
+  );
 }

@@ -1,7 +1,7 @@
 {
-  "name": "@render/schema",
+  "name": "@bloodmark/schema",
   "version": "1.0.0",
-  "description": "Document format v1 schema for the A4 JSON renderer",
+  "description": "Schema for the Bloodmark JSON format, version 1",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,

@@ -1,0 +1,30 @@
+/* Insert: small drawings of what can go on a page. Each tile brings its own room, so the edge of the panel needs less. */
+.pg-insert { width: min(308px, calc(100vw - 28px)); margin: -7px; }
+.pg-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
+.pg-tile {
+  display: grid; justify-items: center; gap: 8px; padding: 15px 4px 10px; border: 0; border-radius: var(--r-s); background: none;
+  font-weight: 500; cursor: default; user-select: none; touch-action: manipulation; transition: background-color 120ms ease;
+}
+.pg-tile svg { width: 48px; height: 32px; fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; color: var(--ink-2); transition: transform 140ms var(--ease-out); }
+.pg-tile circle { fill: currentColor; stroke: none; }
+.pg-tile:active svg { transform: scale(0.97); }
+@media (hover: hover) and (pointer: fine) {
+  .pg-tile:hover { background: var(--hover); }
+  .pg-tile:hover svg { color: var(--ink); }
+}
+.pg-tile:focus-visible { outline-offset: -2px; }
+.pg-tile[aria-disabled="true"] { color: var(--ink-3); background: none; }
+.pg-tile[aria-disabled="true"] svg { color: var(--rule-2); transform: none; }
+
+.pg-insert-why { padding: 7px 9px 11px; color: var(--ink-2); }
+.pg-insert-from { --in: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 3px 1px 7px; color: var(--ink-2); }
+.pg-insert-from > span { padding-inline: var(--in); }
+.pg-insert-from label { position: relative; }
+.pg-insert-from label > span { display: block; padding: 4px var(--in); border-radius: var(--r-s); font-weight: 500; cursor: default; user-select: none; }
+.pg-insert-from input:checked + span { color: var(--ink); background: var(--press); }
+.pg-insert-from input:focus-visible + span { outline: 2px solid var(--blue); outline-offset: -2px; }
+@media (hover: hover) and (pointer: fine) { .pg-insert-from input:not(:checked) + span:hover { color: var(--ink); background: var(--hover); } }
+@media (pointer: coarse) {
+  .pg-insert-from { --in: 12px; }
+  .pg-insert-from label > span { padding-block: 11px; }
+}

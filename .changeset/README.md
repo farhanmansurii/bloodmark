@@ -6,4 +6,4 @@ Add a changeset when a package API or the document format changes:
 npx changeset
 ```
 
-Packages stay unpublished until `LICENSE` is replaced.
+The packages are not on npm yet.

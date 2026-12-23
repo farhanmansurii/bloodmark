@@ -1,0 +1,487 @@
+namespace bloodmark
+
+// What a person sees on the printed page at once: lost letters, words over each other, things that are cut off.
+// Somebody who only has the report cannot see it, so it is told in warnings.
+
+/// Letters of one element that its font does not have.
+priv struct Lost { path: str, font: str, letters: Vec<str> }
+
+priv fn is_lost(letter: u32, font: Font, faces: Vec<Face>) -> bool {
+    if font.face == 0 { return letter != '?' && unicode_to_winansi(letter) == '?' }
+    seen_sign(letter) > ' ' && glyph_index(faces[font.face - 1].font, letter) == 0
+}
+
+priv fn add_lost(text: str, font: Font, path: str, faces: Vec<Face>, mut lost: Vec<Lost>) {
+    let at: u64 = 0
+    while at < text.len() {
+        if font.face == 0 && text.byte(at) < 128 { at += 1; continue }
+        let d = std.text.decode_char(text, at)
+        if is_lost(d.c, font, faces) {
+            let letter = text[at..at + d.len].clone()
+            let (place, _, _) = split_items(path)
+            let name = if font.face == 0 { font.id.pdf_name() } else { faces[font.face - 1].name.clone() }
+            let i = lost.find_index({ x => x.path == place && x.font == name }) ?? lost.len()
+            if i == lost.len() { lost.push(Lost { path: place, font: name, letters: [] }) }
+            if !lost[i].letters.contains(letter) { lost[i].letters.push(letter) }
+        }
+        at += d.len
+    }
+}
+
+priv fn find_lost_cells(cells: Vec<TableCell>, path: str, faces: Vec<Face>, mut lost: Vec<Lost>) {
+    for c in cells {
+        add_lost(c.text, c.font, path, faces, mut lost)
+        for run in c.runs { add_lost(run.text, run.font, path, faces, mut lost) }
+    }
+}
+
+priv fn find_lost(els: Vec<Element>, faces: Vec<Face>, mut lost: Vec<Lost>) {
+    for el in els {
+        match el.shape {
+            .Text(t) => for para in t.paragraphs {
+                if para.list is .Bullet && !para.runs.is_empty() { add_lost("•", para.runs[0].font, el.style.path, faces, mut lost) }
+                for run in para.runs { add_lost(run.text, run.font, el.style.path, faces, mut lost) }
+            },
+            .Table(t) => {
+                if t.header { for col in t.columns { add_lost(col.label, t.bold_font, el.style.path, faces, mut lost) } }
+                for row in t.rows { find_lost_cells(row, el.style.path, faces, mut lost) }
+                for foot in t.footer {
+                    find_lost_cells(foot.cells, el.style.path, faces, mut lost)
+                    if foot.cells.is_empty() { add_lost("${foot.label}${foot.text}", foot.look.font, el.style.path, faces, mut lost) }
+                }
+            },
+            .Group(children) => find_lost(children, faces, mut lost),
+            .Graph(g) => find_lost(g.elements, faces, mut lost),
+            _ => (),
+        }
+    }
+}
+
+priv fn Lost.problem(x: Lost, faces: Vec<Face>) -> Problem {
+    let names: Vec<str> = []
+    // A mark cannot be read without its letter.
+    for letter in x.letters { if !is_mark_char(std.text.decode_char(letter, 0).c) { names.push("\"$letter\"") } }
+    if names.is_empty() { for letter in x.letters { names.push("\"$letter\"") } }
+    let one = names.len() == 1
+    let last = if names.len() > 5 { "${names.len() - 5} more" } else { names.pop() ?? "" }
+    names.truncate(5)
+    let list = if names.is_empty() { last } else { "${std.text.join(names, ", ")} and $last" }
+    let it = if one { "it" } else { "them" }
+    let hint = "Add a font that has $it to \"font_files\" and use its name in \"font\"."
+    for face in faces {
+        if !x.letters.any({ letter => glyph_index(face.font, std.text.decode_char(letter, 0).c) == 0 }) { hint = "The font \"${face.name}\" has $it, so use it in place of \"${x.font}\"."; break }
+    }
+    Problem { error: false, code: "missing_character", path: x.path.clone(), spot: x.font.clone(), message: "The font \"${x.font}\" has no $list, so ${if one { "it" } else { "they" }} would not print.", hint }
+}
+
+@derive(Copy, Eq)
+priv enum Kind { Text, Table, Image, Path, Group, Graph, Code, Shape }
+
+/// An element on the page. `box` is what it prints, `y` is its top, and its first line stands on `line`.
+priv struct Thing {
+    path: str
+    id: str
+    kind: Kind = .Shape
+    words: str = ""
+    box: Box
+    y: f64 = 0.0
+    line: f64 = 0.0
+    /// The place of its first child in the list, or its own place.
+    from: u64
+    grouped: bool
+    /// Has something that nothing from above may print over.
+    solid: bool = false
+}
+
+/// What takes part in an overlap. A table counts as a whole until something touches it, then its cells are looked at.
+/// A `Block` is a table, an image, a path or a group, for the texts and tables that start above it.
+@derive(Copy, Eq)
+priv enum Role { Words, Cell, Table, Block }
+
+/// A place where a thing prints. The other fields are for words: their place and size on the page.
+priv struct Print {
+    thing: u64
+    role: Role
+    box: Box
+    base: f64
+    text: str = ""
+    font: Font = Font {}
+    size: f64 = 0.0
+    extra: Extra = Extra {}
+    left: f64 = 0.0
+    wide: f64 = 1.0
+    high: f64 = 0.0
+}
+
+/// How many rows of a table the pages before had, and which of its rows are higher than a page.
+/// A table that goes on has the same path on every page.
+priv struct RowCount { path: str, name: str, rows: u64 = 0, high: u64 = 0, more: u64 = 0 }
+
+@derive(Copy)
+priv struct Place { m: Matrix, opacity: f64, window: Box, grouped: bool }
+
+/// Everything on one page. `cuts` holds path, message and hint of what an edge of the page cuts.
+priv struct Look {
+    sheet: Box
+    cells: bool
+    closer: bool = false
+    things: Vec<Thing> = []
+    prints: Vec<Print> = []
+    cuts: Vec<(str, str, str)> = []
+}
+
+/// Letters are about this high and go this far below the line, in font sizes.
+priv const LETTER_TOP: f64 = 0.72
+priv const LETTER_DEEP: f64 = 0.21
+
+priv fn is_level(m: Matrix) -> bool { std.f64.abs(m.b) < 0.001 && std.f64.abs(m.c) < 0.001 && m.a > 0.0 && m.d > 0.0 }
+
+/// A watermark may lie under words. White is no watermark, it stands on something dark.
+priv fn is_faint(c: Color, opacity: f64) -> bool {
+    let light = (c.r.to_f64() * 0.299 + c.g.to_f64() * 0.587 + c.b.to_f64() * 0.114) / 255.0
+    opacity * c.a.to_f64() / 255.0 < 0.35 || (light > 0.8 && light < 0.97)
+}
+
+/// The first words of a text, for a message.
+priv fn first_words(s: str) -> str {
+    let at: u64 = 0
+    for _ in 0..24 { if at < s.len() { at = after_letter(s, at) } }
+    if at < s.len() { "${s[..at].trim()}..." } else { s.trim().clone() }
+}
+
+priv fn whole(n: f64) -> i64 { std.f64.round(n).to_i64() }
+
+priv fn points(n: f64) -> str { if n < 1.5 { "1 point" } else { "${whole(n)} points" } }
+
+/// How a message calls an element: by its words, or by what it is and its id.
+priv fn Thing.name(t: Thing) -> str {
+    let kind = match t.kind {
+        .Text => return "\"${t.words}\"",
+        .Table => "the table",
+        .Image => "the image",
+        .Code => "the code",
+        .Path => "the path",
+        .Group => "the group",
+        .Graph => "the graph",
+        .Shape => "the shape",
+    }
+    if t.id.is_empty() { kind } else { "$kind \"${t.id}\"" }
+}
+
+/// Where a hint sends somebody: to the id of an element, or to its place in the template.
+priv fn Thing.place(t: Thing) -> str { if t.id.is_empty() { split_items(t.path).0 } else { "\"${t.id}\"" } }
+
+priv fn sentence(s: str) -> str { if s.starts_with("the ") { "The ${s[4..]}" } else { s.clone() } }
+
+priv fn Look.is_outside(l: Look, b: Box) -> bool { b.right <= 0.0 || b.left >= l.sheet.right || b.bottom <= 0.0 || b.top >= l.sheet.bottom }
+
+/// The edge of the page that a box crosses, and how far it goes past it.
+priv fn Look.edge(l: Look, b: Box) -> Option<(str, f64)> {
+    if b.is_none() || l.is_outside(b) { return .None }
+    let out: Option<(str, f64)> = .None
+    let most = 1.0
+    let sides: [(str, f64); 4] = [("left", 0.0 - b.left), ("top", 0.0 - b.top), ("right", b.right - l.sheet.right), ("bottom", b.bottom - l.sheet.bottom)]
+    for (name, far) in sides { if far > most { most = far; out = .Some((name.clone(), far)) } }
+    out
+}
+
+priv fn Look.cut(mut l: Look, t: Thing, edge: str, far: f64, move hint: str) {
+    l.cuts.push((t.path.clone(), "A part of ${t.name()} is lost: it goes ${points(far)} past the $edge edge of the page.", hint))
+}
+
+priv fn Look.add_print(mut l: Look, move p: Print) {
+    let box = p.box.common(l.sheet)
+    if !box.is_none() { l.prints.push(Print { box, ..p }) }
+}
+
+priv fn Look.add_text(mut l: Look, t: TextEl, at: Place, faces: Vec<Face>, mut out: Thing) {
+    let level = is_level(at.m)
+    let shown = Box.none()
+    let first = 0.0
+    out.y = at.m.apply(t.x, t.y).1
+    for line in layout_text(t, faces) {
+        for piece in line.pieces {
+            let run = t.paragraphs[line.para].runs[piece.run]
+            let text = run.text[piece.from..piece.to]
+            let (size, foot) = run.stand(line.base)
+            let box = Box { left: piece.x, top: foot - size * LETTER_TOP, right: piece.x + piece.w, bottom: foot + size * LETTER_DEEP }.on_page(at.m).common(at.window)
+            if box.is_none() || text.trim().is_empty() { continue }
+            if out.words.is_empty() { first = line.base; out.line = at.m.apply(t.x, first).1 }
+            if line.base == first { out.words.push(text) }
+            out.box.include(box)
+            if is_faint(run.color, at.opacity) { continue }
+            shown.include(box)
+            if !level { continue }
+            out.solid = true
+            let (left, base) = at.m.apply(piece.x, foot)
+            l.add_print(Print { thing: out.from, role: .Words, box, base, text: text.clone(), font: run.font, size, extra: Extra { letter: run.spacing }, left, wide: at.m.a, high: size * at.m.d })
+        }
+    }
+    out.words = first_words(out.words)
+    if l.edge(shown) is .Some((edge, far)) {
+        let room = std.f64.floor(l.sheet.right - at.m.apply(t.x, t.y).0)
+        let hint = if edge == "right" && t.wrap && level && room > t.font_size * 3.0 { "Write \"max_width\": ${whole(room)}, so that it takes more lines, or use a smaller \"font_size\"." }
+            else if edge == "bottom" { "Shorten the text, or move it up." }
+            else { "Move it, or use a smaller \"font_size\"." }
+        l.cut(out, edge, far, hint)
+    }
+}
+
+/// The cells of a row that have words. A cell is as high as its row.
+priv fn Look.add_cells(mut l: Look, t: TableEl, band: Band, at: Place, thing: u64, faces: Vec<Face>) {
+    for c in band.cells {
+        let w = 0.0
+        for (from, to) in c.lines { w = std.f64.max(w, text_width(c.text[from..to], c.font, t.font_size, faces)) }
+        if c.mixed is .Some(words) { for line in layout_text(words, faces) { w = std.f64.max(w, line.w) } }
+        if w == 0.0 { continue }
+        let x = match c.align { .Left => c.x, .Center => c.x + (c.w - w) / 2.0, .Right => c.x + c.w - w }
+        let box = Box { left: x, top: band.y, right: x + w, bottom: band.y + band.h }.on_page(at.m).common(at.window)
+        l.add_print(Print { thing, role: .Cell, box, base: box.bottom })
+    }
+}
+
+priv fn Look.add_table(mut l: Look, t: TableEl, at: Place, page: Page, p: Prepared, mut tables: Vec<RowCount>, mut out: Thing) {
+    let w = 0.0
+    for col in column_widths(t) { w += col }
+    let h = if p.template { t.h } else { layout_table(t, p.faces).height() }
+    out.box = Box { left: t.x, top: t.y, right: t.x + std.f64.max(w, t.w), bottom: t.y + h }.on_page(at.m).common(at.window)
+    out.y = out.box.top
+    out.line = at.m.apply(t.x, t.y + if t.header { t.header_height } else { t.row_height }).1
+    out.solid = is_level(at.m) && !is_faint(t.color, at.opacity)
+    if out.solid { l.add_print(Print { thing: out.from, role: .Table, box: out.box, base: out.box.bottom }) }
+    if l.cells && out.solid {
+        let all = layout_table(t, p.faces)
+        for i in 0..all.count() { l.add_cells(t, all.band(i), at, out.from, p.faces) }
+    }
+    let i = tables.find_index({ x => x.path == out.path }) ?? tables.len()
+    if i == tables.len() { tables.push(RowCount { path: out.path.clone(), name: out.name() }) }
+    if l.edge(out.box) is .Some((edge, far)) {
+        let hint = "Move it, or make it smaller with \"w\" and the \"width\" of its columns."
+        if edge == "bottom" {
+            hint = if p.template && at.grouped { "A table inside a group cannot continue on the next page. Take it out of the group." } else { "Put the rest of its rows into a table on another page." }
+            let all = layout_table(t, p.faces)
+            let room = page.height - page.margins.top - page.margins.bottom - all.header.h
+            let high = false
+            for k in 0..all.rows.len() {
+                if all.rows[k].h <= room { continue }
+                high = true
+                if l.cells { break }
+                if tables[i].high == 0 { tables[i].high = tables[i].rows + k + 1 } else { tables[i].more += 1 }
+            }
+            if !high { l.cut(out, edge, far, hint) }
+        } else { l.cut(out, edge, far, hint) }
+    }
+    if !l.cells { tables[i].rows += t.rows.len() }
+}
+
+priv fn Look.walk(mut l: Look, els: Vec<Element>, parent: Place, page: Page, p: Prepared, mut tables: Vec<RowCount>) {
+    for el in els {
+        let m = parent.m.mul(el.style.transform)
+        let window = if el.style.clip.is_empty() { parent.window } else { parent.window.common(box_around(el.style.clip, m)) }
+        let at = Place { m, opacity: parent.opacity * el.style.opacity, window, grouped: parent.grouped }
+        if at.opacity <= 0.0 { continue }
+        let out = Thing { path: el.style.path.clone(), id: el.style.id.clone(), box: Box.none(), from: l.things.len(), grouped: at.grouped }
+        match el.shape {
+            .Text(t) => { out.kind = .Text; l.add_text(t, at, p.faces, mut out) },
+            .Table(t) => { out.kind = .Table; l.add_table(t, at, page, p, mut tables, mut out) },
+            .Image(im) => {
+                out.kind = .Image
+                out.box = Box { left: im.x, top: im.y, right: im.x + im.w, bottom: im.y + im.h }.on_page(m).common(window)
+                out.solid = is_level(m) && !is_faint(Color.black(), at.opacity)
+            },
+            .Code(c) => {
+                out.kind = .Code
+                out.box = Box { left: c.x, top: c.y, right: c.x + c.w, bottom: c.y + c.h }.on_page(m).common(window)
+                out.solid = is_level(m) && !is_faint(paint_color(c.color), at.opacity)
+                // A picture may go past the edge, but a code without a part of it cannot be read.
+                if l.edge(out.box) is .Some((edge, far)) { l.cut(out, edge, far, "Move it, or make it smaller.") }
+            },
+            .Path(s) => {
+                let half = if s.stroke.paint is .None { 0.0 } else { s.stroke.width / 2.0 }
+                let b = box_around(s.cmds, m)
+                out.box = Box { left: b.left - half, top: b.top - half, right: b.right + half, bottom: b.bottom + half }.common(window)
+                if s.free {
+                    out.kind = .Path
+                    out.solid = is_level(m) && !is_faint(paint_color(if s.fill is .None { s.stroke.paint } else { s.fill }), at.opacity)
+                }
+            },
+            .Group(_) | .Graph(_) => {
+                out.kind = if el.shape is .Graph(_) { .Graph } else { .Group }
+                let cuts = l.cuts.len()
+                l.walk(match el.shape { .Group(children) => children, .Graph(g) => g.elements, _ => [] }, Place { grouped: true, ..at }, page, p, mut tables)
+                for k in out.from..l.things.len() { out.box.include(l.things[k].box); if l.things[k].solid { out.solid = true } }
+                // A graph is cut as a whole, not word by word.
+                if out.kind is .Graph {
+                    l.cuts.truncate(cuts)
+                    if l.edge(out.box) is .Some((edge, far)) { l.cut(out, edge, far, "Move it, or make it smaller with \"w\" and \"h\".") }
+                }
+            },
+        }
+        if out.box.is_none() { continue }
+        if !(out.kind is .Text) { out.y = out.box.top }
+        if out.solid && !(out.kind is .Text) { l.add_print(Print { thing: l.things.len(), role: .Block, box: out.box, base: out.box.bottom }) }
+        l.things.push(out)
+    }
+}
+
+priv fn is_letter(c: u32) -> bool { (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= 0xC0 && !(c >= 0x2000 && c < 0x2C00)) }
+
+/// The boxes of the words, as high as their letters really are. Dots and lines to write on are no words.
+priv fn Print.boxes(p: Print, faces: Vec<Face>) -> Vec<Box> {
+    if p.role is .Cell { return [p.box] }
+    let out: Vec<Box> = []
+    let from: u64 = 0
+    let to: u64 = 0
+    let top = 0.53
+    let deep = 0.0
+    let at: u64 = 0
+    while at <= p.text.len() {
+        if at == p.text.len() || is_gap(p.text.byte(at)) {
+            if to > from {
+                let left = p.left + spaced_width(p.text[..from], p.font, p.size, p.extra, faces) * p.wide
+                let w = (spaced_width(p.text[from..to], p.font, p.size, p.extra, faces) - p.extra.letter) * p.wide
+                out.push(Box { left, top: p.base - top * p.high, right: left + w, bottom: p.base + deep * p.high }.common(p.box))
+            }
+            at += 1
+            from = at
+            to = at
+            top = 0.53
+            deep = 0.0
+            continue
+        }
+        let d = std.text.decode_char(p.text, at)
+        let c: u32 = d.c
+        if is_letter(c) {
+            if to == from { from = at }
+            to = at + d.len
+            if !(c >= 'a' && c <= 'z') || c == 'b' || c == 'd' || c == 'f' || c == 'h' || c == 'i' || c == 'j' || c == 'k' || c == 'l' || c == 't' { top = LETTER_TOP }
+            if c == 'g' || c == 'j' || c == 'p' || c == 'q' || c == 'y' || c == 'Q' || c >= 0x900 { deep = LETTER_DEEP }
+        }
+        at += d.len
+    }
+    out
+}
+
+/// Do words of these two print over each other? The same words twice are a shadow.
+priv fn words_touch(a: Print, b: Print, faces: Vec<Face>) -> bool {
+    if a.role is .Words && b.role is .Words && a.text == b.text { return false }
+    let others = b.boxes(faces)
+    for x in a.boxes(faces) { for y in others { if x.touches(y) { return true } } }
+    false
+}
+
+/// Does a text or a table that starts above a block print into it? A group is not in the way of its own elements.
+priv fn Look.runs_into(l: Look, a: Print, block: Print) -> bool {
+    let line = l.things[a.thing].line
+    block.box.top > line && a.base > line + 0.5 && !(l.things[block.thing].from <= a.thing && a.thing < block.thing)
+}
+
+/// The pairs of things that print over each other, as places in `prints`. The one that starts higher comes first.
+priv fn Look.clashes(mut l: Look, faces: Vec<Face>) -> Vec<(u64, u64)> {
+    l.prints.sort_by_key({ p => (p.box.top * 100.0).to_i64() })
+    let out: Vec<(u64, u64)> = []
+    let looked: u64 = 0
+    for i in 0..l.prints.len() {
+        for k in i + 1..l.prints.len() {
+            let a = l.prints[i]
+            let b = l.prints[k]
+            if b.box.top > a.box.bottom - 1.0 { break }
+            if a.thing == b.thing || !a.box.touches(b.box) { continue }
+            looked += 1
+            // shortcut: stops after 2,000 pairs on a page, raise it when a real page has that many things over each other
+            if looked > 2000 { return out }
+            let first_above = l.things[a.thing].y <= l.things[b.thing].y
+            let pair: Option<(u64, u64)> = match (a.role, b.role) {
+                (.Block, .Words) | (.Block, .Table) => if l.runs_into(b, a) { .Some((k, i)) } else { .None },
+                (.Words, .Block) | (.Table, .Block) => if l.runs_into(a, b) { .Some((i, k)) } else { .None },
+                (.Table, .Words) | (.Words, .Table) | (.Table, .Table) => { l.closer = true; .None },
+                (.Words, .Words) | (.Words, .Cell) | (.Cell, .Words) | (.Cell, .Cell) => if words_touch(a, b, faces) { .Some(if first_above { (i, k) } else { (k, i) }) } else { .None },
+                _ => .None,
+            }
+            let .Some((up, low)) = pair else { continue }
+            if !out.any({ x => l.prints[x.0].thing == l.prints[up].thing && l.prints[x.1].thing == l.prints[low].thing }) { out.push((up, low)) }
+        }
+    }
+    out
+}
+
+/// The warning for two things that print over each other. It stands at the one that is drawn later.
+priv fn Look.clash(l: Look, up: u64, low: u64, page: Page, p: Prepared) -> Problem {
+    let a = l.prints[up]
+    let b = l.prints[low]
+    let beside = a.role is .Words && b.role is .Words && std.f64.abs(a.base - b.base) < std.f64.min(a.high, b.high) * 0.4 && std.f64.abs(a.left - b.left) > 1.0
+    let swap = beside && b.left < a.left
+    let upper = l.things[if swap { b.thing } else { a.thing }]
+    let lower = l.things[if swap { a.thing } else { b.thing }]
+    let (message, hint) = if beside {
+        let (left, right) = if swap { (b.box, a.box) } else { (a.box, b.box) }
+        ("${sentence(upper.name())} goes right to x ${whole(left.right)} and prints ${points(left.right - right.left)} over ${lower.name()}, which starts at x ${whole(right.left)}.",
+            "Shorten the text at ${upper.place()} or give it a smaller \"font_size\", or move ${lower.place()} to the right.")
+    } else {
+        ("${sentence(upper.name())} goes down to y ${whole(upper.box.bottom)} and prints ${points(upper.box.bottom - lower.y)} over ${lower.name()}, which starts at y ${whole(lower.y)}.",
+            if upper.kind is .Text { "Shorten the text at ${upper.place()} or give it a smaller \"font_size\", or move ${lower.place()} down." }
+            else if lower.kind is .Table { "Put ${lower.place()} on a page of its own, or move it down." }
+            else if p.template && !upper.grouped { "Make the \"bottom\" of the page's \"margins\" at least ${whole(std.f64.ceil(page.height - lower.y))}, then the table continues on the next page. Or move ${lower.place()} down." }
+            else { "Take rows out of the table at ${upper.place()}, or move ${lower.place()} down." })
+    }
+    let (later, other) = (std.num.max(a.thing, b.thing), std.num.min(a.thing, b.thing))
+    Problem { error: false, code: "overlap", path: l.things[later].path.clone(), spot: split_items(l.things[other].path).0, message, hint }
+}
+
+priv fn Look.tell(l: Look, pairs: Vec<(u64, u64)>, page: Page, p: Prepared, mut r: Report) {
+    for (path, message, hint) in l.cuts { r.warn("off_page", path, message.clone(), hint.clone()) }
+    for i in 0..l.things.len() {
+        let t = l.things[i]
+        if !l.is_outside(t.box) { continue }
+        // A group says it for all its elements, and a graph always speaks for them.
+        let said = false
+        for k in i + 1..l.things.len() { if l.things[k].from <= i && (l.things[k].kind is .Graph || l.is_outside(l.things[k].box)) { said = true } }
+        if !said { r.warn("off_page", t.path, "${sentence(t.name())} is completely outside the page.", "It starts at x ${whole(t.box.left)}, y ${whole(t.box.top)}, and the page is ${whole(page.width)} wide and ${whole(page.height)} high. Move it.") }
+    }
+    for (up, low) in pairs {
+        let (above, below) = (l.prints[up].thing, l.prints[low].thing)
+        // What is hit inside a group says more than the group.
+        if l.things[below].kind is .Group | .Graph && pairs.any({ x => l.prints[x.0].thing == above && l.things[below].from <= l.prints[x.1].thing && l.prints[x.1].thing < below }) { continue }
+        r.add(l.clash(up, low, page, p))
+    }
+}
+
+/// Adds the warnings about the printed pages to the report.
+pub fn reviewed(move p: Prepared) -> Prepared {
+    let r = std.mem.replace(mut p.report, Report.new())
+    // Without its font file a text has another font, which says nothing about its letters.
+    if !r.problems.any({ x => x.error && x.path.starts_with("font_files") }) {
+        let lost: Vec<Lost> = []
+        for page in p.doc.pages { find_lost(page.every, p.faces, mut lost); find_lost(page.elements, p.faces, mut lost) }
+        for x in lost { r.add(x.problem(p.faces)) }
+    }
+    // After an error there are stand-ins on the page, so its things are not in their real places.
+    if r.errors == 0 {
+        let tables: Vec<RowCount> = []
+        for page in p.doc.pages {
+            warn_small_codes(page.every, Matrix.identity(), mut r)
+            warn_small_codes(page.elements, Matrix.identity(), mut r)
+            let sheet = Box { left: 0.0, top: 0.0, right: page.width, bottom: page.height }
+            let open = std.f64.INFINITY
+            let start = Place { m: Matrix.identity(), opacity: 1.0, window: Box { left: 0.0 - open, top: 0.0 - open, right: open, bottom: open }, grouped: false }
+            let l = Look { sheet, cells: false }
+            l.walk(page.every, start, page, p, mut tables)
+            l.walk(page.elements, start, page, p, mut tables)
+            let pairs = l.clashes(p.faces)
+            if l.closer {
+                l = Look { sheet, cells: true }
+                l.walk(page.every, start, page, p, mut tables)
+                l.walk(page.elements, start, page, p, mut tables)
+                pairs = l.clashes(p.faces)
+            }
+            l.tell(pairs, page, p, mut r)
+        }
+        for t in tables {
+            if t.high == 0 { continue }
+            let which = if t.more == 0 { "Row ${t.high}" } else { "Row ${t.high} and ${t.more} more ${if t.more == 1 { "row" } else { "rows" }}" }
+            r.warn("off_page", t.path, "$which of ${t.name} ${if t.more == 0 { "is higher than a page, so its end is lost" } else { "are higher than a page, so their ends are lost" }}.", "Shorten the longest text in it, or give that column more \"width\".")
+        }
+    }
+    p.report = r
+    p
+}

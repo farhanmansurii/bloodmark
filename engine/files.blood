@@ -1,0 +1,83 @@
+namespace bloodmark
+
+/// Where the engine looks for a file that is not in `assets`.
+pub service Files {
+    fn read_file(name: str) -> Option<Vec<u8>>
+    /// Does a name lead out of the folder of the template? Such a file is never read.
+    fn leads_out(name: str) -> bool { names_outside(name) }
+}
+
+/// Names like `../logo.png`, `/logo.png`, `~/logo.png` and `C:\logo.png`.
+priv fn names_outside(name: str) -> bool {
+    let plain = name.replace("\\", "/")
+    plain.starts_with("/") || plain.starts_with("~") || (plain.len() > 1 && plain.byte(1) == ':') || plain.split("/").contains("..")
+}
+
+pub layer Files.Nowhere: Files {
+    fn read_file(name: str) -> Option<Vec<u8>> { .None }
+}
+
+/// A folder, the one with the JSON file.
+pub layer Files.Folder(dir: str): Files needs { std.sys.Fs } {
+    fn read_file(name: str) -> Option<Vec<u8>> {
+        if leaves_folder(dir, name) { return .None }
+        .Some(std.sys.Fs.read(std.path.join(dir, name)) catch { std.sys.IoError { .. } => return .None })
+    }
+    fn leads_out(name: str) -> bool { leaves_folder(dir, name) }
+}
+
+/// A link inside the folder can lead out of it too.
+priv fn leaves_folder(dir: str, name: str) -> bool needs { std.sys.Fs } {
+    if names_outside(name) { return true }
+    let home = std.path.resolve(if dir.is_empty() { "." } else { dir }) catch { std.sys.IoError { .. } => return false }
+    let file = std.path.resolve(std.path.join(dir, name)) catch { std.sys.IoError { .. } => return false }
+    !std.path.is_under_in(std.path.host_flavor(), file, home)
+}
+
+/// The files inside a compiled document.
+pub layer Files.Packed(table: FileTable): Files {
+    fn read_file(name: str) -> Option<Vec<u8>> {
+        for i in 0..table.names.len() { if table.names[i] == name { return .Some(table.blobs[i].clone()) } }
+        .None
+    }
+}
+
+/// Loaded files, each one once.
+pub struct FileTable {
+    pub names: Vec<str>
+    pub blobs: Vec<Vec<u8>>
+}
+
+/// The data that an asset of the document holds, as base64 text.
+pub fn asset_data(name: str, root: JVal) -> Option<view str> {
+    let .Some(assets) = j_view(root, "assets") else { return .None }
+    let .Some(asset) = j_view(assets, name) else { return .None }
+    let key = if j_text(asset, "data").is_empty() && j_text(asset, "src").starts_with("data:") { "src" } else { "data" }
+    if j_view(asset, key) is .Some(v) { filled_str(v) } else { .None }
+}
+
+priv fn filled_str(v: JVal) -> Option<view str> { match v { .Str(s) if !s.is_empty() => .Some(s), _ => .None } }
+
+/// Where `src` leads through `assets`: the name of an asset that holds data, or of a file on the disk.
+pub fn asset_name(src: str, root: JVal) -> str {
+    let name = src.clone()
+    let .Some(assets) = j_view(root, "assets") else { return name }
+    // shortcut: an asset can point to another asset 8 times, a longer way is taken for a loop
+    for _ in 0..8 {
+        if asset_data(name, root) is .Some(_) { break }
+        let next = if j_view(assets, name) is .Some(asset) { j_text(asset, "src") } else { "" }
+        if next.is_empty() || next == name { break }
+        name = next
+    }
+    name
+}
+
+/// The bytes of a file: from its own `data`, from a `data:` text, from `assets`, or from the disk.
+/// Fails with `.Io` when there is no such file and with `.Image` when the base64 text is broken.
+pub fn load_file(src: str, data: str, root: JVal) -> Vec<u8> needs { Files } fails { Error } {
+    if !data.is_empty() { return decode_base64(data)? }
+    if src.starts_with("data:") { return decode_base64(src)? }
+    let name = asset_name(src, root)
+    if asset_data(name, root) is .Some(text) { return decode_base64(text)? }
+    if Files.read_file(name) is .Some(bytes) { bytes } else { fail .Io }
+}

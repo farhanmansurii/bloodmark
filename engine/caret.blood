@@ -1,0 +1,53 @@
+namespace bloodmark
+
+/// The text cursor before the letter at `index`, as `{"x":,"y":,"h":,"index":,"len":,"text":}`.
+/// `index` counts bytes of the whole text, where a line break stands between two paragraphs.
+priv fn caret_in(t: TextEl, m: Matrix, index: u64, faces: Vec<Face>) -> str {
+    let text = ""
+    let starts: Vec<u64> = []
+    for i in 0..t.paragraphs.len() {
+        if i > 0 { text.push("\n") }
+        starts.push(text.len())
+        for run in t.paragraphs[i].runs { text.push(run.text) }
+    }
+    let at = text.floor_char_boundary(std.num.min(index, text.len()))
+    let place = (t.x, t.y, t.font_size * 1.2)
+    for line in layout_text(t, faces) {
+        let start = starts[line.para]
+        if start + line.from > at { break }
+        place = line.cursor(t, at - start, faces)
+    }
+    let (x, y, h) = place
+    let (top_x, top_y) = m.apply(x, y)
+    let (end_x, end_y) = m.apply(x, y + h)
+    std.text.from_utf8_lossy(dump_json(.Obj([
+        JField { key: "x", val: .Num(top_x) },
+        JField { key: "y", val: .Num(top_y) },
+        JField { key: "h", val: .Num(std.f64.hypot(end_x - top_x, end_y - top_y)) },
+        JField { key: "index", val: .Num(at.to_f64()) },
+        JField { key: "len", val: .Num(text.len().to_f64()) },
+        JField { key: "text", val: .Str(text) },
+    ])))
+}
+
+priv fn find_caret(els: Vec<Element>, parent: Matrix, id: str, index: u64, faces: Vec<Face>) -> Option<str> {
+    for el in els {
+        let m = parent.mul(el.style.transform)
+        match el.shape {
+            .Text(t) if el.style.id == id => return .Some(caret_in(t, m, index, faces)),
+            .Group(children) => if find_caret(children, m, id, index, faces) is .Some(found) { return .Some(found) },
+            _ => (),
+        }
+    }
+    .None
+}
+
+/// The place of the text cursor in the text with this id.
+pub fn caret_box(input: [u8], id: str, index: u64) -> str fails { Error } {
+    let p = drawable(input)?
+    for page in p.doc.pages {
+        if find_caret(page.elements, Matrix.identity(), id, index, p.faces) is .Some(found) { return found }
+        if find_caret(page.every, Matrix.identity(), id, index, p.faces) is .Some(found) { return found }
+    }
+    fail .Element
+}

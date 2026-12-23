@@ -4,4 +4,5 @@
 
 - [ ] `blood test`
 - [ ] Schema tests, if the format changed
-- [ ] Demo still renders the invoice and proposal samples
+- [ ] `npm test`, which draws every example
+- [ ] I looked at the pages of a PDF that this change touches

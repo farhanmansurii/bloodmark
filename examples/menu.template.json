@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "kind": "template",
+  "styles": {
+    "large": {
+      "font": "Times-Roman",
+      "font_size": "{{min(14.5, row / 2)}}",
+      "max_width": 204,
+      "color": "#1c3a78"
+    },
+    "small": {
+      "font": "Times-Roman",
+      "font_size": "{{min(10.5, row / 2.8)}}",
+      "max_width": 204,
+      "color": "#1c3a78"
+    },
+    "body": { "font": "Times-Roman", "font_size": 10.5, "line_height": 1.35, "color": "#1c3a78" }
+  },
+  "pages": [
+    {
+      "size": "A5",
+      "fill": "#f8ea8a",
+      "margins": 36,
+      "elements": [
+        {
+          "type": "text",
+          "id": "title",
+          "style": "body",
+          "x": 117,
+          "y": 36,
+          "text": "{{title}}",
+          "font_size": "{{min(39, 204 / (0.1 + 0.445 * len(title)))}}",
+          "letter_spacing": -0.9
+        },
+        {
+          "type": "text",
+          "id": "when",
+          "style": "body",
+          "x": 118,
+          "y": 82,
+          "max_width": 204,
+          "text": "{{place}}\n{{when}}"
+        },
+        {
+          "type": "repeat",
+          "each": "[min(34, (404 - 16 * count(sections)) / max(1, count(sections[0].dishes ?? []) + count(sections[1].dishes ?? []) + count(sections[2].dishes ?? []) + count(sections[3].dishes ?? []) + count(sections[4].dishes ?? []) + count(sections[5].dishes ?? [])))]",
+          "as": "row",
+          "elements": [
+            {
+              "id": "sections",
+              "type": "repeat",
+              "each": "sections",
+              "as": "section",
+              "elements": [
+                {
+                  "type": "group",
+                  "transform": {
+                    "translate": [
+                      0,
+                      "{{142 + index * 16 + row * ((index > 0 ? count(sections[0].dishes) : 0) + (index > 1 ? count(sections[1].dishes) : 0) + (index > 2 ? count(sections[2].dishes) : 0) + (index > 3 ? count(sections[3].dishes) : 0) + (index > 4 ? count(sections[4].dishes) : 0))}}"
+                    ]
+                  },
+                  "elements": [
+                    {
+                      "type": "text",
+                      "style": "body",
+                      "x": 36,
+                      "y": 2.6,
+                      "max_width": 76,
+                      "text": "{{section.name}}"
+                    },
+                    {
+                      "type": "repeat",
+                      "each": "section.dishes",
+                      "as": "dish",
+                      "elements": [
+                        {
+                          "type": "text",
+                          "style": "large",
+                          "x": 118,
+                          "y": "{{index * row}}",
+                          "text": "{{dish.name}}"
+                        },
+                        {
+                          "type": "text",
+                          "style": "small",
+                          "x": 118,
+                          "y": "{{index * row + min(15, row / 1.9)}}",
+                          "text": "{{dish.with ?? ''}}"
+                        },
+                        {
+                          "type": "text",
+                          "style": "large",
+                          "x": 344,
+                          "y": "{{index * row}}",
+                          "text": "{{dish.price % 1 == 0 ? dish.price : number(dish.price, 2)}}"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "line",
+          "type": "path",
+          "d": "M334 0V543C334 554 323 554 323 544L326.5 547.5",
+          "stroke": "#1c3a78",
+          "stroke_width": 0.7,
+          "line_cap": "round",
+          "line_join": "round"
+        },
+        {
+          "id": "fish",
+          "type": "group",
+          "transform": { "translate": [300, 548] },
+          "elements": [
+            {
+              "type": "path",
+              "d": "M0 0C-14 -13 -40 -14 -66 -1.5C-74 -5 -80 -9 -86 -14C-84 -5 -84 5 -86 14C-80 9 -74 5 -66 1.5C-40 14 -14 11 0 0Z",
+              "fill": "#1c3a78"
+            },
+            { "type": "path", "d": "M-15 -8C-19 -3 -19 3 -15 7.5", "stroke": "#f8ea8a", "stroke_width": 0.9 },
+            { "type": "ellipse", "x": -9.6, "y": -3.6, "w": 2.4, "h": 2.4, "fill": "#f8ea8a" }
+          ]
+        },
+        {
+          "type": "text",
+          "id": "note",
+          "style": "body",
+          "x": 36,
+          "y": 541,
+          "max_width": 170,
+          "text": "{{note}}",
+          "font_size": 9,
+          "line_height": 1.3
+        }
+      ]
+    }
+  ]
+}

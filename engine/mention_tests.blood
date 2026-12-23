@@ -1,0 +1,26 @@
+namespace bloodmark
+
+test "mention runs parse as chips and field labels resolve from data" {
+    let template = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"text\",\"x\":40,\"y\":40,\"font_size\":14,\"paragraphs\":[{\"runs\":[{\"text\":\"Hi \"},{\"type\":\"mention\",\"kind\":\"person\",\"id\":\"u1\",\"label\":\"Ada Lovelace\",\"data\":{\"url\":\"https://example.com/ada\"}},{\"type\":\"mention\",\"kind\":\"field\",\"id\":\"customer.name\",\"label\":\"Customer\"}]}]}]}]}"
+    let p = prepared(template, "{\"customer\":{\"name\":\"Northwind\"}}")
+    assert std.text.from_utf8_lossy(dump_json(p.root)).contains("Northwind")
+    let dl = layout_document(p.doc, p.faces, false, ImageCache.new()) catch { _ => DisplayList.new() }
+    assert dl.links.len() == 1
+    assert dl.links[0].uri == "https://example.com/ada"
+    let chips: u64 = 0
+    for op in dl.ops {
+        if op.kind is .FillPath { chips += 1 }
+    }
+    assert chips == 2
+}
+
+test "a pdf holds its document only when asked" {
+    let p = prepared("{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"text\",\"x\":40,\"y\":40,\"text\":\"Round {{word}}\",\"font_size\":12}]}]}", "{\"word\":\"trip\"}")
+    let with_source = make_pdf(p, true) catch { _ => [] }
+    let text = std.text.from_utf8_lossy(pdf_to_json(with_source) ?? [])
+    assert text.contains("Round trip")
+    assert text.contains("\"kind\":\"document\"")
+    let plain = make_pdf(p, false) catch { _ => [] }
+    assert plain.len() > 200
+    assert (pdf_to_json(plain) catch { _ => [] }).is_empty()
+}

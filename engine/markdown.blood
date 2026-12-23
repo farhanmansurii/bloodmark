@@ -1,0 +1,210 @@
+namespace bloodmark
+
+// Turns the `markdown` of a text into `paragraphs`. `fromMarkdown` in `packages/editor/markdown.ts` reads the same marks.
+
+/// Words with one look, or a mark: `**` or `*`. Only a mark with a partner is `paired`, all others are letters.
+priv struct Word {
+    text: str
+    link: str = ""
+    bold: bool = false
+    italic: bool = false
+    paired: bool = false
+}
+
+/// A sign that a backslash turns into a letter.
+priv fn is_sign(c: u8) -> bool { (c > ' ' && c < '0') || (c > '9' && c < 'A') || (c > 'Z' && c < 'a') || (c > 'z' && c < 127) }
+
+/// Does a piece that is more than letters start here?
+priv fn is_start(c: u8) -> bool { c == '\\' || c == '{' || c == '[' || c == '*' }
+
+priv fn opens_formula(s: str, i: u64) -> bool { i + 1 < s.len() && s.byte(i) == '{' && s.byte(i + 1) == '{' }
+
+/// The place behind the `{{ }}` that starts at `i`.
+priv fn formula_end(s: str, i: u64) -> Option<u64> {
+    if !opens_formula(s, i) { return .None }
+    let found: Option<expr.Placeholder> = expr.next_placeholder(s, i) catch { _ => .None }
+    if found is .Some(p) { .Some(p.end) } else { .None }
+}
+
+/// The link that starts at `i`, like `[words](https://...)`: the places behind the words and behind the link.
+priv fn link_end(s: str, i: u64) -> Option<(u64, u64)> {
+    let words = i + 1
+    while words < s.len() && s.byte(words) != ']' {
+        if formula_end(s, words) is .Some(end) { words = end } else { words += if s.byte(words) == '\\' { 2 } else { 1 } }
+    }
+    if words == i + 1 || words + 1 >= s.len() || s.byte(words + 1) != '(' { return .None }
+    let at = words + 2
+    // An address can hold round brackets, but none inside of others.
+    let inside = false
+    while at < s.len() && (inside || s.byte(at) != ')') {
+        let c = s.byte(at)
+        if !inside && formula_end(s, at) is .Some(end) { at = end; continue }
+        if c <= ' ' || (inside && c == '(') { return .None }
+        if c == '(' || c == ')' { inside = !inside }
+        at += 1
+    }
+    if at == words + 2 || at >= s.len() { .None } else { .Some((words, at + 1)) }
+}
+
+/// Where the Markdown comes from. In the `template`, the `{{ }}` are worked out. In the data they are letters.
+priv struct Marks {
+    path: str
+    template: bool
+}
+
+priv fn Marks.letters(m: Marks, s: str, numbers: bool, f: Fill, mut r: Report) -> str {
+    if m.template { fill_str(s, true, numbers, m.path, f, mut r).to_text() } else { s.clone() }
+}
+
+/// The words of a line with their look.
+priv fn Marks.words(m: Marks, line: str, f: Fill, mut r: Report) -> Vec<Word> {
+    let words: Vec<Word> = []
+    // The marks that wait for their partner.
+    let open: Vec<u64> = []
+    let i: u64 = 0
+    while i < line.len() {
+        let c = line.byte(i)
+        let end = i + 1
+        if c == '\\' && end < line.len() && is_sign(line.byte(end)) {
+            words.push(Word { text: line[end..end + 1].clone() })
+            i += 2
+            continue
+        }
+        if formula_end(line, i) is .Some(close) {
+            words.push(Word { text: m.letters(line[i..close].clone(), true, f, mut r) })
+            i = close
+            continue
+        }
+        if m.template && opens_formula(line, i) {
+            let _ = next_formula(line, i, m.path, mut r)
+            break
+        }
+        if c == '[' && link_end(line, i) is .Some((close, behind)) {
+            let link = m.letters(line[close + 2..behind - 1].clone(), false, f, mut r)
+            for w in m.words(line[i + 1..close].clone(), f, mut r) { words.push(Word { link: link.clone(), ..w.clone() }) }
+            i = behind
+            continue
+        }
+        if c != '*' {
+            while end < line.len() && !is_start(line.byte(end)) { end += 1 }
+            words.push(Word { text: line[i..end].clone() })
+            i = end
+            continue
+        }
+        while end < line.len() && line.byte(end) == '*' { end += 1 }
+        let left = end - i
+        // A mark closes behind a word and opens in front of one.
+        while left > 0 && i > 0 && !is_gap(line.byte(i - 1)) {
+            let at = open.len()
+            while at > 0 && left < 3 && words[open[at - 1]].text.len() != left { at -= 1 }
+            if at == 0 { break }
+            let first = open[at - 1]
+            let sign = words[first].text.clone()
+            left -= sign.len()
+            words[first].paired = true
+            words.push(Word { text: sign, paired: true })
+            open.truncate(at - 1)
+        }
+        if left <= 3 && end < line.len() && !is_gap(line.byte(end)) {
+            for sign in ["**", "*"] {
+                if left < sign.len() || open.find_index({ w => words[w].text == sign }) is .Some(_) { continue }
+                open.push(words.len())
+                words.push(Word { text: sign.clone() })
+                left -= sign.len()
+            }
+        }
+        if left > 0 { words.push(Word { text: line[end - left..end].clone() }) }
+        i = end
+    }
+    let out: Vec<Word> = []
+    let bold = false
+    let italic = false
+    for w in words {
+        if !w.paired { out.push(Word { bold: w.bold || bold, italic: w.italic || italic, ..w.clone() }) }
+        else if w.text.len() == 2 { bold = !bold }
+        else { italic = !italic }
+    }
+    out
+}
+
+/// A heading is so many times as big as the text.
+priv const HEADINGS: [f64; 3] = [1.6, 1.3, 1.1]
+
+/// The paragraphs that come out. `size` and `line` are the font size and the line height of the text in points.
+priv struct Blocks {
+    size: f64
+    /// The line before is part of a numbered list.
+    counting: bool
+    out: Vec<JVal>
+}
+
+/// Adds one paragraph. Words side by side with the same look become one run.
+priv fn Blocks.add(mut b: Blocks, words: Vec<Word>, heading: u64, list: str) {
+    let runs: Vec<JVal> = []
+    let i: u64 = 0
+    while i < words.len() {
+        let first = words[i]
+        let (bold, italic) = (first.bold || heading > 0, first.italic)
+        let text = ""
+        while i < words.len() && (words[i].bold || heading > 0) == bold && words[i].italic == italic && words[i].link == first.link { text.push(words[i].text); i += 1 }
+        if text.is_empty() { continue }
+        let run: Vec<JField> = [text_field("text", text)]
+        if bold { run.push(JField { key: "bold", val: .Bool(true) }) }
+        if italic { run.push(JField { key: "italic", val: .Bool(true) }) }
+        if !first.link.is_empty() { run.push(text_field("link", first.link)); run.push(JField { key: "underline", val: .Bool(true) }) }
+        if heading > 0 { run.push(num_field("size", b.size * HEADINGS[heading - 1])) }
+        runs.push(.Obj(run))
+    }
+    if runs.is_empty() { runs.push(.Obj([text_field("text", "")])) }
+    let paragraph: Vec<JField> = [JField { key: "runs", val: .Arr(runs) }]
+    if !list.is_empty() { paragraph.push(text_field("list", list)) }
+    // A note for a stack, which keeps a heading together with the text after it.
+    if heading > 0 { paragraph.push(JField { key: "", val: .Bool(true) }) }
+    b.out.push(.Obj(paragraph))
+}
+
+/// Adds a paragraph for each line.
+priv fn Marks.blocks(m: Marks, text: str, mut b: Blocks, f: Fill, mut r: Report) {
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n") {
+        // A placeholder alone on its line reads the marks in the data. Its lines take the place of this one.
+        if m.template && single_formula(line) is .Some(src) && page_sign(src, f) is .None {
+            if work_out(src, m.path, f, mut r) is .Some(v) {
+                if printed(v) is .Some(more) { if !more.is_empty() { Marks { path: m.path.clone(), template: false }.blocks(more, mut b, f, mut r) } }
+                else { r.error("bad_type", m.path, "\"${src.trim()}\" is ${v.kind()}, so it cannot be printed as text.", "Print one field of it. For a list of paragraphs, use \"paragraphs\".") }
+            }
+            continue
+        }
+        let start: u64 = 0
+        while start < line.len() && is_gap(line.byte(start)) { start += 1 }
+        let end = start
+        while end < line.len() && !is_gap(line.byte(end)) { end += 1 }
+        let rest = end
+        while rest < line.len() && is_gap(line.byte(rest)) { rest += 1 }
+        // The sign at the start of the line. It is a mark only with a gap behind it.
+        let sign = if rest > end { line[start..end] } else { "" }
+        let heading: u64 = if start == 0 && "######".starts_with(sign) { std.num.min(sign.len(), 3) } else { 0 }
+        let bullet = sign == "-" || sign == "*" || sign == "+" || sign == "•"
+        // "3. May" is a date and no list. A list starts at 1.
+        let number: Option<u64> = if (sign.ends_with(".") || sign.ends_with(")")) && !sign.starts_with("+") { (try std.num.parse_u64(sign[0..sign.len() - 1])).ok() } else { .None }
+        b.counting = number is .Some(n) && sign.len() <= 10 && (b.counting || n == 1)
+        let words = m.words(if heading > 0 || bullet || b.counting { line[rest..] } else { line }, f, mut r)
+        b.add(words, heading, if bullet { "bullet" } else if b.counting { "number" } else { "" })
+    }
+}
+
+/// Puts `paragraphs` in the place of the `markdown` of a text.
+priv fn fill_markdown(path: str, f: Fill, mut r: Report, mut fields: Vec<JField>) {
+    let own = JVal.Obj(fields.clone())
+    let source = word(own, "markdown", path, mut r)
+    fields.retain({ field => field.key != "markdown" })
+    for other in ["text", "string", "paragraphs"] {
+        if j_view(own, other) is .Some(v) && !(v is .Null) && !(v is .Str(s) && s.is_empty()) && !(v is .Arr(items) && items.is_empty()) {
+            r.error("bad_value", "$path.markdown", "This text has both \"markdown\" and \"$other\".", "Keep one of them.")
+        }
+    }
+    let size = font_size(own, either(own, "font_size", "size"), 12.0, path, mut r)
+    let b = Blocks { size, counting: false, out: [] }
+    Marks { path: "$path.markdown", template: true }.blocks(source, mut b, f, mut r)
+    fields.retain({ field => !has_word("text string paragraphs", field.key) })
+    if b.out.is_empty() { fields.push(text_field("text", "")) } else { fields.push(JField { key: "paragraphs", val: .Arr(b.out) }) }
+}

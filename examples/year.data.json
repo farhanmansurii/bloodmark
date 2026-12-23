@@ -1,0 +1,109 @@
+{
+  "title": "Boat hire",
+  "year": 2026,
+  "place": "Harbour Sailing School, Pier 2",
+  "months": [
+    {
+      "name": "Jan",
+      "trips": 12,
+      "hours": 20.5,
+      "guests": 31,
+      "last_year": 26
+    },
+    {
+      "name": "Feb",
+      "trips": 18,
+      "hours": 31,
+      "guests": 44,
+      "last_year": 40
+    },
+    {
+      "name": "Mar",
+      "trips": 27,
+      "hours": 48,
+      "guests": 70,
+      "last_year": 61
+    },
+    {
+      "name": "Apr",
+      "trips": 41,
+      "hours": 76.5,
+      "guests": 118,
+      "last_year": 92
+    },
+    {
+      "name": "May",
+      "trips": 56,
+      "hours": 104,
+      "guests": 160,
+      "last_year": 131
+    },
+    {
+      "name": "Jun",
+      "trips": 48,
+      "hours": 90.5,
+      "guests": 139,
+      "last_year": 150
+    },
+    {
+      "name": "Jul",
+      "trips": 22,
+      "hours": 38,
+      "guests": 58,
+      "last_year": 71
+    },
+    {
+      "name": "Aug",
+      "trips": 19,
+      "hours": 33,
+      "guests": 47,
+      "last_year": 40
+    },
+    {
+      "name": "Sep",
+      "trips": 33,
+      "hours": 61,
+      "guests": 90,
+      "last_year": 77
+    },
+    {
+      "name": "Oct",
+      "trips": 44,
+      "hours": 82,
+      "guests": 126,
+      "last_year": 98
+    },
+    {
+      "name": "Nov",
+      "trips": 39,
+      "hours": 70.5,
+      "guests": 101,
+      "last_year": 90
+    },
+    {
+      "name": "Dec",
+      "trips": 30,
+      "hours": 55,
+      "guests": 84,
+      "last_year": 80
+    }
+  ],
+  "boats": [
+    {
+      "name": "Asha, the small cutter",
+      "trips": 164
+    },
+    {
+      "name": "Kingfisher, for eight guests",
+      "trips": 118
+    },
+    {
+      "name": "Rowing boats",
+      "trips": 71
+    },
+    {
+      "name": "Sailing lessons",
+      "trips": 36
+    }
+  ]
+}

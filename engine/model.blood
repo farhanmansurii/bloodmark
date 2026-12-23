@@ -1,0 +1,376 @@
+namespace bloodmark
+
+pub const A4_WIDTH: f64 = 595.28
+pub const A4_HEIGHT: f64 = 841.89
+pub const DOC_VERSION: u64 = 1
+pub const DEFAULT_DPI: f64 = 200.0
+
+@derive(Copy, Eq)
+pub enum FontId {
+    Helvetica
+    HelveticaBold
+    TimesRoman
+    Courier
+}
+
+/// The font of a text. `face` 0 is a built-in font, any other number is a loaded font file, counted from 1.
+/// `thick` draws the letters bolder than they are, for a font that has no bold one.
+@derive(Copy, Eq)
+pub struct Font {
+    pub id: FontId = .Helvetica
+    pub face: u64 = 0
+    pub thick: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum Align {
+    Left
+    Center
+    Right
+}
+
+@derive(Copy, Eq)
+pub enum FillRule {
+    Nonzero
+    EvenOdd
+}
+
+@derive(Copy, Eq)
+pub enum LineCap {
+    Butt
+    Round
+    Square
+}
+
+@derive(Copy, Eq)
+pub enum LineJoin {
+    Miter
+    Round
+    Bevel
+}
+
+@derive(Copy, Eq)
+pub enum Fit {
+    Fill
+    Contain
+    Cover
+    None
+}
+
+@derive(Copy)
+pub struct Margins {
+    pub top: f64
+    pub right: f64
+    pub bottom: f64
+    pub left: f64
+}
+
+pub fn Margins.zero() -> Margins {
+    Margins { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 }
+}
+
+@derive(Copy)
+pub struct GradStop {
+    pub offset: f64
+    pub color: Color
+}
+
+pub enum Paint {
+    None
+    Solid(Color)
+    Linear(f64, f64, f64, f64, Vec<GradStop>)
+    Radial(f64, f64, f64, f64, f64, Vec<GradStop>)
+}
+
+pub struct Stroke {
+    pub paint: Paint
+    pub width: f64
+    pub dash: Vec<f64>
+    pub dash_offset: f64
+    pub cap: LineCap
+    pub join: LineJoin
+}
+
+pub fn Stroke.none() -> Stroke {
+    Stroke { paint: .None, width: 1.0, dash: [], dash_offset: 0.0, cap: .Butt, join: .Miter }
+}
+
+/// What every element has. `path` is its place in the given template, for messages.
+pub struct Style {
+    pub id: str
+    pub path: str
+    pub transform: Matrix
+    pub opacity: f64
+    pub fill_opacity: f64
+    pub stroke_opacity: f64
+    pub clip: Vec<PathCmd>
+    pub clip_rule: FillRule
+    /// The row of a graph that this group prints.
+    pub row: Option<u64> = .None
+}
+
+/// A rect, an ellipse, a line, a path, a polygon or a star.
+pub struct PathEl {
+    pub cmds: Vec<PathCmd>
+    pub fill: Paint
+    pub stroke: Stroke
+    pub rule: FillRule
+    /// Drawn with a `path`, such as a signature. The other shapes are backgrounds and rules.
+    pub free: bool = false
+}
+
+/// `file` is the place of the image in the file table, counted from 1. 0 is an image that could not be loaded.
+pub struct ImageEl {
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+    pub file: u64
+    pub fit: Fit
+    pub crop: Option<(f64, f64, f64, f64)>
+    pub focus_x: f64
+    pub focus_y: f64
+}
+
+@derive(Copy, Eq)
+pub enum ListKind {
+    None
+    Bullet
+    Number
+}
+
+/// Where the letters of a run stand: on the line, or small and raised or lowered.
+@derive(Copy, Eq)
+pub enum Position {
+    Line
+    Super
+    Sub
+}
+
+/// A part of a paragraph with one look. `mention` is the kind of a mention, or empty.
+/// `spacing` is the room after each letter. It does not count after the last letter of a line.
+/// `bold` only says where `font` comes from: it is the bold one already.
+pub struct TextRun {
+    pub text: str
+    pub font: Font
+    pub bold: bool = false
+    pub size: f64
+    pub color: Color
+    pub italic: bool = false
+    pub underline: bool = false
+    pub strike: bool = false
+    pub highlight: Option<Color> = .None
+    pub position: Position = .Line
+    pub spacing: f64 = 0.0
+    pub link: str = ""
+    pub mention: str = ""
+}
+
+pub struct Paragraph {
+    pub align: Align
+    pub line_height: f64
+    pub list: ListKind
+    pub runs: Vec<TextRun>
+}
+
+/// Plain text is one paragraph with one run.
+pub struct TextEl {
+    pub x: f64
+    pub y: f64
+    pub max_width: f64
+    pub wrap: bool
+    pub font_size: f64
+    pub color: Color
+    pub paragraphs: Vec<Paragraph>
+}
+
+/// What stands in a cell and how it looks. `runs` is text with more than one look, it prints in place of `text`.
+/// `fill` is behind the cell, and `span` counts the columns that it covers.
+pub struct TableCell {
+    pub text: str = ""
+    pub runs: Vec<TextRun> = []
+    pub font: Font = Font {}
+    pub italic: bool = false
+    pub color: Color
+    pub fill: Color = CLEAR
+    pub align: Align = .Left
+    pub span: u64 = 1
+}
+
+/// `look` is a cell without a text: what the cells of the column have when they say nothing else.
+pub struct TableCol {
+    pub label: str
+    pub width: f64
+    pub look: TableCell
+}
+
+/// A line under the rows: a label with an amount at the right edge, or `cells` in the columns.
+pub struct TableFooter {
+    pub label: str
+    pub text: str
+    pub look: TableCell
+    pub cells: Vec<TableCell> = []
+}
+
+pub struct TableEl {
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    /// The printed height that filling has worked out. In a document that somebody wrote it can be missing or wrong.
+    pub h: f64 = 0.0
+    pub columns: Vec<TableCol>
+    pub rows: Vec<Vec<TableCell>>
+    pub footer: Vec<TableFooter>
+    pub header: bool
+    pub font: Font
+    pub bold_font: Font
+    pub font_size: f64
+    pub color: Color
+    pub header_color: Color
+    pub header_fill: Paint
+    pub rule: Paint
+    pub border: bool
+    pub padding: f64
+    pub row_height: f64
+    pub header_height: f64
+    pub footer_right: bool
+    /// Behind every second row. `first_row` is the number of the first row here, more than 1 when the table began on a page before.
+    pub stripe: Color = CLEAR
+    pub first_row: u64 = 1
+    /// The lines between the columns.
+    pub column_rule: Color = CLEAR
+    pub radius: f64 = 0.0
+}
+
+/// What a part of a graph is: a bar or a point, or words.
+@derive(Copy, Eq)
+pub enum PartKind {
+    Mark
+    Name
+    Number
+    Label
+    Scale
+}
+
+/// Where a part of a graph stands. A point of a line has no size.
+@derive(Copy)
+pub struct GraphPart {
+    pub kind: PartKind
+    pub row: u64 = 0
+    pub series: u64 = 0
+    pub x: f64
+    pub y: f64
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+}
+
+/// A graph. `elements` are the shapes and words that it prints, made from its numbers when it is read.
+pub struct GraphEl {
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+    pub elements: Vec<Element>
+    pub parts: Vec<GraphPart>
+    /// Where zero stands, and how long 1 is. It is a place from the left for lying bars, and from the top for all others.
+    pub zero: f64
+    pub unit: f64
+}
+
+@derive(Copy, Eq)
+pub enum CodeKind {
+    Qr
+    Code128
+    Ean13
+    Ean8
+}
+
+/// A QR code or a bar code, which is drawn from its text. A module is a small square of a QR code or the thinnest bar of a bar code.
+pub struct CodeEl {
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+    pub kind: CodeKind
+    pub text: str
+    /// How much of a QR code can be lost: 0 to 3 for L, M, Q and H.
+    pub level: u64
+    pub label: bool
+    /// The modules from the left to the right: an empty edge on both sides, room for a digit, and the code. A code of 0 prints nothing.
+    pub quiet: f64
+    pub lead: u64
+    pub across: u64
+    pub color: Paint
+    pub fill: Paint
+}
+
+pub struct Element {
+    pub style: Style
+    pub shape: Shape
+}
+
+pub enum Shape {
+    Path(PathEl)
+    Image(ImageEl)
+    Text(TextEl)
+    Group(Vec<Element>)
+    Table(TableEl)
+    Graph(GraphEl)
+    Code(CodeEl)
+}
+
+/// `fill` is the paper. The elements of `every_page` print on it, below those of the page, and have the number of this page in them.
+pub struct Page {
+    pub width: f64
+    pub height: f64
+    pub margins: Margins
+    pub fill: Paint
+    pub every: Vec<Element>
+    pub elements: Vec<Element>
+}
+
+pub struct Document {
+    pub dpi: f64
+    pub pages: Vec<Page>
+    pub files: FileTable
+}
+
+/// A built-in font by its name.
+pub fn builtin_font(name: str) -> Option<FontId> {
+    if name == "Helvetica" || name == "helvetica" { .Some(.Helvetica) }
+    else if name == "Helvetica-Bold" || name == "HelveticaBold" || name == "helvetica-bold" { .Some(.HelveticaBold) }
+    else if name == "Times-Roman" || name == "TimesRoman" || name == "Times" || name == "times-roman" { .Some(.TimesRoman) }
+    else if name == "Courier" || name == "courier" { .Some(.Courier) }
+    else { .None }
+}
+
+pub fn FontId.pdf_name(f: FontId) -> str {
+    match f {
+        .Helvetica => "Helvetica",
+        .HelveticaBold => "Helvetica-Bold",
+        .TimesRoman => "Times-Roman",
+        .Courier => "Courier",
+    }
+}
+
+pub fn FontId.resource(f: FontId) -> str {
+    match f {
+        .Helvetica => "F1",
+        .HelveticaBold => "F2",
+        .TimesRoman => "F3",
+        .Courier => "F4",
+    }
+}
+
+pub fn paint_color(p: Paint) -> Color {
+    match p {
+        .Solid(c) => c,
+        .None => Color.black(),
+        .Linear(_, _, _, _, stops) => if stops.len() > 0 { stops[0].color } else { Color.black() },
+        .Radial(_, _, _, _, _, stops) => if stops.len() > 0 { stops[0].color } else { Color.black() },
+    }
+}
+
+pub fn paint_is_none(p: Paint) -> bool {
+    p is .None
+}

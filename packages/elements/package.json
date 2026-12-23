@@ -1,5 +1,5 @@
 {
-  "name": "@render/elements",
+  "name": "@bloodmark/elements",
   "version": "0.1.0",
   "type": "module",
   "main": "./src/page-editor.ts",

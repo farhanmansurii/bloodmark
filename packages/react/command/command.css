@@ -1,0 +1,43 @@
+/* The search lies over the pages without a curtain, so people see what a choice does. It opens many times an hour, and nothing in it moves. */
+.ed-search[popover] { width: min(460px, 100vw - 16px); max-width: none; max-height: min(452px, var(--room, 100dvh) - 52px); padding: 0; border-radius: 14px; overflow: hidden; }
+.ed-search:popover-open { display: flex; flex-direction: column; }
+.ed-ask { flex: none; display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 14px; cursor: text; }
+.ed-ask:not(:last-child) { border-bottom: 1px solid var(--rule); }
+.ed-asked { font-size: 15px; font-weight: 500; white-space: nowrap; }
+/* Icons, colours and pictures of blocks stand in one column. */
+.ed-lead { flex: none; display: grid; place-content: center; width: 28px; color: var(--ink-2); }
+.ed-ask input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; color: var(--ink); font-size: 15px; line-height: 20px; }
+.ed-ask input:focus-visible { outline: none; }
+.ed-ask input::placeholder { color: var(--ink-3); }
+.ed-ask small, .ed-finds small { color: var(--ink-3); font-size: inherit; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ed-ask small { font-size: 13px; }
+.ed-finds { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 5px; scroll-padding: 5px; }
+.ed-finds p { padding: 8px 9px 4px; font-size: 12px; line-height: 16px; color: var(--ink-3); }
+.ed-finds [role="option"] { display: flex; align-items: center; gap: 8px; height: var(--h); padding: 0 9px; border-radius: var(--r-s); cursor: default; user-select: none; }
+.ed-finds [role="option"] > svg { flex: none; color: var(--ink-2); }
+.ed-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-finds b { font-weight: 500; }
+.ed-finds small { max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+.ed-finds .ed-swatch { width: 16px; height: 16px; }
+.ed-finds [aria-selected="true"] { background: var(--hover); }
+.ed-finds [aria-disabled="true"] { color: var(--ink-3); }
+.ed-nothing { padding: 14px 14px 16px; color: var(--ink-2); }
+
+/* The sheet of keys. Its groups fill one column after the other, so all of it is there at one glance. A search leaves each row in its place, and only the others step back. */
+.ed-keys[popover] { width: min(960px, 100vw - 16px); max-width: none; max-height: var(--room, 100dvh); padding: 0; border-radius: 14px; overflow: hidden; }
+.ed-keys:popover-open { display: flex; flex-direction: column; }
+.ed-keys .ed-ask { padding-right: 10px; }
+.ed-sheet { min-height: 0; overflow: auto; overscroll-behavior: contain; columns: 264px 3; column-gap: 36px; padding: 16px 20px 10px; }
+.ed-sheet section { break-inside: avoid; padding-bottom: 14px; }
+.ed-sheet h3 { padding-bottom: 4px; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--ink-3); }
+.ed-sheet ul { margin: 0; padding: 0; list-style: none; }
+.ed-sheet li { display: flex; align-items: center; gap: 3px; height: 26px; }
+.ed-sheet li[data-off] { opacity: 0.25; }
+.ed-sheet li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-sheet kbd { min-width: 20px; height: 20px; padding: 0 5px; border-radius: 5px; background: var(--well); font: 500 12px/20px var(--sans); text-align: center; color: var(--ink-2); }
+.ed-sheet small { padding-left: 3px; font-size: 13px; color: var(--ink-2); }
+@media (pointer: coarse) {
+  /* A phone zooms in on a field with smaller letters. */
+  .ed-ask input, .ed-asked { font-size: 16px; }
+  .ed-finds kbd { display: none; }
+}

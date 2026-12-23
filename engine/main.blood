@@ -1,0 +1,195 @@
+namespace bloodmark
+
+priv const USAGE: str = "usage:\n  bloodmark check  <template.json> [--data data.json] [--json] [--strict]\n  bloodmark render <template.json> [--data data.json] -o out.pdf [--embed-source] [--json] [--strict]\n  bloodmark fill   <template.json> --data data.json [-o document.json]\n  bloodmark pdf2json <file.pdf>\ndeveloper:\n  bloodmark compile <template.json> [--data data.json] -o document.bin\n  bloodmark bench <template.json> [--data data.json] [--iters N]"
+
+/// Ends the command with an exit code: 1 for a problem in the files, 2 for a wrong command. The reason is already printed.
+@derive(Copy)
+struct Exit { code: u8 }
+
+/// What stands on the command line after the command. `text` and `data` are what the two files hold.
+struct Args {
+    file: str = ""
+    data_file: str = ""
+    out: str = ""
+    json: bool = false
+    strict: bool = false
+    embed: bool = false
+    iters: u64 = 20
+    text: Vec<u8> = []
+    data: Vec<u8> = []
+}
+
+/// Reads the options and the input files. Says what is wrong with them.
+priv fn read_args(words: [str]) -> Args needs { std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    let a = Args {}
+    let i: u64 = 0
+    while i < words.len() {
+        let word = words[i]
+        i += 1
+        match word {
+            "--json" => a.json = true,
+            "--strict" => a.strict = true,
+            "--embed-source" => a.embed = true,
+            "--data" | "-o" | "--iters" => {
+                if i == words.len() { std.sys.Stdio.eprintln("Write a value after $word."); fail Exit { code: 2 } }
+                match word { "--data" => a.data_file = words[i].clone(), "-o" => a.out = words[i].clone(), _ => a.iters = std.num.parse_u64(words[i]) ?? 20 }
+                i += 1
+            },
+            _ => {
+                if word.starts_with("-") || !a.file.is_empty() { std.sys.Stdio.eprintln("\"$word\" is not expected here.\n$USAGE"); fail Exit { code: 2 } }
+                a.file = word.clone()
+            },
+        }
+    }
+    if a.file.is_empty() { std.sys.Stdio.eprintln(USAGE); fail Exit { code: 2 } }
+    a.text = read_input(a.file)?
+    if !a.data_file.is_empty() { a.data = read_input(a.data_file)? }
+    a
+}
+
+priv fn read_input(path: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    std.sys.Fs.read(path) catch { std.sys.IoError { .. } => {
+        std.sys.Stdio.eprintln("The file \"$path\" cannot be read.")
+        fail Exit { code: 1 }
+    } }
+}
+
+priv fn write_output(path: str, bytes: Vec<u8>) needs { std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    std.sys.Fs.write(path, bytes) catch { std.sys.IoError { .. } => {
+        std.sys.Stdio.eprintln("The file \"$path\" cannot be written.")
+        fail Exit { code: 1 }
+    } }
+}
+
+priv fn print(text: str) needs { std.sys.Stdio } fails { Exit } {
+    std.sys.Stdio.write_out(text) catch { std.sys.IoError { .. } => fail Exit { code: 1 } }
+}
+
+/// Fills and reads the input. Files are looked for next to the template.
+priv fn prepare_input(a: Args) -> Prepared needs { std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    if !is_binary(a.text) { return provide { Files.Folder(std.path.parent(a.file) ?? ".") } { reviewed(prepare(a.text, a.data)) } }
+    let packed = unpack_document(a.text) catch { _ => {
+        std.sys.Stdio.eprintln("The file \"${a.file}\" is from another version. Make it again with \"bloodmark compile\".")
+        fail Exit { code: 1 }
+    } }
+    provide { Files.Packed(packed.files) } { reviewed(prepare(packed.json, [])) }
+}
+
+/// The problems for a person, one after the other.
+priv fn problem_text(p: Prepared, a: Args) -> str {
+    let out = ""
+    for at in p.report.placed(a.text, a.data) {
+        let x = p.report.problems[at.index]
+        out.push(if x.in_data { a.data_file } else { a.file })
+        if at.line > 0 { out.push(":${at.line}:${at.column}") }
+        out.push("  ${if x.error { "error" } else { "warning" }}  ${x.text()} ${x.hint}\n")
+        if !x.path.is_empty() { out.push("    ${x.path}\n") }
+    }
+    out
+}
+
+/// Fails when a problem stops the work. With `--strict` a warning does that too.
+priv fn stop_on_problem(p: Prepared, a: Args) fails { Exit } {
+    if p.report.errors > 0 || (a.strict && p.report.warnings > 0) { fail Exit { code: 1 } }
+}
+
+/// Says what is wrong: a report for a program with `--json`, else a line for each problem.
+priv fn say_problems(p: Prepared, a: Args) needs { std.sys.Stdio } fails { Exit } {
+    if a.json { print("${std.text.from_utf8_lossy(check_json(p, a.text, a.data))}\n")? }
+    else if p.report.errors + p.report.warnings > 0 { std.sys.Stdio.eprintln(problem_text(p, a)) }
+}
+
+priv fn cmd_check(a: Args) needs { std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    let p = prepare_input(a)?
+    say_problems(p, a)?
+    stop_on_problem(p, a)?
+    if !a.json { print("${a.file} is good: ${p.doc.pages.len()} ${if p.doc.pages.len() == 1 { "page" } else { "pages" }}.\n")? }
+}
+
+priv fn cmd_render(a: Args) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Exit } {
+    if a.out.is_empty() { std.sys.Stdio.eprintln("Write where the PDF goes: -o out.pdf"); fail Exit { code: 2 } }
+    let start = std.sys.Clock.now()
+    let p = prepare_input(a)?
+    say_problems(p, a)?
+    stop_on_problem(p, a)?
+    let pdf = draw_pdf(p, a)?
+    write_output(a.out, pdf)?
+    if !a.json { print("wrote ${a.out}  pages=${p.doc.pages.len()}  total=${format_ms(std.sys.Clock.now() - start)} ms\n")? }
+}
+
+priv fn draw_pdf(p: Prepared, a: Args) -> Vec<u8> needs { std.sys.Stdio } fails { Exit } {
+    make_pdf(p, a.embed) catch { err => { std.sys.Stdio.eprintln("The PDF of \"${a.file}\" cannot be made: ${err.message()}."); fail Exit { code: 1 } } }
+}
+
+priv fn cmd_fill(a: Args) needs { std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    let p = prepare_input(a)?
+    if p.report.errors + p.report.warnings > 0 { std.sys.Stdio.eprintln(problem_text(p, a)) }
+    stop_on_problem(p, a)?
+    let json = document_json(p, false)
+    if a.out.is_empty() { print("${std.text.from_utf8_lossy(json)}\n")? } else { write_output(a.out, json)? }
+}
+
+priv fn cmd_pdf2json(a: Args) needs { std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    let json = pdf_to_json(a.text) catch { _ => {
+        std.sys.Stdio.eprintln("\"${a.file}\" has no document inside. Make it with \"bloodmark render --embed-source\".")
+        fail Exit { code: 1 }
+    } }
+    print("${std.text.from_utf8_lossy(json)}\n")?
+}
+
+priv fn cmd_compile(a: Args) needs { std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    if a.out.is_empty() { std.sys.Stdio.eprintln("Write where the result goes: -o document.bin"); fail Exit { code: 2 } }
+    let p = prepare_input(a)?
+    say_problems(p, a)?
+    stop_on_problem(p, a)?
+    let packed = try { provide { Files.Folder(std.path.parent(a.file) ?? ".") } { pack_document(p)? } } catch { _ => { std.sys.Stdio.eprintln("A file of \"${a.file}\" cannot be read."); fail Exit { code: 1 } } }
+    write_output(a.out, packed)?
+}
+
+/// Measures the way from the JSON to the PDF, first once and then many times.
+priv fn cmd_bench(a: Args) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Exit } {
+    let sums: [u64; 4] = [0; 4]
+    let cold: u64 = 0
+    let size: u64 = 0
+    let pages: u64 = 0
+    let n = std.num.max(a.iters, 1)
+    for i in 0..n + 1 {
+        let t0 = std.sys.Clock.now()
+        let p = prepare_input(a)?
+        stop_on_problem(p, a) catch { stop => { say_problems(p, a)?; fail stop } }
+        let t1 = std.sys.Clock.now()
+        let dl = layout_document(p.doc, p.faces, false, ImageCache.new()) catch { _ => fail Exit { code: 1 } }
+        let t2 = std.sys.Clock.now()
+        let pdf = write_pdf(dl, p.faces, [])
+        let t3 = std.sys.Clock.now()
+        if i == 0 { cold = t3 - t0; size = pdf.len(); pages = p.doc.pages.len(); continue }
+        sums[0] += t3 - t0
+        sums[1] += t1 - t0
+        sums[2] += t2 - t1
+        sums[3] += t3 - t2
+    }
+    print("file=${a.file} pages=$pages bytes=$size cold_ms=${format_ms(cold)} warm_ms=${format_ms(sums[0] / n)} read_ms=${format_ms(sums[1] / n)} layout_ms=${format_ms(sums[2] / n)} pdf_ms=${format_ms(sums[3] / n)} peak_rss=${std.perf.peak_rss_bytes() ?? 0}\n")?
+}
+
+priv fn run(words: [str]) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Exit } {
+    let command = if words.is_empty() { "" } else { words[0] }
+    if command == "-h" || command == "--help" || command == "help" { return print("$USAGE\n")? }
+    if !has_word("check render fill pdf2json compile bench", command) {
+        std.sys.Stdio.eprintln(if command.is_empty() { USAGE } else { "There is no command \"$command\".\n$USAGE" })
+        fail Exit { code: 2 }
+    }
+    let a = read_args(words[1..])?
+    match command {
+        "check" => cmd_check(a)?,
+        "render" => cmd_render(a)?,
+        "fill" => cmd_fill(a)?,
+        "pdf2json" => cmd_pdf2json(a)?,
+        "compile" => cmd_compile(a)?,
+        _ => cmd_bench(a)?,
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    run(std.os.args()) catch { stop => return stop.code }
+    0
+}

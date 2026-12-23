@@ -1,28 +1,18 @@
-/** `<page-editor>` hosts the React editor as a custom element. */
+/** `<page-editor>`: the place for the page editor in a page that is not made with React. */
 
-export type PageEditorElement = HTMLElement & {
-  documentJson?: unknown;
-};
+export const PAGE_EDITOR_TAG = "page-editor";
 
-const TAG = "page-editor";
-
-export function definePageEditor(mount: (host: HTMLElement, doc?: unknown) => void) {
-  if (customElements.get(TAG)) return;
+/** Registers the element. `mount` puts the editor into it, with the document of its `document` attribute. */
+export function definePageEditor(mount: (host: HTMLElement, document?: unknown) => void) {
+  if (customElements.get(PAGE_EDITOR_TAG)) return;
   class PageEditor extends HTMLElement {
-    static get observedAttributes() {
-      return ["src"];
-    }
+    // No shadow root: the stylesheets of the editor would not reach into it.
     connectedCallback() {
-      const shadow = this.shadowRoot ?? this.attachShadow({ mode: "open" });
-      shadow.innerHTML = `<style>:host{display:block;min-height:480px}</style><div class="mount" part="editor"></div>`;
-      const host = shadow.querySelector(".mount") as HTMLElement;
-      const raw = this.getAttribute("document");
-      const doc = raw ? JSON.parse(raw) : undefined;
-      mount(host, doc);
+      this.style.display = "block";
+      const json = this.getAttribute("document");
+      mount(this, json ? JSON.parse(json) : undefined);
       this.dispatchEvent(new CustomEvent("ready"));
     }
   }
-  customElements.define(TAG, PageEditor);
+  customElements.define(PAGE_EDITOR_TAG, PageEditor);
 }
-
-export { TAG as PAGE_EDITOR_TAG };

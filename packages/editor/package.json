@@ -1,5 +1,5 @@
 {
-  "name": "@render/editor",
+  "name": "@bloodmark/editor",
   "version": "0.1.0",
   "type": "module",
   "main": "./index.ts",
@@ -8,6 +8,9 @@
     ".": "./index.ts",
     "./richtext": "./richtext.ts",
     "./policy": "./policy.ts",
-    "./i18n": "./i18n.ts"
+    "./i18n": "./i18n.ts",
+    "./table": "./table.ts",
+    "./totals": "./totals.ts",
+    "./numbers": "./numbers.ts"
   }
 }

@@ -1,5 +1,5 @@
 {
-  "name": "page-editor-demo",
+  "name": "bloodmark-playground",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,6 +8,9 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@bloodmark/core": "*",
+    "@bloodmark/editor": "*",
+    "@bloodmark/react": "*",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

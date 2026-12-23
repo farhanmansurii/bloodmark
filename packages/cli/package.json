@@ -1,8 +1,8 @@
 {
-  "name": "@render/cli",
+  "name": "@bloodmark/cli",
   "version": "0.1.0",
   "type": "module",
   "bin": {
-    "a4": "./bin/a4.mjs"
+    "bloodmark": "./bin/bloodmark.mjs"
   }
 }

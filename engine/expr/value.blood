@@ -1,0 +1,156 @@
+namespace expr
+
+pub enum Value { Number { value: i64 }, String { value: str }, Bool { value: bool }, Null, Array { items: Vec<Value> }, Object { value: std.json.Value } }
+
+struct Binding { name: str, value: Value }
+pub struct Context { priv root: std.json.Value, priv scopes: Vec<Binding> }
+pub fn Context.new(root: std.json.Value) -> Context fails { ExprError } { let budget = MAX_CONTEXT; validate_json(root, mut budget, 0)?; Context { root: root.clone(), scopes: [] } }
+/// Adds a name. The newest binding of a name wins.
+pub fn Context.bind(mut c: Context, name: str, value: Value) fails { ExprError } { let budget = MAX_CONTEXT; validate_value(value, mut budget, 0)?; c.scopes.push(Binding { name: name.clone(), value: value.clone() }) }
+pub fn Context.has_root(c: Context, name: str) -> bool { c.root.get_view(name) is .Some(_) }
+/// How many bindings there are now. `reset` with this number forgets the newer ones.
+pub fn Context.mark(c: Context) -> u64 { c.scopes.len() }
+pub fn Context.reset(mut c: Context, mark: u64) { c.scopes.truncate(mark) }
+pub fn Context.bind_json(mut c: Context, name: str, value: std.json.Value) fails { ExprError } { c.bind(name, from_json(value)?)? }
+
+fn decimal(s: str, pos: u64) -> i64 fails { ExprError } {
+    let i: u64 = 0
+    let neg = false
+    if i < s.len() && s.byte(i) == 45 { neg = true; i += 1 }
+    let digits = ""
+    let fraction: i64 = 0
+    let dot = false
+    while i < s.len() {
+        let c = s.byte(i)
+        if digit(c) { digits.push(s[i..i + 1]); if dot { fraction += 1 }; i += 1 }
+        else if c == 46 && !dot { dot = true; i += 1 }
+        else { break }
+    }
+    let exp: i64 = 0
+    if i < s.len() && (s.byte(i) == 101 || s.byte(i) == 69) {
+        i += 1
+        let eneg = false
+        if i < s.len() && (s.byte(i) == 45 || s.byte(i) == 43) { eneg = s.byte(i) == 45; i += 1 }
+        let start = i
+        while i < s.len() && digit(s.byte(i)) {
+            if exp > 1000 { fail ExprError { message: "the number is too big", position: pos } }
+            exp = exp * 10 + (s.byte(i) - 48).to_i64()
+            i += 1
+        }
+        if i == start { fail ExprError { message: "this is not a number", position: pos } }
+        if eneg { exp = -exp }
+    }
+    if i != s.len() || digits.len() == 0 { fail ExprError { message: "this is not a number", position: pos } }
+    let shift = 6 + exp - fraction
+    let end = digits.len()
+    let round_up = false
+    if shift < 0 {
+        let drop = (-shift).to_u64()
+        if drop >= end {
+            if drop == end && digits.byte(0) >= 53 { round_up = true }
+            else if drop > end { round_up = false }
+            else if digits.byte(0) >= 53 { round_up = true }
+            end = 0
+        } else {
+            let cut = end - drop
+            if digits.byte(cut) >= 53 { round_up = true }
+            end = cut
+        }
+    }
+    let n: i64 = 0
+    for j in 0..end {
+        let d = (digits.byte(j) - 48).to_i64()
+        n = try { std.i64.checked_mul(n, 10)? } catch { std.Overflow {} => { fail ExprError { message: "the number is too big", position: pos } } }
+        n = try { if neg { std.i64.checked_sub(n, d)? } else { std.i64.checked_add(n, d)? } } catch { std.Overflow {} => { fail ExprError { message: "the number is too big", position: pos } } }
+    }
+    if round_up {
+        n = try { if neg { std.i64.checked_sub(n, 1)? } else { std.i64.checked_add(n, 1)? } } catch { std.Overflow {} => { fail ExprError { message: "the number is too big", position: pos } } }
+    }
+    if shift > 0 {
+        if shift > 19 && n != 0 { fail ExprError { message: "the number is too big", position: pos } }
+        if n != 0 { for j in 0..shift.to_u64() { n = try { std.i64.checked_mul(n, 10)? } catch { std.Overflow {} => { fail ExprError { message: "the number is too big", position: pos } } } } }
+    }
+    n
+}
+pub fn from_json(v: std.json.Value) -> Value fails { ExprError } { let budget = MAX_OPS; json_value(v, mut budget, 0)? }
+fn json_value(v: std.json.Value, mut budget: u64, depth: u64) -> Value fails { ExprError } {
+    if depth > MAX_DEPTH { fail ExprError { message: "the data is nested too deep", position: 0 } }
+    if budget == 0 { fail ExprError { message: "this is too much work for one formula", position: 0 } }
+    budget -= 1
+    match v {
+        .Null => Value.Null,
+        .Bool { value } => Value.Bool(value),
+        .Str { value } => { charge(mut budget, value.len(), 0)?; Value.String(value.clone()) },
+        .Number { value } => { charge(mut budget, value.text.len(), 0)?; Value.Number(decimal(value.text, 0)?) },
+        .List { items } => {
+            let a: Vec<Value> = []
+            for i in 0..items.len() { a.push(json_value(items[i], mut budget, depth + 1)?) }
+            Value.Array(move a)
+        },
+        .Object { keys, values } => {
+            if keys.len() != values.len() { fail ExprError { message: "invalid JSON object", position: 0 } }
+            for i in 0..keys.len() { charge(mut budget, keys[i].len(), 0)?; validate_json(values[i], mut budget, depth + 1)? }
+            Value.Object(v.clone())
+        },
+    }
+}
+/// What counts as yes: not null, `false`, `0`, an empty text or an empty list.
+pub fn truth(v: Value) -> bool {
+    match v { .Null => false, .Bool(b) => b, .Number(n) => n != 0, .String(s) => !s.is_empty(), .Array(a) => !a.is_empty(), .Object(_) => true }
+}
+/// What a value is, in words: `the text "12 pcs"`, `a list`.
+pub fn Value.kind(v: Value) -> str {
+    match v {
+        .Null => "empty (null)", .Bool(b) => if b { "true" } else { "false" }, .Number(_) => "the number ${v.display()}",
+        .String(s) => if s.len() > 40 { "the text \"${s[0..s.floor_char_boundary(40)]}...\"" } else { "the text \"$s\"" },
+        .Array(_) => "a list", .Object(_) => "a group of fields",
+    }
+}
+fn num(v: Value, pos: u64) -> i64 fails { ExprError } {
+    match v { .Number(n) => n, _ => { fail ExprError { message: "a number is needed, but this is ${v.kind()}", position: pos } } }
+}
+pub fn Value.display(v: Value) -> str {
+    match v {
+        .String(s) => s.clone(), .Bool(b) => if b { "true" } else { "false" }, .Null => "null",
+        .Number(n) => {
+            let negative = n < 0
+            let whole = n / SCALE
+            let rem = n % SCALE
+            let out = if negative { "-" } else { "" }
+            let w = if whole < 0 { -whole } else { whole }
+            out.push(std.text.show(w))
+            if rem != 0 {
+                let f = if rem < 0 { -rem } else { rem }
+                let s = std.text.show(f + SCALE)
+                let end = s.len()
+                while end > 1 && s.byte(end - 1) == 48 { end -= 1 }
+                out.push("."); out.push(s[1..end])
+            }
+            out
+        },
+        .Array(_) => "[array]", .Object(_) => "[object]",
+    }
+}
+
+fn validate_json(v: std.json.Value, mut budget: u64, depth: u64) fails { ExprError } {
+    if depth > MAX_DEPTH { fail ExprError { message: "the data is nested too deep", position: 0 } }
+    charge(mut budget, 1, 0)?
+    match v {
+        .Str { value } => charge(mut budget, value.len(), 0)?,
+        .Number { value } => charge(mut budget, value.text.len(), 0)?,
+        .List { items } => { for i in 0..items.len() { validate_json(items[i], mut budget, depth + 1)? } },
+        .Object { keys, values } => { if keys.len() != values.len() { fail ExprError { message: "invalid JSON object", position: 0 } }; for i in 0..keys.len() { charge(mut budget, keys[i].len(), 0)?; validate_json(values[i], mut budget, depth + 1)? } },
+        _ => (),
+    }
+}
+
+fn validate_value(v: Value, mut budget: u64, depth: u64) fails { ExprError } {
+    if depth > MAX_DEPTH { fail ExprError { message: "the data is nested too deep", position: 0 } }
+    charge(mut budget, 1, 0)?
+    match v {
+        .String(s) => charge(mut budget, s.len(), 0)?,
+        .Array(items) => { for item in items { validate_value(item, mut budget, depth + 1)? } },
+        .Object(obj) => validate_json(obj, mut budget, depth + 1)?,
+        _ => (),
+    }
+}

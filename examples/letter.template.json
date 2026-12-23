@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "kind": "template",
+  "styles": {
+    "text": { "font": "Helvetica", "font_size": 10.5, "color": "#1d2126", "line_height": 1.5, "wrap": true },
+    "small": { "font": "Helvetica", "font_size": 8, "color": "#6b7280", "wrap": false }
+  },
+  "pages": [
+    {
+      "size": "A4",
+      "margins": { "top": 48, "right": 48, "bottom": 48, "left": 48 },
+      "elements": [
+        {
+          "id": "mark",
+          "type": "group",
+          "elements": [
+            { "type": "polygon", "points": [[54, 100], [57.4, 64], [70.6, 64], [74, 100]], "fill": "#16263f" },
+            {
+              "type": "polygon",
+              "points": [[55.9, 80], [56.8, 71], [71.2, 71], [72.1, 80]],
+              "fill": "#ffffff"
+            },
+            {
+              "type": "polygon",
+              "points": [[54.2, 97], [55.1, 88], [72.9, 88], [73.8, 97]],
+              "fill": "#ffffff"
+            },
+            { "type": "rect", "x": 55, "y": 61, "w": 18, "h": 3, "radius": 1, "fill": "#16263f" },
+            { "type": "rect", "x": 59, "y": 53, "w": 10, "h": 8, "fill": "#f2b03c" },
+            {
+              "type": "path",
+              "d": "M 57 53 L 71 53 C 70 48 67 46 64 45 C 61 46 58 48 57 53 Z",
+              "fill": "#16263f"
+            },
+            { "type": "rect", "x": 48, "y": 100, "w": 32, "h": 2.4, "radius": 1.2, "fill": "#16263f" }
+          ]
+        },
+        {
+          "type": "text",
+          "x": 190,
+          "y": 48,
+          "text": "{{sender.name}}",
+          "font": "Helvetica-Bold",
+          "font_size": 15,
+          "color": "#16263f",
+          "wrap": false
+        },
+        {
+          "type": "text",
+          "style": "small",
+          "x": 190,
+          "y": 70,
+          "line_height": 1.5,
+          "text": "{{sender.address}}\n{{sender.radio}}"
+        },
+        {
+          "type": "text",
+          "style": "text",
+          "x": 190,
+          "y": 136,
+          "max_width": 357.28,
+          "text": "{{to.name}}\n{{to.address}}"
+        },
+        { "type": "text", "style": "small", "x": 48, "y": 241, "text": "Date" },
+        { "type": "text", "style": "text", "x": 48, "y": 252, "max_width": 124, "text": "{{date}}" },
+        { "type": "text", "style": "small", "x": 48, "y": 279, "text": "Berth" },
+        { "type": "text", "style": "text", "x": 48, "y": 290, "max_width": 124, "text": "{{berth.number}}" },
+        { "type": "text", "style": "small", "x": 48, "y": 317, "text": "Answer before" },
+        { "type": "text", "style": "text", "x": 48, "y": 328, "max_width": 124, "text": "{{berth.answer}}" },
+        {
+          "id": "subject",
+          "type": "text",
+          "x": 190,
+          "y": 238,
+          "max_width": 357.28,
+          "text": "Your berth from {{berth.from}} to {{berth.until}}",
+          "font": "Helvetica-Bold",
+          "font_size": 16,
+          "color": "#16263f"
+        },
+        {
+          "id": "body",
+          "type": "text",
+          "style": "text",
+          "x": 190,
+          "y": 274,
+          "max_width": 357.28,
+          "markdown": "Dear {{to.name}},\n\n{{letter}}"
+        },
+        { "type": "text", "style": "text", "x": 190, "y": 662, "text": "Yours sincerely," },
+        {
+          "id": "signature",
+          "type": "path",
+          "d": "M 194 676 C 200 658 206 640 211 638 C 216 638 208 660 208 668 C 214 654 220 642 225 640 C 229 641 222 660 223 667 C 226 671 233 662 236 657 C 239 652 235 650 232 655 C 229 662 233 668 239 665 C 244 662 247 655 249 652 C 246 660 246 666 251 665 C 256 663 258 656 260 652 C 258 660 259 666 264 664 C 270 661 276 652 284 645 C 292 638 299 634 296 643 C 291 655 280 676 274 684 C 270 690 268 684 275 678 C 288 667 306 660 318 656 C 322 655 320 664 325 662 C 330 660 333 654 338 655 C 341 657 345 660 356 656",
+          "stroke": "#1f3f8f",
+          "stroke_width": 1.2,
+          "fill": "none",
+          "transform": { "translate": [0, 54] }
+        },
+        {
+          "type": "text",
+          "style": "text",
+          "x": 190,
+          "y": 752,
+          "max_width": 357.28,
+          "text": "{{signed.name}}\n{{signed.role}}"
+        }
+      ]
+    }
+  ]
+}

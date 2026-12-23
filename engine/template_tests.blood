@@ -1,0 +1,51 @@
+namespace bloodmark
+
+test "a text shrinks until it fits, and its first line stays where it was" {
+    // A letter of Courier is 0.6 of its size wide, and its capitals are 0.629 high.
+    let name = r#"{"type":"text","x":9,"y":100,"font":"Courier","font_size":40,"max_width":100,"shrink":true,"transform":{"rotate":90},"text":"{{name}}"}"#
+    assert filled(page_of(name), r#"{"name":"ABCDEFGHIJ"}"#).contains(r#""y":114.681,"font":"Courier","font_size":16.66,"max_width":100,"transform":{"rotate":90,"origin_y":100},"text":"ABCDEFGHIJ"}"#)
+    // One that fits is the same as without the key.
+    assert filled(page_of(name), r#"{"name":"ABC"}"#) == filled(page_of(name.replace("\"shrink\":true,", "")), r#"{"name":"ABC"}"#)
+    // 5 letters of 24, 5 letters of 12 and 9 times 2 between them are 198. Half of 6 points is too low for points.
+    let runs = r#"{"type":"text","x":0,"y":0,"font":"Courier","font_size":20,"letter_spacing":2,"max_width":99,"shrink":true,"line_height":6,"paragraphs":[{"line_height":30,"runs":[{"text":"ABCDE","size":40},{"text":"FGHIJ"}]}]}"#
+    assert filled(page_of(runs), "").contains(r#""font_size":10,"letter_spacing":1,"max_width":99,"line_height":0.3,"paragraphs":[{"line_height":15,"runs":[{"text":"ABCDE","size":20},{"text":"FGHIJ"}]}]}"#)
+    assert checked(page_of(name.replace("\"max_width\":100,", "")), r#"{"name":"A"}"#).contains(r#"The text has \"shrink\", but no \"max_width\"."#)
+    assert places(prepared(page_of(name).replace("{\"version\"", "{\"kind\":\"document\",\"version\""), "")) == "wrong_kind pages[0].elements[0].shrink"
+}
+
+fn file_of(pages: str) -> str { "{\"version\":1,\"pages\":[$pages]}" }
+fn words(text: str) -> str { "{\"type\":\"text\",\"x\":9,\"y\":9,\"text\":${json_text(text)}}" }
+/// The words on every page, with a bar between the pages.
+fn on_pages(json: str, data: str) -> str {
+    let out: Vec<str> = []
+    for page in prepared(json, data).doc.pages {
+        let texts: Vec<str> = []
+        for el in page.elements { if el.shape is .Text(t) { for para in t.paragraphs { for run in para.runs { texts.push(run.text.clone()) } } } }
+        out.push(std.text.join(texts, ", "))
+    }
+    std.text.join(out, " | ")
+}
+
+test "pages repeat for each item of a list, also inside each other" {
+    let card = "{\"type\":\"repeat\",\"each\":\"sheet\",\"as\":\"person\",\"elements\":[${words("{{index}} {{person.name}}")}]}"
+    let more = "{\"type\":\"if\",\"when\":\"len(sheet) > 1\",\"pages\":[{\"elements\":[${words("Back of {{index}}")}]}]}"
+    let sheets = file_of("{\"elements\":[${words("Cover")}]},{\"type\":\"repeat\",\"each\":\"chunk(people, 2)\",\"as\":\"sheet\",\"pages\":[{\"size\":\"A6\",\"elements\":[$card]},$more]}")
+    let people = r#"{"people":[{"name":"Asha"},{"name":"José"},{"name":"Zoë"}]}"#
+    assert on_pages(sheets, people) == "Cover | 0 Asha, 1 José | Back of 0 | 0 Zoë"
+    assert places(prepared(sheets, people)) == ""
+    // An empty list prints nothing, and that is only wrong when nothing else prints.
+    assert on_pages(sheets, r#"{"people":[]}"#) == "Cover" && places(prepared(sheets, r#"{"people":[]}"#)) == ""
+    let none = checked(sheets.replace("{\"elements\":[${words("Cover")}]},", ""), r#"{"people":[]}"#)
+    assert none.contains(r#""path":"pages[0].each""#) && none.contains(r#""message":"No page is printed, because the list \"chunk(people, 2)\" is empty.""#)
+}
+
+test "a mistake on a repeated page has its real place, also when the page does not print" {
+    let list = "{\"type\":\"repeat\",\"each\":\"people\",\"as\":\"p\",\"pages\":[{\"elements\":[${words("{{p.name}}")},${words("{{p.team}}")}]},{\"type\":\"if\",\"when\":\"p.guest ?? false\",\"pages\":[{\"size\":\"A9\",\"elements\":[{\"type\":\"rect\"}]}]}]}"
+    let report = checked(file_of(list), r#"{"people":[{"name":"Asha","team":"Red"},{"name":"José"},{"name":"Zoë"}]}"#)
+    assert report.contains(r#""path":"pages[0].pages[0].elements[1].text""#) && report.contains(r#"\"p\" has no \"team\" in item 2 and in 1 more item."#)
+    assert report.contains(r#""path":"pages[0].pages[1].pages[0].size""#) && report.contains(r#""path":"pages[0].pages[1].pages[0].elements[0]""#)
+    // The places in the filled file have the number of the item.
+    assert j_text((j_items(prepared(file_of(list).replace("p.team", "p.name"), r#"{"people":[1,{"name":"José"}]}"#).root, "pages") ?? [])[1], "") == "pages[0]${ITEM_MARK}2/2.pages[0]"
+    assert places(prepared(file_of(r#"{"type":"repeat","each":[1]},{"type":"reapeat","pages":[]},{"type":"if","when":"true","pages":[]},{"elements":[]}"#), "")) == "unknown_key pages[1].type, unknown_key pages[1].pages, missing_key pages[0], bad_value pages[1].type"
+    assert places(prepared(file_of(list).replace("{\"version\"", "{\"kind\":\"document\",\"version\""), "")) == "wrong_kind pages[0].type"
+}

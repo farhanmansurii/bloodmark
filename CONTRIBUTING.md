@@ -1,31 +1,34 @@
 # Contributing
 
-JSON stays the public document. Layout, hit-testing, and PDF writing stay in the Blood engine. Editor changes go through serializable commands.
+## Set up
 
-## Setup
-
-Blood 0.0.19. From the repo root:
+You need Node 22 or newer.
 
 ```sh
-blood test
-cd packages/schema && npm install && npm test
-cd ../../demo && npm install && npm run build
+npm install
+npm run dev
 ```
 
-WASM needs Clang 19 and wasm-ld 19:
+This is enough for the playground, the editor and the packages, if you have a built `demo/public/engine.wasm`.
+
+To change the engine, you also need Blood 0.0.19, and Clang and `wasm-ld` for the browser build. On a Mac, `brew install llvm lld` has both.
 
 ```sh
-export BLOOD_CC=clang-19 BLOOD_WASM_LD=wasm-ld-19
-blood build engine.main --target wasm32-unknown-unknown --emit cdylib -o demo/public/engine.wasm
+npm run build:engine
 ```
+
+## Check your change
+
+| Command | What it runs |
+|---|---|
+| `npm test` | everything that needs only Node, with the examples and the guide |
+| `npm run test:engine` | the engine's own tests, and the example pages against the stored pictures |
+| `npm run schema` | writes the JSON Schema files again after a change in `packages/schema` |
+
+Add a small test when you change how something is calculated, placed or read.
 
 ## Pull requests
 
-- Keep commits as a single subject line: `feat(editor): Add selection`.
-- Regenerate `schema/document-v1.schema.json` with `npm run generate` in `packages/schema` after a Zod change.
-- Add a test for a format, command, or layout change.
-- Do not publish packages from a fork.
-
-## Perf budgets
-
-CI fails when a warm invoice render exceeds 8 ms or a proposal render exceeds 120 ms on the native binary, or when the packed canvas frame in the demo budget script exceeds 40 ms.
+- One subject line per commit: `feat(editor): Add selection`.
+- Describe what a person sees differently. Add a picture when a page or the UI looks different.
+- The rules in [AGENTS.md](AGENTS.md) are for people too.

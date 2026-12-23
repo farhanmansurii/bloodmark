@@ -1,24 +1,24 @@
-import {
-  DocumentValidationError,
-  issuesToFriendlyErrors,
-  type FriendlyError,
-} from "./errors.js";
-import { documentSchema, type Document } from "./schema.js";
+import { problemsOf, type Problem } from "./errors.js";
+import { formatSchema } from "./schema.js";
 
-export type ParseDocumentResult =
-  | { ok: true; document: Document }
-  | { ok: false; errors: FriendlyError[] };
-
-/** Validate a document without throwing. */
-export function parseDocument(input: unknown): ParseDocumentResult {
-  const result = documentSchema.safeParse(input);
-  if (result.success) return { ok: true, document: result.data };
-  return { ok: false, errors: issuesToFriendlyErrors(result.error.issues, input) };
+/** The engine reads `null` like a key that is not there, and filling can leave one. */
+function withoutNull(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutNull);
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, inner]) => inner !== null)
+      .map(([key, inner]) => [key, withoutNull(inner)]),
+  );
 }
 
-/** Validate a document and return it, throwing `DocumentValidationError` on failure. */
-export function validateDocument(input: unknown): Document {
-  const result = parseDocument(input);
-  if (!result.ok) throw new DocumentValidationError(result.errors);
-  return result.document;
+/**
+ * Lists what is wrong with the keys and values of a template or a document.
+ * It does not look at the data, the files or the page. The check of the engine does.
+ */
+export function checkShape(input: unknown): { ok: boolean; problems: Problem[] } {
+  const file = withoutNull(input);
+  const result = formatSchema.safeParse(file);
+  const problems = result.success ? [] : problemsOf(result.error.issues, file);
+  return { ok: problems.every((problem) => problem.level === "warning"), problems };
 }

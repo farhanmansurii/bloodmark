@@ -1,0 +1,463 @@
+namespace bloodmark
+
+/// The loaded font files. `broken` names those that could not be read, their problem is already in the report.
+pub struct Fonts {
+    pub faces: Vec<Face>
+    pub broken: Vec<str>
+}
+
+pub const NO_WRAP: f64 = 1000000000.0
+priv const LIST_INDENT: f64 = 1.2
+priv const CHIP_PAD: f64 = 0.35
+
+priv fn is_gap(b: u8) -> bool { b == ' ' || b == '\t' || b == '\r' }
+
+/// Marks that belong to the letter before them.
+priv fn is_mark_char(c: u32) -> bool {
+    (c >= 0x300 && c <= 0x36F) || (c >= 0x900 && c <= 0x903) || (c >= 0x93A && c <= 0x94F && c != 0x93D)
+        || (c >= 0x951 && c <= 0x957) || c == 0x962 || c == 0x963 || c == 0x200C || c == 0x200D || (c >= 0xFE00 && c <= 0xFE0F)
+}
+
+/// The place after the letter at `at`, with its marks and what they join to it.
+priv fn after_letter(text: str, at: u64) -> u64 {
+    let d = std.text.decode_char(text, at)
+    let joins = false
+    let i = at + d.len
+    while i < text.len() {
+        d = std.text.decode_char(text, i)
+        if !is_mark_char(d.c) && !joins { break }
+        joins = d.c == 0x94D || d.c == 0x200D
+        i += d.len
+    }
+    i
+}
+
+/// Splits a text into lines and returns where each one starts and ends. A line breaks only at a space or at "\n".
+/// The spaces at a break belong to no line. A word that is wider than the line is cut.
+/// `measure(from, to)` is the width of a part of the text.
+pub fn break_lines(text: str, max_width: f64, measure: |u64, u64| -> f64) -> Vec<(u64, u64)> {
+    break_spaced(text, max_width, { a, b => measure(a, b) }, { _ => 0.0 })
+}
+
+/// `break_lines` for letters with room between them. `tail(at)` is the room after the letter before `at`, which a line does not need at its end.
+priv fn break_spaced(text: str, max_width: f64, measure: |u64, u64| -> f64, tail: |u64| -> f64) -> Vec<(u64, u64)> {
+    let lines: Vec<(u64, u64)> = []
+    let limit = max_width + 0.01
+    let start: u64 = 0
+    let end: u64 = 0
+    let width = 0.0
+    let at: u64 = 0
+    while true {
+        let word = at
+        while word < text.len() && is_gap(text.byte(word)) { word += 1 }
+        let stop = word
+        while stop < text.len() && !is_gap(text.byte(stop)) && text.byte(stop) != '\n' { stop += 1 }
+        if stop > word {
+            if max_width < NO_WRAP {
+                let w = measure(end, stop)
+                if width + w - tail(stop) > limit && end > start {
+                    lines.push((start, end))
+                    start = word
+                    width = 0.0
+                    w = measure(word, stop)
+                }
+                if width + w - tail(stop) > limit {
+                    w = 0.0
+                    let c = start
+                    let last = start
+                    while c < stop {
+                        let next = after_letter(text, c)
+                        // A font can set two letters closer or wider than each one alone.
+                        let step = measure(last, next) - measure(last, c)
+                        if w + step - tail(next) > limit && c > start {
+                            lines.push((start, c))
+                            start = c
+                            w = 0.0
+                            step = measure(c, next)
+                        }
+                        w += step
+                        last = c
+                        c = next
+                    }
+                }
+                width += w
+            }
+            end = stop
+        }
+        at = stop
+        if at >= text.len() || text.byte(at) == '\n' {
+            lines.push((start, end))
+            if at >= text.len() { break }
+            at += 1
+            start = at
+            end = at
+            width = 0.0
+        }
+    }
+    lines
+}
+
+pub fn text_width(text: str, font: Font, size: f64, faces: Vec<Face>) -> f64 { spaced_width(text, font, size, Extra {}, faces) }
+
+/// More room in a text: `letter` after every letter, `space` at every space.
+@derive(Copy, Eq)
+pub struct Extra {
+    pub letter: f64 = 0.0
+    pub space: f64 = 0.0
+}
+
+pub fn Extra.is_none(e: Extra) -> bool { e.letter == 0.0 && e.space == 0.0 }
+
+/// The width of a text with its extra room, also after its last letter.
+pub fn spaced_width(text: str, font: Font, size: f64, extra: Extra, faces: Vec<Face>) -> f64 {
+    if font.face > 0 { return shape_width(spaced_glyphs(faces[font.face - 1].font, text, size, extra)) }
+    let w = measure_text(font.id, size, text)
+    if extra.is_none() { return w }
+    for sign in encode_winansi(text) { w += extra.after(sign) }
+    w
+}
+
+/// The room after a sign of a built-in font.
+priv fn Extra.after(e: Extra, sign: u8) -> f64 { if sign == ' ' { e.letter + e.space } else { e.letter } }
+
+/// The glyphs of a font file with the extra room in their width. A mark stays at its letter.
+priv fn spaced_glyphs(font: TtfFont, text: str, size: f64, extra: Extra) -> Vec<ShapedGlyph> {
+    let glyphs = shape_letters(font, text, size, extra.letter == 0.0)
+    if extra.is_none() { return glyphs }
+    let letter: Vec<u64> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let next = after_letter(text, at)
+        for _ in at..next { letter.push(at) }
+        at = next
+    }
+    for i in 0..glyphs.len() {
+        let own = letter[glyphs[i].cluster.to_u64()]
+        if i + 1 == glyphs.len() || letter[glyphs[i + 1].cluster.to_u64()] != own { glyphs[i].advance += extra.letter }
+        if seen_sign(std.text.decode_char(text, own).c) == ' ' { glyphs[i].advance += extra.space }
+    }
+    glyphs
+}
+
+/// How far the top of the letters is above the line they stand on.
+pub fn font_rise(font: Font, size: f64, faces: Vec<Face>) -> f64 {
+    if font.face == 0 { font_ascender(font.id).to_f64() * size / 1000.0 }
+    else { units_to_pt(faces[font.face - 1].font, faces[font.face - 1].font.ascent.to_f64(), size) }
+}
+
+/// How far letters like "g" can go below the line they stand on.
+priv fn font_fall(font: Font, size: f64, faces: Vec<Face>) -> f64 {
+    if font.face == 0 { 0.0 - font_descender(font.id).to_f64() * size / 1000.0 }
+    else { 0.0 - units_to_pt(faces[font.face - 1].font, faces[font.face - 1].font.descent.to_f64(), size) }
+}
+
+/// How high small letters like "x" are.
+priv fn x_height(font: Font, size: f64, faces: Vec<Face>) -> f64 {
+    if font.face == 0 { font_x_height(font.id).to_f64() * size / 1000.0 }
+    else { units_to_pt(faces[font.face - 1].font, ttf_x_height(faces[font.face - 1].font), size) }
+}
+
+/// The size in which the letters of a run print, and the line they stand on. Raised and lowered letters do not move the line itself.
+pub fn TextRun.stand(run: TextRun, base: f64) -> (f64, f64) {
+    match run.position {
+        .Line => (run.size, base),
+        .Super => (run.size * 0.65, base - run.size * 0.35),
+        .Sub => (run.size * 0.65, base + run.size * 0.15),
+    }
+}
+
+/// The width of a part of a run, with the room after its last letter. A mention has its padding in it.
+priv fn TextRun.width(run: TextRun, from: u64, to: u64, faces: Vec<Face>) -> f64 {
+    let (size, _) = run.stand(0.0)
+    let w = spaced_width(run.text[from..to], run.font, size, Extra { letter: run.spacing }, faces)
+    if !run.mention.is_empty() {
+        if from == 0 { w += size * CHIP_PAD }
+        if to == run.text.len() { w += size * CHIP_PAD - run.tail() }
+    }
+    w
+}
+
+/// The room between the last letter of a run and the next run. A mention ends with its padding.
+priv fn TextRun.tail(run: TextRun) -> f64 { if run.mention.is_empty() { run.spacing } else { 0.0 } }
+
+/// A part of a run on one line. `from` and `to` are places in the text of the run.
+pub struct Piece {
+    pub run: u64
+    pub from: u64
+    pub to: u64
+    pub x: f64
+    pub w: f64
+}
+
+/// A printed line: the text of a paragraph between `from` and `to`. `x` and `y` are its top left corner.
+/// Its letters stand on `base`, which is `rise` below its top.
+pub struct TextLine {
+    pub para: u64
+    pub from: u64
+    pub to: u64
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+    pub base: f64
+    pub rise: f64
+    pub marker: str
+    pub pieces: Vec<Piece>
+}
+
+/// The parts of the runs between two places in the text of a paragraph, side by side from 0 on.
+pub fn Paragraph.pieces(para: Paragraph, from: u64, to: u64, faces: Vec<Face>) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let x = 0.0
+    let start: u64 = 0
+    for i in 0..para.runs.len() {
+        let run = para.runs[i]
+        let end = start + run.text.len()
+        let lo = std.num.max(from, start)
+        let hi = std.num.min(to, end)
+        if lo < hi {
+            let w = run.width(lo - start, hi - start, faces)
+            out.push(Piece { run: i, from: lo - start, to: hi - start, x, w })
+            x += w
+        }
+        start = end
+    }
+    out
+}
+
+pub fn Paragraph.width(para: Paragraph, from: u64, to: u64, faces: Vec<Face>) -> f64 {
+    let w = 0.0
+    for piece in para.pieces(from, to, faces) { w += piece.w }
+    w
+}
+
+/// Where the text of a run starts in the text of the paragraph.
+priv fn Paragraph.start_of(para: Paragraph, run: u64) -> u64 {
+    let at: u64 = 0
+    for i in 0..run { at += para.runs[i].text.len() }
+    at
+}
+
+/// The room after the letter before `at`, a place in the text of the paragraph.
+priv fn Paragraph.tail(para: Paragraph, at: u64) -> f64 {
+    let end: u64 = 0
+    for run in para.runs {
+        end += run.text.len()
+        if at <= end { return run.tail() }
+    }
+    0.0
+}
+
+/// Places every line of a text. Everything that needs to know where text is asks this function.
+pub fn layout_text(t: TextEl, faces: Vec<Face>) -> Vec<TextLine> {
+    let out: Vec<TextLine> = []
+    let y = t.y
+    let number: u64 = 0
+    for p in 0..t.paragraphs.len() {
+        let para = t.paragraphs[p]
+        let indent = if para.list is .None { 0.0 } else { t.font_size * LIST_INDENT }
+        number = if para.list is .Number { number + 1 } else { 0 }
+        let marker = match para.list { .None => "", .Bullet => "•", .Number => "$number." }
+        let text = ""
+        // A mention stays in one piece.
+        for run in para.runs { if run.mention.is_empty() { text.push(run.text) } else { text.push(run.text.replace(" ", "_").replace("\n", "_")) } }
+        let room = t.max_width - indent
+        for (from, to) in break_spaced(text, if t.wrap && t.max_width > 0.0 { std.f64.max(room, 1.0) } else { NO_WRAP }, { a, b => para.width(a, b, faces) }, { at => para.tail(at) }) {
+            let pieces = para.pieces(from, to, faces)
+            if !pieces.is_empty() { let last = pieces.len() - 1; pieces[last].w -= para.runs[pieces[last].run].tail() }
+            let w = 0.0
+            let rise = 0.0
+            let h = para.line_height
+            // A line without letters is as high as the ones that go there.
+            for i in 0..std.num.max(pieces.len(), std.num.min(para.runs.len(), 1)) {
+                let run = para.runs[if i < pieces.len() { pieces[i].run } else { 0 }]
+                if i < pieces.len() { w += pieces[i].w }
+                rise = std.f64.max(rise, font_rise(run.font, run.size, faces))
+                // Large letters take more room, in the same proportion.
+                if run.size > t.font_size { h = std.f64.max(h, para.line_height * (run.size / t.font_size)) }
+            }
+            let x = t.x + indent
+            if t.max_width > 0.0 { x += match para.align { .Left => 0.0, .Center => (room - w) / 2.0, .Right => room - w } }
+            for i in 0..pieces.len() { pieces[i].x += x }
+            out.push(TextLine { para: p, from, to, x, y, w, h, base: y + rise, rise, marker: marker.clone(), pieces })
+            marker = ""
+            y += h
+        }
+    }
+    out
+}
+
+/// The text cursor before the letter at `at`, a place in the text of the paragraph: x, y and height.
+/// It is as high as the letters before it, because what is typed there looks like them.
+pub fn TextLine.cursor(line: TextLine, t: TextEl, at: u64, faces: Vec<Face>) -> (f64, f64, f64) {
+    let para = t.paragraphs[line.para]
+    if para.runs.is_empty() { return (line.x, line.y, t.font_size * 1.2) }
+    let x = line.x
+    let own: u64 = if line.pieces.is_empty() { 0 } else { line.pieces[0].run }
+    for piece in line.pieces {
+        let start = para.start_of(piece.run)
+        if at <= start + piece.from { break }
+        own = piece.run
+        x = if at < start + piece.to { piece.x + para.runs[own].width(piece.from, at - start, faces) } else { piece.x + piece.w }
+    }
+    // The spaces at a break belong to no line, but the cursor goes over them.
+    if at > line.to { x += para.width(line.to, at, faces) }
+    let run = para.runs[own]
+    let (size, lift) = run.stand(0.0)
+    (x, line.y + (line.rise - font_rise(run.font, size, faces)) + lift, size * 1.2)
+}
+
+/// How far letters like "g" go below the line they stand on, in font sizes.
+priv const LETTER_FOOT: f64 = 0.25
+
+/// The box around the printed lines of a text: x, y, w and h. An empty text keeps a small box, so that it can be clicked.
+pub fn text_box(t: TextEl, faces: Vec<Face>) -> (f64, f64, f64, f64) {
+    let left = t.x + NO_WRAP
+    let right = t.x - NO_WRAP
+    let bottom = t.y
+    let empty = (t.x, t.y, t.font_size / 2.0, t.font_size)
+    for line in layout_text(t, faces) {
+        empty = (line.x, t.y, t.font_size / 2.0, line.y + line.h - t.y)
+        if !line.marker.is_empty() { left = t.x; right = std.f64.max(right, line.x); bottom = line.y + line.h }
+        for piece in line.pieces {
+            left = std.f64.min(left, piece.x)
+            right = std.f64.max(right, piece.x + piece.w)
+            bottom = std.f64.max(bottom, line.base + t.paragraphs[line.para].runs[piece.run].size * LETTER_FOOT)
+        }
+    }
+    if left > right { empty } else { (left, t.y, right - left, bottom - t.y) }
+}
+
+/// How and where a drawing goes on the page. `canvas` draws letters as shapes, for the preview.
+pub struct Pen {
+    pub m: Matrix
+    pub page_h: f64
+    pub opacity: f64
+    pub canvas: bool
+}
+
+/// Draws a piece of text that stands on `base`. `x` is its left end, its middle or its right end, as `side` says.
+pub fn emit_text(mut dl: DisplayList, text: str, font: Font, size: f64, color: Color, italic: bool, x: f64, side: Align, base: f64, pen: Pen, faces: Vec<Face>) {
+    emit_spaced(mut dl, text, font, size, Extra {}, color, italic, x, side, base, pen, faces)
+}
+
+/// How much wider the strokes of a letter get when a font has no bold one, in font sizes.
+priv const THICK: f64 = 0.04
+
+priv fn emit_spaced(mut dl: DisplayList, text: str, font: Font, size: f64, extra: Extra, color: Color, italic: bool, x: f64, side: Align, base: f64, pen: Pen, faces: Vec<Face>) {
+    if text.is_empty() { return }
+    let glyphs: Vec<ShapedGlyph> = if font.face == 0 { [] } else { spaced_glyphs(faces[font.face - 1].font, text, size, extra) }
+    let w = if font.face == 0 { spaced_width(text, font, size, extra, faces) } else { shape_width(glyphs) }
+    let start = match side { .Left => x, .Center => x - w / 2.0, .Right => x - w }
+    let lean = if !italic { 0.0 } else if font.face == 0 { 0.25 } else { 0.2 }
+    // From the letters (y up, start of the text at 0,0) to the page (y down).
+    let m = pen.m.mul(Matrix { a: 1.0, b: 0.0, c: lean, d: -1.0, e: start, f: base })
+    let radius = if font.thick { size * THICK / 2.0 * std.f64.sqrt(std.f64.abs(m.a * m.d - m.b * m.c)) } else { 0.0 }
+    if font.face == 0 {
+        let signs = encode_winansi(text)
+        let op = Op.blank(.Text)
+        let look = Op { h: size, color, font: font.id, font_size: size, radius, opacity: pen.opacity, m0: m.a, m1: 0.0 - m.b, m2: m.c, m3: -m.d, extra, ..op }
+        if !pen.canvas || extra.is_none() { dl.ops.push(Op { x: m.e, y: pen.page_h - m.f, w, text: signs, ..look }); return }
+        // A canvas has no extra room in a text, so it gets each letter, or each word, alone.
+        let from: u64 = 0
+        let left = 0.0
+        for i in 0..signs.len() {
+            if extra.letter == 0.0 && signs[i] != ' ' && i + 1 < signs.len() { continue }
+            let wide = 0.0
+            for sign in signs[from..=i] { wide += winansi_width(font.id, sign).to_f64() * size / 1000.0 + extra.after(sign) }
+            let (x, y) = m.apply(left, 0.0)
+            dl.ops.push(Op { x, y: pen.page_h - y, w: wide, text: signs[from..=i].to_vec(), ..look.clone() })
+            left += wide
+            from = i + 1
+        }
+        return
+    }
+    let face = faces[font.face - 1].font
+    if !pen.canvas {
+        let op = Op.blank(.Glyph)
+        dl.ops.push(Op { x: m.e, y: pen.page_h - m.f, w, h: size, color, font_size: size, radius, face: font.face, glyphs, text: std.bytes.of_str(text), opacity: pen.opacity, m0: m.a, m1: 0.0 - m.b, m2: m.c, m3: -m.d, ..op })
+        return
+    }
+    let path: Vec<PathCmd> = []
+    let at = 0.0
+    for g in glyphs {
+        for cmd in move glyph_path(face, g.gid, at + g.x_off, g.y_off, size) { path.push(cmd) }
+        at += g.advance
+    }
+    if path.is_empty() { return }
+    // The place and the words are for marking a line on the screen.
+    let op = Op.blank(.FillPath)
+    dl.ops.push(Op { path: transform_path(path, m, pen.page_h), x: m.e, y: pen.page_h - m.f, w, h: size, font_size: size, radius, text: std.bytes.of_str(text), color, opacity: pen.opacity, ..op })
+}
+
+priv fn chip_color(kind: str) -> Color {
+    if kind == "tag" { Color.rgb(254, 243, 199) } else if kind == "field" { Color.rgb(220, 252, 231) } else { Color.rgb(219, 234, 254) }
+}
+
+priv fn push_link(mut dl: DisplayList, uri: str, x: f64, y: f64, w: f64, h: f64, pen: Pen) {
+    if uri.is_empty() { return }
+    let (ax, ay) = pen.m.apply(x, y)
+    let (bx, by) = pen.m.apply(x + w, y)
+    let (cx, cy) = pen.m.apply(x, y + h)
+    let (dx, dy) = pen.m.apply(x + w, y + h)
+    let left = std.f64.min(std.f64.min(ax, bx), std.f64.min(cx, dx))
+    let right = std.f64.max(std.f64.max(ax, bx), std.f64.max(cx, dx))
+    let top = std.f64.min(std.f64.min(ay, by), std.f64.min(cy, dy))
+    let bottom = std.f64.max(std.f64.max(ay, by), std.f64.max(cy, dy))
+    dl.links.push(LinkAnnot { page: dl.pages.len(), x: left, y: pen.page_h - bottom, w: right - left, h: bottom - top, uri: uri.clone() })
+}
+
+/// A colour behind the words of a line, as high as their letters. Neighbours of one colour are one area, so no gap shows between them.
+priv fn emit_highlight(mut dl: DisplayList, line: TextLine, runs: Vec<TextRun>, pen: Pen, faces: Vec<Face>) {
+    let i: u64 = 0
+    while i < line.pieces.len() {
+        let first = line.pieces[i]
+        let paint = runs[first.run].highlight
+        let right = first.x
+        let rise = 0.0
+        let fall = 0.0
+        while i < line.pieces.len() && runs[line.pieces[i].run].highlight == paint {
+            let run = runs[line.pieces[i].run]
+            right = line.pieces[i].x + line.pieces[i].w
+            rise = std.f64.max(rise, font_rise(run.font, run.size, faces))
+            fall = std.f64.max(fall, font_fall(run.font, run.size, faces))
+            i += 1
+        }
+        let .Some(color) = paint else { continue }
+        let area = rect_path(first.x, line.base - rise, right - first.x, rise + fall)
+        emit_painted_path(mut dl, transform_path(area, pen.m, pen.page_h), .Solid(color), Stroke.none(), .Nonzero, pen.opacity, pen.opacity, pen.m, pen.page_h)
+    }
+}
+
+/// A line under or through a piece of text.
+priv fn emit_word_line(mut dl: DisplayList, piece: Piece, y: f64, size: f64, color: Color, pen: Pen) {
+    let stroke = Stroke { paint: .Solid(color), width: std.f64.max(0.6, size / 14.0), dash: [], dash_offset: 0.0, cap: .Butt, join: .Miter }
+    emit_painted_path(mut dl, transform_path([.Move(piece.x, y), .Line(piece.x + piece.w, y)], pen.m, pen.page_h), .None, stroke, .Nonzero, pen.opacity, pen.opacity, pen.m, pen.page_h)
+}
+
+pub fn emit_text_el(mut dl: DisplayList, t: TextEl, pen: Pen, faces: Vec<Face>) {
+    let lines = layout_text(t, faces)
+    // Behind all words, so that no line covers the letters of the one above it.
+    for line in lines { emit_highlight(mut dl, line, t.paragraphs[line.para].runs, pen, faces) }
+    for line in lines {
+        let runs = t.paragraphs[line.para].runs
+        if !line.marker.is_empty() && !runs.is_empty() {
+            emit_text(mut dl, line.marker, runs[0].font, runs[0].size, t.color, false, t.x, .Left, line.base, pen, faces)
+        }
+        for piece in line.pieces {
+            let run = runs[piece.run]
+            let (size, base) = run.stand(line.base)
+            let x = piece.x
+            if !run.mention.is_empty() {
+                let h = size * 1.2
+                let chip = round_rect_path(piece.x, base - size * 0.96, piece.w, h, h / 2.0, h / 2.0, h / 2.0, h / 2.0)
+                emit_painted_path(mut dl, transform_path(chip, pen.m, pen.page_h), .Solid(chip_color(run.mention)), Stroke.none(), .Nonzero, pen.opacity, pen.opacity, pen.m, pen.page_h)
+                if piece.from == 0 { x += size * CHIP_PAD }
+            }
+            emit_spaced(mut dl, run.text[piece.from..piece.to], run.font, size, Extra { letter: run.spacing }, run.color, run.italic, x, .Left, base, pen, faces)
+            if run.underline { emit_word_line(mut dl, piece, base + size * 0.12, size, run.color, pen) }
+            if run.strike { emit_word_line(mut dl, piece, base - x_height(run.font, size, faces) / 2.0, size, run.color, pen) }
+            push_link(mut dl, run.link, piece.x, line.y, piece.w, line.h, pen)
+        }
+    }
+}

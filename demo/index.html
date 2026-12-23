@@ -1,13 +1,21 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="bm">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-    <title>Page editor</title>
-    <meta name="color-scheme" content="light" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <title>Bloodmark</title>
+    <meta name="description" content="A template and data go in, a correct PDF comes out. For any document, made by people or by AI agents." />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#e6e8ea" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#343638" />
+    <link rel="icon" href="./mark.svg" type="image/svg+xml" />
+    <link rel="alternate" type="text/markdown" title="Guide for AI agents" href="./llms.txt" />
+    <script>
+      const theme = localStorage.getItem("bloodmark:theme");
+      if (theme) document.documentElement.dataset.theme = theme;
+    </script>
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module" src="/src/playground/main.tsx"></script>
   </body>
 </html>

@@ -1,0 +1,36 @@
+namespace bloodmark
+
+test "pdf writer emits a valid header and eof" {
+    let json = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"rect\",\"x\":36,\"y\":36,\"w\":100,\"h\":40,\"fill\":\"#1a365d\"},{\"type\":\"text\",\"x\":40,\"y\":48,\"text\":\"Invoice\",\"font\":\"Helvetica-Bold\",\"font_size\":14,\"color\":\"#ffffff\"}]}]}"
+    let pdf = pdf_of(json)
+    assert pdf.len() > 100
+    assert pdf[0] == '%' && pdf[1] == 'P' && pdf[2] == 'D' && pdf[3] == 'F'
+    // %%EOF near the end
+    let n = pdf.len()
+    assert n > 6
+    assert pdf[n - 6] == '%' && pdf[n - 5] == '%' && pdf[n - 4] == 'E' && pdf[n - 3] == 'O' && pdf[n - 2] == 'F'
+}
+
+test "two renders of the same json are identical" {
+    let json = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"ellipse\",\"x\":50,\"y\":50,\"w\":40,\"h\":40,\"fill\":\"#e53e3e\"}]}]}"
+    let a = pdf_of(json)
+    let b = pdf_of(json)
+    assert a.len() > 100
+    assert a.len() == b.len()
+    let same = true
+    for i in 0..a.len() {
+        if a[i] != b[i] { same = false; break }
+    }
+    assert same
+}
+
+test "a font without bold letters prints them thicker, and only them" {
+    let words = r##"{"type":"text","x":40,"y":40,"font":"Courier","font_size":10,"transform":{"scale":2},"paragraphs":[{"runs":[{"text":"thick","bold":true},{"text":"thin"}]}]},{"type":"line","x1":0,"y1":9,"x2":9,"y2":9}"##
+    let pdf = std.text.from_utf8_lossy(pdf_of(page_of(words)))
+    // The pen is 0.04 of the size, here 10 times 2. "Q" takes it back before the next word and the line.
+    assert pdf.contains("q\n0 0 0 RG\n0.8 w\n1 j\n2 Tr\nBT\n")
+    assert pdf.split("2 Tr").len() == 2 && pdf.contains("(thick) Tj\nET\nQ\nBT\n")
+    // A word is as wide as before. The bold Helvetica is a font of its own.
+    assert box_in(page_of(words.replace("scale\":2", "scale\":1").replace("\"x\"", "\"id\":\"t\",\"x\"")), "t").2 == 54.0
+    assert !std.text.from_utf8_lossy(pdf_of(page_of(words.replace("Courier", "Helvetica")))).contains(" Tr")
+}

@@ -1,0 +1,29 @@
+/* The engine prints the words that people type. In front of them stands a field with the same letters in the same places, and nobody sees those. */
+.ed-print { position: absolute; pointer-events: none; }
+.ed-type {
+  position: absolute; min-width: 1px; color: transparent; color-scheme: light; font-synthesis: none; text-rendering: geometricPrecision; transform-origin: 0 0;
+  user-select: text; cursor: text; touch-action: manipulation;
+}
+.ed-field { position: relative; min-height: 1em; caret-color: var(--blue); }
+.ed-field:focus { outline: none; }
+.ed-field::selection, .ed-field *::selection { background: transparent; }
+.ed-chosen { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; fill: color-mix(in oklab, var(--blue), transparent 72%); }
+/* There is no room for words beside the padding, so a line ends behind every row. A click beside the words still lands in their line. */
+.ed-field > div { box-sizing: border-box; width: 100%; padding-right: 100%; line-height: 0; white-space: pre-wrap; }
+.ed-row { white-space: pre; }
+.ed-row::before { content: ""; display: inline-block; height: var(--high); vertical-align: var(--fall); }
+.ed-row > .ed-ends { white-space: pre-wrap; }
+.ed-field[data-empty] .ed-row::after { content: var(--empty); position: absolute; color: var(--words); opacity: 0.4; line-height: normal; pointer-events: none; }
+.ed-type[data-align="center"] .ed-row::after { translate: -50%; }
+.ed-type[data-align="right"] .ed-row::after { translate: -100%; }
+.ed-mentions [aria-selected="true"] { background: var(--hover); }
+
+/* The look of the words, at the words */
+.ed-format {
+  position: absolute; z-index: 1; left: 0; top: 0; display: flex; align-items: center; height: calc(var(--h-s) + 8px); padding: 0 4px; border-radius: 10px;
+  background: var(--float); box-shadow: var(--lift); cursor: default; user-select: none; transition: opacity 120ms ease;
+}
+@starting-style { .ed-format { opacity: 0; } }
+.ed-format > .bm-format { margin: 0; }
+.ed-format > .bm-format[data-asks] { width: 300px; }
+.ed-format .ed-swatch { margin: 0 6px; }

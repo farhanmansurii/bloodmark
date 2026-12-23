@@ -1,0 +1,148 @@
+namespace bloodmark
+
+@derive(Copy)
+pub struct ImageRes {
+    pub hash: u64
+    pub w: u32
+    pub h: u32
+    pub jpeg: bool
+    pub has_alpha: bool
+}
+
+pub struct ImageStore {
+    pub items: Vec<ImageRes>
+    pub encoded: Vec<Vec<u8>>
+    pub rgba: Vec<Vec<u8>>
+    pub hashes: Vec<u64>
+}
+
+pub fn ImageStore.new() -> ImageStore {
+    ImageStore { items: [], encoded: [], rgba: [], hashes: [] }
+}
+
+pub fn ImageStore.find(store: ImageStore, hash: u64) -> Option<u64> {
+    for i in 0..store.hashes.len() {
+        if store.hashes[i] == hash { return .Some(i) }
+    }
+    .None
+}
+
+@derive(Copy)
+pub enum OpKind {
+    FillRect
+    StrokeRect
+    FillRoundRect
+    StrokeRoundRect
+    FillEllipse
+    StrokeEllipse
+    Line
+    Image
+    Text
+    Save
+    Restore
+    Clip
+    FillPath
+    StrokePath
+    Glyph
+}
+
+pub struct LinkAnnot {
+    pub page: u64
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+    pub uri: str
+}
+
+pub struct Op {
+    pub kind: OpKind
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+    pub x2: f64
+    pub y2: f64
+    /// Of a round corner. For letters: how far they grow on every side, when the font has no bold ones.
+    pub radius: f64
+    pub stroke_width: f64
+    pub color: Color
+    pub font: FontId
+    pub font_size: f64
+    pub image: u64
+    pub text: Vec<u8>
+    pub path: Vec<PathCmd>
+    pub rule: FillRule
+    pub opacity: f64
+    pub grad: u64
+    pub dash: Vec<f64>
+    pub dash_offset: f64
+    pub cap: LineCap
+    pub join: LineJoin
+    pub m0: f64
+    pub m1: f64
+    pub m2: f64
+    pub m3: f64
+    pub m4: f64
+    pub m5: f64
+    pub face: u64
+    pub glyphs: Vec<ShapedGlyph>
+    /// More room after every letter and at every space, for a text in a built-in font. The glyphs of a font file have it in their width.
+    pub extra: Extra
+}
+
+pub fn Op.blank(kind: OpKind) -> Op {
+    Op {
+        kind,
+        x: 0.0, y: 0.0, w: 0.0, h: 0.0, x2: 0.0, y2: 0.0,
+        radius: 0.0, stroke_width: 1.0,
+        color: Color.black(),
+        font: .Helvetica,
+        font_size: 12.0,
+        image: 0,
+        text: [],
+        path: [],
+        rule: .Nonzero,
+        opacity: 1.0,
+        grad: 0,
+        dash: [],
+        dash_offset: 0.0,
+        cap: .Butt,
+        join: .Miter,
+        m0: 1.0, m1: 0.0, m2: 0.0, m3: 1.0, m4: 0.0, m5: 0.0,
+        face: 0,
+        glyphs: [],
+        extra: Extra {},
+    }
+}
+
+pub struct GradRes {
+    pub radial: bool
+    pub x1: f64
+    pub y1: f64
+    pub x2: f64
+    pub y2: f64
+    pub r: f64
+    pub stops: Vec<GradStop>
+}
+
+@derive(Copy)
+pub struct PageSpan {
+    pub width: f64
+    pub height: f64
+    pub op_start: u64
+    pub op_count: u64
+}
+
+pub struct DisplayList {
+    pub pages: Vec<PageSpan>
+    pub ops: Vec<Op>
+    pub images: ImageStore
+    pub grads: Vec<GradRes>
+    pub cache: ImageCache
+    pub links: Vec<LinkAnnot>
+}
+
+pub fn DisplayList.new() -> DisplayList {
+    DisplayList { pages: [], ops: [], images: ImageStore.new(), grads: [], cache: ImageCache.new(), links: [] }
+}

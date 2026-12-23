@@ -1,0 +1,9 @@
+{
+  "line": "Island ferry",
+  "passengers": "one adult and a bicycle",
+  "number": "0417",
+  "date": "Saturday 5 June 2027",
+  "from": { "place": "Harbour", "note": "Pier 4", "time": "09.40" },
+  "to": { "place": "Lighthouse", "note": "45 minutes", "time": "10.25" },
+  "minutes": 45
+}

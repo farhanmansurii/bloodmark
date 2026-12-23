@@ -1,0 +1,38 @@
+/* On a wide screen the panel and what floats over the pages are parts of the desk. */
+.pg-sheet { display: contents; }
+
+@media (max-width: 759.98px) {
+  .pg {
+    grid-template: calc(52px + env(safe-area-inset-top, 0px)) minmax(0, 1fr) / minmax(0, 1fr);
+    grid-template-areas: "bar" "stage";
+  }
+  /* Every target is large enough for a thumb. */
+  @media (pointer: coarse) { .pg { --h-s: var(--h); } }
+  .pg-bar { z-index: 3; margin: 0; padding: env(safe-area-inset-top, 0px) 6px 0 14px; background: var(--desk); display: flex; }
+  .pg-acts { margin-left: auto; }
+  .pg .bm-split { display: none; }
+
+  .pg-sheet {
+    position: absolute; inset: auto 0 0; z-index: 2; display: flex; flex-direction: column;
+    border-radius: var(--r-l) var(--r-l) 0 0; background: var(--sheet); box-shadow: var(--lift);
+  }
+  /* The sheet may swing a little past its highest stop. This closes the gap under it. */
+  .pg-sheet::after { content: ""; position: absolute; inset: 100% 0 auto; height: 120px; background: var(--sheet); }
+  .pg-panel { flex: 1; margin: 0; border-radius: 0; background: none; box-shadow: none; --side: 16px; }
+  .pg-view { overflow: hidden; }
+  /* A field stays clear of the column names, which take two lines here, and shows the name of its row. */
+  .pg-form { scroll-padding-top: 92px; }
+
+  .pg-handle { position: relative; z-index: 3; flex: none; width: 100%; height: 20px; padding: 0; border: 0; background: none; touch-action: none; }
+  .pg-handle::before { content: ""; display: block; width: 36px; height: 4px; margin: 0 auto; border-radius: 2px; background: var(--ink-3); }
+  .pg-handle::after { content: ""; position: absolute; inset: -16px calc(50% - 60px) -6px; }
+  .pg-handle:focus-visible { outline: none; }
+  .pg-handle:focus-visible::before { outline: 2px solid var(--blue); outline-offset: 3px; }
+
+  /* The edges move the sheet. While it moves they lie over the list. */
+  .pg-head { min-height: 42px; padding: 0 6px 0 16px; background: var(--sheet); touch-action: none; }
+  .pg-status, .pg-problems, .pg-code-foot { background: var(--sheet); }
+  .pg-status { flex: none; min-height: calc(var(--h) + env(safe-area-inset-bottom, 0px)); padding-bottom: env(safe-area-inset-bottom, 0px); touch-action: none; }
+  /* With the keyboard open, the fields get all the room. */
+  .pg[data-typing] :is(.pg-head, .pg-status, .pg-problems), .pg-sheet[data-shut] .pg-problems { display: none; }
+}

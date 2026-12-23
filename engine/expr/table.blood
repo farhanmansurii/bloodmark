@@ -1,0 +1,225 @@
+namespace expr
+
+pub struct Column { pub key: str, pub label: str, pub formula: Option<str>, pub format: Option<str> }
+pub struct Footer { pub key: str = "", pub label: str, pub formula: str, pub format: Option<str> = .None }
+pub struct Table { pub columns: Vec<Column>, pub footers: Vec<Footer> }
+pub struct Cell { pub value: Value, pub formatted: Option<str> }
+/// `names` are the names a formula can use for this footer.
+pub struct FooterValue { pub label: str, pub names: Vec<str>, pub value: Value, pub formatted: Option<str> }
+/// `names` are the names a formula can use for each column.
+pub struct TableResult { pub rows: Vec<Vec<Cell>> = [], pub footers: Vec<FooterValue> = [], pub names: Vec<Vec<str>> = [] }
+
+@derive(Copy, Eq)
+pub enum Part { Value, Field, Format, Row }
+/// Something a table could not work out. `index` is the column or the footer.
+/// `row` is the first row with this problem and `rows` counts them; a footer has no row.
+pub struct TableProblem { pub part: Part, pub footer: bool, pub index: u64, pub row: Option<u64>, pub rows: u64, pub error: ExprError }
+
+/// A name in a formula, and the column or footer it means, if any.
+struct Use { name: str, entry: Option<u64> }
+/// One column or footer. `values` has one value per row (one in all for a footer), `.None` where it could not be worked out.
+struct Entry { footer: bool, index: u64, key: str, label: str, names: Vec<str>, form: Option<Expr>, uses: Vec<Use>, broken: bool, values: Vec<Option<Value>> }
+
+fn first_word(label: str) -> str {
+    if label.is_empty() || !alpha(label.byte(0)) { return "" }
+    let end: u64 = 1
+    while end < label.len() && (alpha(label.byte(end)) || digit(label.byte(end))) { end += 1 }
+    label[0..end].clone()
+}
+
+/// Gives each entry its names: key and label, then the first word of the label when nothing else has it.
+/// Returns the names that more than one entry wants; nobody gets those.
+fn give_names(mut entries: Vec<Entry>) -> Vec<str> {
+    let shared: Vec<str> = []
+    for round in 0..2 {
+        let wanted: Vec<Vec<str>> = []
+        for e in entries {
+            let list: Vec<str> = []
+            if round == 0 {
+                if !e.key.is_empty() { list.push(e.key.clone()) }
+                if !e.label.is_empty() && e.label != e.key { list.push(e.label.clone()) }
+            } else {
+                let word = first_word(e.label)
+                let taken = word.is_empty() || shared.contains(word)
+                for other in entries { if other.names.contains(word) { taken = true } }
+                if !taken { list.push(word) }
+            }
+            wanted.push(list)
+        }
+        for i in 0..wanted.len() {
+            for name in wanted[i] {
+                let count: u64 = 0
+                for other in wanted { if other.contains(name) { count += 1 } }
+                if count == 1 { entries[i].names.push(name.clone()) } else if !shared.contains(name) { shared.push(name.clone()) }
+            }
+        }
+    }
+    shared
+}
+
+fn report(mut problems: Vec<TableProblem>, part: Part, e: Entry, row: Option<u64>, error: ExprError) {
+    for i in 0..problems.len() {
+        let p = problems[i]
+        if p.part == part && p.footer == e.footer && p.index == e.index && p.error.position == error.position { problems[i].rows += 1; return }
+    }
+    problems.push(TableProblem { part, footer: e.footer, index: e.index, row, rows: 1, error: error.clone() })
+}
+
+/// The order in which the entries can be worked out. Entries that need each other are left out and reported.
+fn make_order(entries: Vec<Entry>, mut problems: Vec<TableProblem>) -> Vec<u64> {
+    let order: Vec<u64> = []
+    let progress = true
+    while progress {
+        progress = false
+        for i in 0..entries.len() {
+            if order.contains(i) { continue }
+            let ready = true
+            for u in entries[i].uses { if u.entry is .Some(j) && !order.contains(j) { ready = false } }
+            if ready { order.push(i); progress = true }
+        }
+    }
+    for i in 0..entries.len() {
+        if order.contains(i) { continue }
+        report(mut problems, .Value, entries[i], .None, ExprError { message: "\"${entries[i].label}\" is in a cycle, it needs its own result", position: 0 })
+        break
+    }
+    order
+}
+
+/// Every name this formula could have used, for the message about one that does not exist.
+fn known_names(entries: Vec<Entry>, row: std.json.Value, ctx: Context) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in entries { for name in e.names { if first_word(name) == name && !out.contains(name) { out.push(name.clone()) } } }
+    for name in field_names(row) { if !out.contains(name) { out.push(name.clone()) } }
+    for name in ctx.names() { if !out.contains(name) { out.push(name.clone()) } }
+    out
+}
+
+/// Gives the formula of entry `i` its values. A name means a column or footer first, then a field of the row, then the data around the table.
+/// `index` is the number of the row from 0, when the row has no such field.
+/// False when something it needs could not be worked out; that has its own problem already.
+fn bind_uses(entries: Vec<Entry>, i: u64, row: std.json.Value, at: u64, mut ctx: Context) -> bool fails { ExprError } {
+    for u in entries[i].uses {
+        if u.entry is .Some(j) {
+            let e = entries[j]
+            if entries[i].footer && !e.footer {
+                let list: Vec<Value> = []
+                for v in e.values { if v is .Some(x) { list.push(x.clone()) } else { return false } }
+                ctx.bind(u.name, Value.Array(list))?
+            } else {
+                let k = if e.footer { 0 } else { at }
+                if k < e.values.len() && e.values[k] is .Some(x) { ctx.bind(u.name, x)? } else { return false }
+            }
+        } else if row.get_view(u.name) is .Some(field) { ctx.bind(u.name, from_json(field)?)? }
+        else if u.name == "index" && !entries[i].footer { ctx.bind(u.name, .Number(at.to_i64() * SCALE))? }
+    }
+    true
+}
+
+fn run_formula(entries: Vec<Entry>, i: u64, row: std.json.Value, at: u64, mut ctx: Context) -> Option<Value> fails { ExprError } {
+    let .Some(form) = entries[i].form else { return .None }
+    if !bind_uses(entries, i, row, at, mut ctx)? { return .None }
+    .Some(evaluate(form, ctx)?)
+}
+fn work_out(entries: Vec<Entry>, i: u64, row: std.json.Value, at: u64, mut ctx: Context) -> Option<Value> fails { ExprError } {
+    let mark = ctx.mark()
+    let value = run_formula(entries, i, row, at, mut ctx) catch { err => {
+        ctx.reset(mark)
+        if err.missing && err.owner.is_empty() { err.known = known_names(entries, row, ctx) }
+        fail err
+    } }
+    ctx.reset(mark)
+    value
+}
+
+fn format_value(value: Option<Value>, format: Option<str>) -> Cell fails { ExprError } {
+    let .Some(v) = value else { return Cell { value: Value.Null, formatted: .None } }
+    if v is .Null || format is .None { return Cell { value: v.clone(), formatted: .None } }
+    let args: Vec<Value> = [v.clone()]
+    let budget: u64 = MAX_OPS
+    let text = call(format ?? "", args, 0, mut budget)?
+    Cell { value: v.clone(), formatted: .Some(text.display()) }
+}
+
+/// Works out every cell and footer. What goes wrong is added to `problems`, once for each place in a formula, and the rest goes on.
+/// `ctx` is the data around the table.
+pub fn compute_table(table: Table, rows: Vec<std.json.Value>, mut ctx: Context, mut problems: Vec<TableProblem>) -> TableResult {
+    let entries: Vec<Entry> = []
+    let formulas: Vec<Option<str>> = []
+    for i in 0..table.columns.len() {
+        let c = table.columns[i]
+        entries.push(Entry { footer: false, index: i, key: c.key.clone(), label: c.label.clone(), names: [], form: .None, uses: [], broken: false, values: [] })
+        formulas.push(c.formula.clone())
+    }
+    for i in 0..table.footers.len() {
+        let f = table.footers[i]
+        entries.push(Entry { footer: true, index: i, key: f.key.clone(), label: f.label.clone(), names: [], form: .None, uses: [], broken: false, values: [] })
+        formulas.push(.Some(f.formula.clone()))
+    }
+    let shared = give_names(mut entries)
+    for i in 0..entries.len() {
+        let .Some(src) = formulas[i] else { continue }
+        let form = parse(src) catch { err => { entries[i].broken = true; report(mut problems, .Value, entries[i], .None, err); continue } }
+        for node in form.nodes {
+            let .Name { name, pos } = node else { continue }
+            let seen = false
+            for u in entries[i].uses { if u.name == name { seen = true } }
+            if seen { continue }
+            if shared.contains(name) {
+                entries[i].broken = true
+                report(mut problems, .Value, entries[i], .None, ExprError { message: "\"$name\" is ambiguous, more than one column or footer has this name", position: pos })
+            }
+            let owner: Option<u64> = .None
+            for j in 0..entries.len() { if j != i && entries[j].names.contains(name) { owner = .Some(j) } }
+            entries[i].uses.push(Use { name: name.clone(), entry: owner })
+        }
+        entries[i].form = .Some(form)
+    }
+    let none = std.json.Value.Null
+    let usable: Vec<bool> = []
+    for r in 0..rows.len() {
+        let good = rows[r] is .Object { .. }
+        usable.push(good)
+        if !good && entries.len() > 0 { report(mut problems, .Row, entries[0], .Some(r), ExprError { message: "a row must be a group of fields in { }", position: 0 }) }
+    }
+    for i in make_order(entries, mut problems) {
+        let values: Vec<Option<Value>> = []
+        if entries[i].footer {
+            values.push(if entries[i].broken { .None } else { work_out(entries, i, none, 0, mut ctx) catch { err => { report(mut problems, .Value, entries[i], .None, err); Option.None } } })
+        } else {
+            let key = if entries[i].key.is_empty() { entries[i].label.clone() } else { entries[i].key.clone() }
+            for r in 0..rows.len() {
+                if entries[i].broken || !usable[r] { values.push(.None); continue }
+                if entries[i].form is .Some(_) {
+                    values.push(work_out(entries, i, rows[r], r, mut ctx) catch { err => { report(mut problems, .Value, entries[i], .Some(r), err); Option.None } })
+                } else if rows[r].get_view(key) is .Some(field) {
+                    values.push(try { Option.Some(from_json(field)?) } catch { err => { report(mut problems, .Field, entries[i], .Some(r), err); Option.None } })
+                } else {
+                    report(mut problems, .Field, entries[i], .Some(r), ExprError { message: "there is no \"$key\"", position: 0, missing: true, name: key.clone(), known: field_names(rows[r]) })
+                    values.push(.None)
+                }
+            }
+        }
+        entries[i].values = values
+    }
+    let blank: Option<Value> = .None
+    let out_rows: Vec<Vec<Cell>> = []
+    for r in 0..rows.len() {
+        let cells: Vec<Cell> = []
+        for i in 0..table.columns.len() {
+            let value = if r < entries[i].values.len() { entries[i].values[r].clone() } else { blank.clone() }
+            cells.push(format_value(value, table.columns[i].format) catch { err => { report(mut problems, .Format, entries[i], .Some(r), err); Cell { value: Value.Null, formatted: .None } } })
+        }
+        out_rows.push(cells)
+    }
+    let out_footers: Vec<FooterValue> = []
+    for f in 0..table.footers.len() {
+        let e = entries[table.columns.len() + f]
+        let value = if e.values.len() > 0 { e.values[0].clone() } else { blank.clone() }
+        let cell = format_value(value, table.footers[f].format) catch { err => { report(mut problems, .Format, e, .None, err); Cell { value: Value.Null, formatted: .None } } }
+        out_footers.push(FooterValue { label: e.label.clone(), names: e.names.clone(), value: cell.value, formatted: cell.formatted })
+    }
+    let names: Vec<Vec<str>> = []
+    for i in 0..table.columns.len() { names.push(entries[i].names.clone()) }
+    TableResult { rows: out_rows, footers: out_footers, names }
+}

@@ -1,0 +1,132 @@
+namespace bloodmark
+
+/// The glyphs of a font that the page uses, each with the text it stands for.
+struct UsedGlyph { gid: u32, text: str }
+
+/// The part of the text that a glyph stands for: up to the next glyph, so that a ligature keeps all its letters.
+priv fn glyph_text(op: Op, i: u64) -> str {
+    let from = op.glyphs[i].cluster.to_u64()
+    let to = op.text.len()
+    for g in op.glyphs { if g.cluster.to_u64() > from { to = std.num.min(to, g.cluster.to_u64()) } }
+    std.text.from_utf8_lossy(op.text[from..to])
+}
+
+priv fn used_glyphs(ops: Vec<Op>, face: u64, count: u32) -> Vec<UsedGlyph> {
+    let out: Vec<UsedGlyph> = []
+    let seen: Vec<bool> = Vec.filled(count.to_u64(), false)
+    for op in ops {
+        if !(op.kind is .Glyph) || op.face != face { continue }
+        for i in 0..op.glyphs.len() {
+            let gid = op.glyphs[i].gid
+            if gid >= count || seen[gid.to_u64()] { continue }
+            seen[gid.to_u64()] = true
+            out.push(UsedGlyph { gid, text: glyph_text(op, i) })
+        }
+    }
+    out
+}
+
+priv fn push_pdf_literal(mut out: std.bytes.Bytes, s: str) {
+    out.push_byte('(')
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '(' || b == ')' || b == '\\' { out.push_byte('\\') }
+        out.push_byte(b)
+    }
+    out.push_byte(')')
+}
+
+/// A character as UTF-16, the way a PDF wants it.
+priv fn push_hex_char(mut out: std.bytes.Bytes, c: u32) {
+    if c < 0x10000 { push_hex_u16(mut out, c); return }
+    push_hex_u16(mut out, 0xD800 + ((c - 0x10000) >> 10))
+    push_hex_u16(mut out, 0xDC00 + ((c - 0x10000) & 0x3FF))
+}
+
+priv fn to_unicode_cmap(used: Vec<UsedGlyph>) -> Vec<u8> {
+    let body = std.bytes.Bytes.new()
+    body.push_str("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n")
+    body.push_str("/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n")
+    body.push_str("/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n")
+    body.push_str("1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n")
+    // The format allows 100 entries in one block.
+    for part in 0..(used.len() + 99) / 100 {
+        let start = part * 100
+        let end = std.num.min(start + 100, used.len())
+        body.push_u64(end - start)
+        body.push_str(" beginbfchar\n")
+        for i in start..end {
+            body.push_byte('<')
+            push_hex_u16(mut body, used[i].gid)
+            body.push_str("> <")
+            for c in used[i].text.chars() { push_hex_char(mut body, c) }
+            body.push_str(">\n")
+        }
+        body.push_str("endbfchar\n")
+    }
+    body.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n")
+    body.into_vec()
+}
+
+priv fn write_stream_obj(mut out: std.bytes.Bytes, mut offs: ObjOff, id: u64, data: [u8]) {
+    begin_obj(mut out, mut offs, id)
+    out.push_str("<< /Length ")
+    out.push_u64(data.len())
+    out.push_str(" >>\nstream\n")
+    out.push_bytes(data)
+    out.push_str("\nendstream\nendobj\n")
+}
+
+/// A font name that a PDF can hold: no spaces or other signs.
+priv fn pdf_font_name(name: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(name) { if (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || b == '-' { out.push_byte(b) } }
+    if out.is_empty() { "Font" } else { out }
+}
+
+priv fn write_custom_font(mut out: std.bytes.Bytes, mut offs: ObjOff, base: u64, face: Face, ops: Vec<Op>, face_id: u64) {
+    let font = face.font
+    let name = pdf_font_name(face.name)
+    let used = used_glyphs(ops, face_id, font.glyph_count)
+    let gids: Vec<u32> = []
+    for u in used { gids.push(u.gid) }
+    let subset = subset_ttf(font, gids)
+    // Type0
+    begin_obj(mut out, mut offs, base)
+    out.push_str("<< /Type /Font /Subtype /Type0 /BaseFont /")
+    out.push_str(name)
+    out.push_str(" /Encoding /Identity-H /DescendantFonts [")
+    out.push_u64(base + 1)
+    out.push_str(" 0 R] /ToUnicode ")
+    out.push_u64(base + 4)
+    out.push_str(" 0 R >>\nendobj\n")
+    // CIDFont
+    begin_obj(mut out, mut offs, base + 1)
+    out.push_str("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /")
+    out.push_str(name)
+    out.push_str(" /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ")
+    out.push_u64(base + 2)
+    out.push_str(" 0 R /CIDToGIDMap /Identity /DW 1000 /W [0 [")
+    for gid in 0..font.glyph_count {
+        if gid > 0 { out.push_byte(' ') }
+        let adv = glyph_advance_units(font, gid)
+        let w = (adv.to_u64() * 1000) / font.units.to_u64()
+        out.push_u64(w)
+    }
+    out.push_str("]] >>\nendobj\n")
+    // Descriptor
+    begin_obj(mut out, mut offs, base + 2)
+    out.push_str("<< /Type /FontDescriptor /FontName /")
+    out.push_str(name)
+    out.push_str(" /Flags 32 /FontBBox [-200 -200 1200 1000] /ItalicAngle 0 /Ascent ")
+    let ascent = (font.ascent.to_i64() * 1000) / font.units.to_i64()
+    out.push_i64(ascent)
+    out.push_str(" /Descent ")
+    let descent = (font.descent.to_i64() * 1000) / font.units.to_i64()
+    out.push_i64(descent)
+    out.push_str(" /CapHeight 700 /StemV 80 /FontFile2 ")
+    out.push_u64(base + 3)
+    out.push_str(" 0 R >>\nendobj\n")
+    write_stream_obj(mut out, mut offs, base + 3, subset)
+    write_stream_obj(mut out, mut offs, base + 4, to_unicode_cmap(used))
+}

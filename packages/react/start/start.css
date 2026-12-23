@@ -1,0 +1,60 @@
+/* The desk before work. It covers the editor: the documents of this browser on the left, papers to begin with on the desk. */
+.ed-begin {
+  position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
+  grid-template: minmax(0, 1fr) / auto minmax(0, 1fr); color: var(--ink); background: var(--desk);
+}
+.ed-begin[open] { display: grid; }
+.ed-begin::backdrop { background: none; }
+.ed-papers { overflow: auto; overscroll-behavior: contain; padding: 0 32px 40px 26px; }
+.ed-papers > header { position: sticky; z-index: 1; top: 0; display: flex; align-items: center; justify-content: space-between; height: 72px; margin: 0 -12px 0 0; background: linear-gradient(var(--desk) 70%, transparent); }
+.ed-papers h2 { font-size: 22px; line-height: 28px; letter-spacing: -0.02em; }
+.ed-papers > section { display: grid; gap: 14px; }
+.ed-papers > section + section { margin-top: 26px; }
+.ed-papers > section > header { display: flex; align-items: center; gap: 16px; min-height: var(--h); }
+.ed-papers h3 { font-size: 15px; line-height: 20px; letter-spacing: -0.01em; }
+.ed-papers > section, .ed-works { transition: opacity 160ms ease, transform 260ms var(--ease-out); }
+@starting-style { .ed-papers > section { opacity: 0; transform: translateY(8px); } }
+
+/* The empty ones stand closer, and one place holds a paper both ways. */
+.ed-sizes { --unit: 0.088px; gap: 14px 0; }
+.ed-sizes .bm-standing { width: max(94px, max(var(--w), var(--h)) * var(--unit) + 18px); }
+.ed-sizes .bm-standing small { min-height: 0; white-space: nowrap; }
+.ed-sizes .bm-small { --shift: calc((var(--h) - var(--w)) / 2 * var(--unit)); transform-origin: center; box-shadow: 0 0 0 1px var(--rule), 0 1px 3px oklch(0 0 0 / 0.14); transition: transform 260ms var(--ease-in-out), box-shadow 120ms ease; }
+/* The same paper, turned. Its corner stays at the left, and it still stands on the line. */
+.ed-sizes [data-turned] .bm-small { transform: translate(var(--shift), var(--shift)) rotate(90deg); }
+.ed-sizes .bm-standing.bm-btn { height: auto; gap: 0; font-weight: 400; }
+.ed-sizes .bm-standing.bm-btn, .ed-sizes .bm-standing.bm-btn:hover { background: none; transform: none; }
+.ed-sizes .bm-standing.bm-btn .bm-small { background: none; box-shadow: none; border: 1.5px dashed var(--ink-3); }
+.ed-own { display: grid; gap: 8px; width: 190px; }
+.ed-own .ed-well > span { flex: none; width: 52px; color: var(--ink-2); }
+
+/* The documents. The rows are those of the versions. */
+.ed-works { width: 232px; grid-column: 1; }
+.ed-works > .ed-top { box-shadow: none; padding-left: 18px; }
+.ed-works > .ed-body { padding-top: 4px; }
+.ed-works h2 { margin: 0 10px 6px; font-size: 13px; line-height: 18px; letter-spacing: 0; }
+.ed-works .ed-hint { padding: 0 10px 10px; box-shadow: none; }
+.ed-works .ed-version b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.ed-work-more { position: absolute; right: 6px; top: 6px; opacity: 0; }
+.ed-works li:has(button:focus-visible, [data-on]) .ed-work-more { opacity: 1; }
+.ed-works > footer > .bm-btn { width: 100%; padding: 0 12px; background: var(--sheet); text-decoration: none; }
+@media (hover: hover) and (pointer: fine) {
+  .ed-works li:hover { background: var(--hover); }
+  .ed-works li:hover .ed-work-more { opacity: 1; }
+}
+@media not ((hover: hover) and (pointer: fine)) { .ed-work-more { opacity: 1; } }
+
+@media (max-width: 759.98px) {
+  .ed-begin[open] { display: flex; flex-direction: column-reverse; justify-content: flex-end; overflow: auto; }
+  .ed-papers { flex: none; overflow: visible; padding: 0 16px 8px; }
+  .ed-papers > header { height: 60px; }
+  .ed-papers .bm-papers:not(.ed-sizes) { --unit: calc((100vw - 56px) / 1190.56); gap: 18px 24px; }
+  .ed-sizes { flex-wrap: nowrap; margin: 0 -16px; padding: 0 16px 6px; overflow: auto hidden; scrollbar-width: none; }
+  .ed-sizes .bm-standing { flex: none; }
+  .ed-works { flex: none; width: auto; max-height: none; margin: 8px; }
+  .ed-works > .ed-top { display: none; }
+  .ed-works > .ed-body { padding-top: 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ed-papers > section, .ed-sizes .bm-small { transition: opacity 160ms ease; }
+}

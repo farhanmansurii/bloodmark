@@ -1,0 +1,83 @@
+namespace bloodmark
+
+/// A template with one small page: 100 points wide and 80 high inside its margins of 10.
+fn small_page(elements: str) -> str { "{\"version\":1,\"pages\":[{\"size\":[120,100],\"margins\":10,\"elements\":[$elements]}]}" }
+
+/// What stands on each page after filling, like "10 one two, 40 rect | 10 three": the top of every element, and its words or its type.
+/// When something is wrong, it is the problems.
+fn laid(elements: str, data: str) -> str {
+    let p = prepared(small_page(elements), data)
+    if !p.report.problems.is_empty() { return places(p) }
+    let sheets: Vec<str> = []
+    for page in j_items(p.root, "pages") ?? [] {
+        let out: Vec<str> = []
+        for el in j_items(page, "elements") ?? [] {
+            let words: Vec<str> = [j_text(el, "text")]
+            for para in j_items(el, "paragraphs") ?? [] { for run in j_items(para, "runs") ?? [] { words.push(j_text(run, "text")) } }
+            for row in j_items(el, "rows") ?? [] { if row is .Arr(cells) && cells[0] is .Str(s) { words.push(s.clone()) } }
+            let said = std.text.join(words, " ").trim().clone()
+            out.push("${whole(number_or(el, "y", 0.0))} ${if said.is_empty() { j_text(el, "type") } else { said }}")
+        }
+        sheets.push(std.text.join(out, ", "))
+    }
+    std.text.join(sheets, " | ")
+}
+
+fn stacked(elements: str) -> str { "{\"type\":\"stack\",\"elements\":[$elements]}" }
+fn block(h: u64, keys: str) -> str { "{\"type\":\"rect\",\"h\":$h,$keys\"fill\":\"#000000\"}" }
+/// A text with every word on a line of its own, and 10 points from line to line.
+fn column(words: str, keys: str) -> str { "{\"type\":\"text\",\"font_size\":8,\"line_height\":10,\"max_width\":20,$keys\"text\":\"$words\"}" }
+fn day_table(rows: u64, keys: str) -> str {
+    let list: Vec<str> = []
+    for i in 0..rows { list.push("{\"a\":${i + 1}}") }
+    "{\"type\":\"table\",\"id\":\"days\",\"font_size\":6,\"row_height\":10,\"header_height\":10,$keys\"columns\":[{\"key\":\"a\",\"label\":\"A\",\"width\":40}],\"rows\":[${std.text.join(list, ",")}],\"footer\":[{\"label\":\"Sum\",\"value\":\"sum(a)\"}]}"
+}
+
+test "elements stand below each other, and what prints nothing takes no gap" {
+    let list = "${block(10, "")},${column("", "")},{\"type\":\"if\",\"when\":\"many\",\"elements\":[${block(20, "\"y\":5,")}]},${column("end", "")}"
+    let stack = "{\"type\":\"stack\",\"gap\":4,\"elements\":[$list]}"
+    assert laid(stack, r#"{"many":false}"#) == "10 rect, 20 text, 24 end"
+    assert laid(stack, r#"{"many":true}"#) == "10 rect, 20 text, 29 rect, 53 end"
+}
+
+test "a text goes on between two lines, with two of a sentence on each side" {
+    let words = "w1 w2 w3 w4 w5 w6 w7 w8 w9"
+    assert laid(stacked("${block(50, "")},${column(words, "")}"), "") == "10 rect, 60 w1 w2 w3 | 10 w4 w5 w6 w7 w8 w9"
+    // Eight lines have room on a page.
+    assert laid(stacked(column(words, "")), "") == "10 w1 w2 w3 w4 w5 w6 w7 | 10 w8 w9"
+    assert laid(stacked("${block(65, "")},${column(words, "")}"), "") == "10 rect | 10 w1 w2 w3 w4 w5 w6 w7 | 10 w8 w9"
+    assert laid(stacked("${block(65, "")},${column(r"w1\nw2\nw3", "")}"), "") == "10 rect, 75 w1 | 10 w2\nw3"
+}
+
+test "with_next, keep and new_page say what a page begins with" {
+    let title = column("title", r#""with_next":true,"#)
+    assert laid(stacked("${block(55, "")},$title,${column("w1 w2 w3", "")}"), "") == "10 rect | 10 title, 18 w1 w2 w3"
+    // Its end goes along, when the element can be divided.
+    assert laid(stacked("${block(20, "")},${column("w1 w2 w3 w4 w5", r#""with_next":true,"#)},${block(30, "")}"), "") == "10 rect, 30 w1 w2 w3 | 10 w4 w5, 28 rect"
+    assert laid(stacked("${block(30, "")},${column("w1 w2 w3 w4 w5 w6", r#""keep":true,"#)}"), "") == "10 rect | 10 w1 w2 w3 w4 w5 w6"
+    assert laid(stacked("${block(10, r#""new_page":true,"#)},${block(10, r#""new_page":true,"#)}"), "") == "10 rect | 10 rect"
+}
+
+test "a table in a stack goes on with its header, and its total can stand above it" {
+    let total = column("{{tables.days.Sum}}", "")
+    assert laid(stacked("$total,${day_table(9, "")},${column("end", "")}"), "") == "10 45, 18 1 2 3 4 5 6 | 10 7 8 9, 60 end"
+    // A table without room for its first row starts on the next page, and has its header there.
+    let p = prepared(small_page(stacked("${block(65, "")},${day_table(2, r#""header_repeat":false,"#)}")), "")
+    assert !std.text.from_utf8_lossy(dump_json(p.root)).contains(r#""header":false"#)
+}
+
+test "what goes on shares the next page when there is room beside it" {
+    let left = "{\"type\":\"stack\",\"w\":45,\"elements\":[${column("w1 w2 w3 w4 w5 w6 w7 w8 w9 w10", "")}]}"
+    let right = "{\"type\":\"stack\",\"x\":65,\"elements\":[${day_table(9, "")}]}"
+    assert laid("$left,$right", "") == "10 w1 w2 w3 w4 w5 w6 w7 w8, 10 1 2 3 4 5 6 7 | 10 w9 w10, 10 8 9"
+    assert laid("${left.replace("45", "80")},$right", "") == "10 w1 w2 w3 w4 w5 w6 w7 w8, 10 1 2 3 4 5 6 7 | 10 w9 w10 | 10 8 9"
+}
+
+test "a row shares its width, and its boxes are as high as the highest" {
+    let boxed = "{\"type\":\"stack\",\"id\":\"b\",\"padding\":5,\"fill\":\"#eeeeee\",\"elements\":[${column("w1 w2 w3", "")}]}"
+    let p = prepared(small_page("{\"type\":\"row\",\"gap\":10,\"align\":\"middle\",\"elements\":[${block(40, "\"w\":20,")},$boxed,${block(10, "")}]}"), "")
+    assert places(p) == ""
+    let out: Vec<str> = []
+    for el in j_items((j_items(p.root, "pages") ?? [])[0], "elements") ?? [] { out.push("${j_text(el, "type")} ${number_or(el, "x", 0.0)} ${number_or(el, "y", 0.0)} ${number_or(el, "w", 0.0)} ${number_or(el, "h", 0.0)}") }
+    assert std.text.join(out, ", ") == "rect 10.0 10.0 20.0 40.0, rect 40.0 10.0 30.0 40.0, text 45.0 16.128 0.0 0.0, rect 80.0 25.0 30.0 10.0"
+}

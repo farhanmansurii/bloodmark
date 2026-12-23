@@ -1,0 +1,11 @@
+{
+  "person": "Asha Verma",
+  "course": { "name": "Small Boat Handling", "hours": 40, "from": "2 November", "until": "12 December 2026" },
+  "mark": 94,
+  "date": "12 December 2026",
+  "school": { "name": "Harbour Sailing School", "place": "Pier 2" },
+  "signed": [
+    { "name": "José Fernandes", "role": "Head of the school" },
+    { "name": "Meera Iyer", "role": "Teacher" }
+  ]
+}

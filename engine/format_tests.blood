@@ -1,0 +1,340 @@
+namespace bloodmark
+
+fn prepared(json: str, data: str) -> Prepared { open_input(std.bytes.of_str(json), std.bytes.of_str(data)) }
+/// The report of a check as text.
+fn checked(json: str, data: str) -> str { std.text.from_utf8_lossy(check_json(prepared(json, data), std.bytes.of_str(json), std.bytes.of_str(data))) }
+/// The filled document as text.
+fn filled(json: str, data: str) -> str { std.text.from_utf8_lossy(dump_json(prepared(json, data).root)) }
+fn pdf_of(json: str) -> Vec<u8> { make_pdf(prepared(json, ""), false) catch { _ => [] } }
+/// A template with one page.
+fn page_of(elements: str) -> str { "{\"version\":1,\"pages\":[{\"margins\":36,\"elements\":[$elements]}]}" }
+/// The code and the place of every problem.
+fn places(p: Prepared) -> str {
+    let out: Vec<str> = []
+    for x in p.report.problems { out.push("${x.code} ${x.path}") }
+    std.text.join(out, ", ")
+}
+
+test "a good document has no problems" {
+    assert checked(page_of(r##"{"type":"rect","x":0,"y":0,"w":10,"h":10,"fill":"#112233"}"##), "") == r#"{"ok":true,"kind":"template","pages":1,"problems":[]}"#
+}
+
+test "a missing width is reported with its place" {
+    let report = checked("{\"version\":1,\n \"pages\":[{\"elements\":[\n  {\"type\":\"rect\",\"x\":1,\"y\":2,\"h\":4}]}]}", "")
+    assert report.contains(r#""ok":false"#)
+    assert report.contains(r#""code":"missing_key","in":"template","path":"pages[0].elements[0]","line":3,"column":3,"message":"The rect has no \"w\"."#)
+}
+
+test "every problem is found in one run" {
+    let report = checked(page_of(r#"{"type":"text","x":1,"y":2,"text":"Hello {{name"},{"type":"text","x":1,"y":2,"text":"{{statoin.name}}"},{"type":"blob"}"#), r#"{"station":{"name":"Asha"}}"#)
+    assert report.contains(r#""code":"unclosed_placeholder""#)
+    assert report.contains(r#"Did you mean \"station\"?"#)
+    assert report.contains(r#""path":"pages[0].elements[2].type""#)
+}
+
+test "placeholders and repeat are filled" {
+    let text = filled(page_of(r#"{"type":"text","x":10,"y":10,"text":"Hi {{station.name}}"},{"type":"repeat","each":"lines","as":"line","elements":[{"type":"text","x":10,"y":"{{line.y}}","text":"{{line.label}}"}]}"#), r#"{"station":{"name":"Ada"},"lines":[{"y":40,"label":"One"},{"y":60,"label":"Two"}]}"#)
+    assert text.contains("Hi Ada")
+    assert text.contains(r#""y":40,"text":"One""#)
+    assert text.contains(r#""y":60,"text":"Two""#)
+    assert !text.contains("repeat")
+}
+
+test "if leaves out its elements when the condition is false" {
+    let p = prepared(page_of(r##"{"type":"if","when":"show","elements":[{"type":"rect","x":0,"y":0,"w":4,"h":4}]},{"type":"rect","x":8,"y":0,"w":4,"h":4}"##), r#"{"show":false}"#)
+    assert p.report.problems.is_empty()
+    assert p.doc.pages[0].elements.len() == 1
+}
+
+test "hit test respects paint order and ids" {
+    let json = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"rect\",\"id\":\"back\",\"x\":0,\"y\":0,\"w\":40,\"h\":40,\"fill\":\"#000000\"},{\"type\":\"rect\",\"id\":\"front\",\"x\":10,\"y\":10,\"w\":40,\"h\":40,\"fill\":\"#ffffff\"}]}]}"
+    let hit = hit_test(json, 0, 20.0, 20.0) catch { _ => "" }
+    assert hit == "front"
+    let miss = hit_test(json, 0, 80.0, 80.0) catch { _ => "x" }
+    assert miss == ""
+}
+
+test "hit test uses path fill and stroke outlines" {
+    let filled = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"path\",\"id\":\"tri\",\"d\":\"M 10 10 L 50 10 L 30 40 Z\",\"fill\":\"#000000\"}]}]}"
+    let inside = hit_test(filled, 0, 30.0, 20.0) catch { Error.Json => "", Error.Element => "", _ => "" }
+    assert inside == "tri"
+    let outside = hit_test(filled, 0, 12.0, 36.0) catch { Error.Json => "x", Error.Element => "x", _ => "x" }
+    assert outside == ""
+    let stroked = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"path\",\"id\":\"edge\",\"d\":\"M 10 10 L 80 10\",\"fill\":\"none\",\"stroke\":\"#000000\",\"stroke_width\":4}]}]}"
+    let on = hit_test(stroked, 0, 40.0, 11.0) catch { Error.Json => "", Error.Element => "", _ => "" }
+    assert on == "edge"
+    let off = hit_test(stroked, 0, 40.0, 30.0) catch { Error.Json => "x", Error.Element => "x", _ => "x" }
+    assert off == ""
+}
+
+test "hit test uses ellipse outline and stroke band" {
+    let json = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"ellipse\",\"id\":\"ring\",\"x\":20,\"y\":20,\"w\":40,\"h\":40,\"fill\":\"none\",\"stroke\":\"#000000\",\"stroke_width\":4}]}]}"
+    let rim = hit_test(json, 0, 40.0, 20.0) catch { Error.Json => "", Error.Element => "", _ => "" }
+    assert rim == "ring"
+    let hole = hit_test(json, 0, 40.0, 40.0) catch { Error.Json => "x", Error.Element => "x", _ => "x" }
+    assert hole == ""
+}
+
+test "hit test respects rotation" {
+    let json = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"rect\",\"id\":\"spin\",\"x\":100,\"y\":100,\"w\":40,\"h\":10,\"fill\":\"#000000\",\"transform\":{\"rotate\":90,\"origin_x\":120,\"origin_y\":105}}]}]}"
+    let hit = hit_test(json, 0, 120.0, 120.0) catch { _ => "" }
+    assert hit == "spin"
+    let miss = hit_test(json, 0, 150.0, 105.0) catch { _ => "x" }
+    assert miss == ""
+}
+
+
+/// A table with `n` rows of 1 x 100 and 18 % on top, starting at `y`.
+fn stock_table(y: u64) -> str {
+    page_of("{\"type\":\"text\",\"x\":36,\"y\":36,\"text\":\"All {{number(tables.stock.Total, 2)}}\"},{\"type\":\"table\",\"id\":\"stock\",\"x\":36,\"y\":$y,\"w\":400,\"columns\":[{\"key\":\"part\",\"label\":\"Part\"},{\"label\":\"Weight\",\"value\":\"qty * grams - loss\",\"format\":\"number\"}],\"rows\":\"{{lines}}\",\"footer\":[{\"label\":\"Net\",\"value\":\"sum(Weight)\",\"format\":\"number\"},{\"label\":\"Box {{share}}%\",\"value\":\"Net * share / 100\",\"format\":\"number\"},{\"label\":\"Extra\",\"key\":\"more\",\"value\":\"0\"},{\"label\":\"Total\",\"value\":\"Net + Box + more\",\"bold\":true,\"format\":\"number\"}]}")
+}
+fn stock(n: u64) -> str {
+    let rows = ""
+    for i in 0..n { rows.push(if i == 0 { "" } else { "," }); rows.push("{\"part\":\"Part $i\",\"qty\":1,\"grams\":100,\"shelf\":77}") }
+    "{\"share\":18,\"loss\":0,\"lines\":[$rows]}"
+}
+
+test "totals count every row and stand once on the last page" {
+    let p = prepared(stock_table(100), stock(60))
+    assert p.report.problems.is_empty()
+    assert p.doc.pages.len() == 2
+    let pages = j_items(p.root, "pages") ?? []
+    let first = std.text.from_utf8_lossy(dump_json(pages[0]))
+    let last = std.text.from_utf8_lossy(dump_json(pages[1]))
+    assert first.contains("All 7,080.00")
+    assert !first.contains("Net")
+    assert last.contains(r#""footer":[{"label":"Net","text":"6,000.00","bold":false},{"label":"Box 18%","text":"1,080.00","bold":false},{"label":"Extra","text":"0","bold":false},{"label":"Total","text":"7,080.00","bold":true}]"#)
+}
+
+test "a column gives each row its own look, and a footer line can have cells" {
+    let page = page_of(r##"{"type":"table","x":0,"y":700,"w":90,"stripe":"#eeeeee","columns":[{"key":"km","label":"Km","bold":"{{index == 0}}","color":"{{km > 30 ? '#b3261e' : null}}","fill":"none"}],"rows":"{{stops}}","footer":[{"key":"all","label":"All","value":"sum(km)"},{"cells":["{{all}} of {{count(km)}}"],"fill":"{{all > 50 ? '#fff3a3' : null}}"}]}"##)
+    let text = filled(page, r#"{"stops":[{"km":12},{"km":41},{"km":7}]}"#)
+    assert text.contains(r##""columns":[{"label":"Km","fill":"none"}],"rows":[[{"text":"12","bold":true}],[{"text":"41","color":"#b3261e"}]]"##)
+    assert text.contains(r##""footer":[{"label":"All","text":"60","bold":false},{"cells":["60 of 3"],"fill":"#fff3a3"}],"first_row":3"##)
+    // A value that is no colour is told once, with the rows that have it.
+    let report = checked(page.replace("null}}\",\"fill\"", "'red'}}\",\"fill\""), r#"{"stops":[{"km":41},{"km":12},{"km":7}]}"#)
+    assert report.split("\"code\"").len() == 2
+    assert report.contains(r#""path":"pages[0].elements[0].columns[0].color""#) && report.contains(r#"\"color\" must be a colour, but it is the text \"red\" in row 2 and in 1 more row."#)
+}
+
+test "a document holds only what is printed" {
+    let text = filled(stock_table(100), stock(2))
+    assert text.contains(r#""rows":[["Part 0","100.00"],["Part 1","100.00"]]"#)
+    assert !text.contains("shelf") && !text.contains("77") && !text.contains("sum(") && !text.contains("{{")
+}
+
+test "a filled text is never filled again" {
+    let page = page_of(r#"{"type":"text","x":1,"y":1,"text":"Dear {{name}}"}"#)
+    let once = filled(page, r#"{"name":"{{1+1}}"}"#)
+    assert once.contains(r#""text":"Dear {{1+1}}""#)
+    assert filled(once, r#"{"name":"x"}"#).contains(r#""text":"Dear {{1+1}}""#)
+}
+
+test "letters of every language and plain values are printed" {
+    let page = page_of(r#"{"type":"text","x":1,"y":1,"text":"{{name}} ₹{{sum}}"},{"type":"text","x":"{{10 + 2}}","y":1,"text":"{{sum}}"},{"type":"text","x":1,"y":1,"text":"[{{none}}]"}"#)
+    let text = filled(page, r#"{"name":"José राम","sum":500,"none":null}"#)
+    assert text.contains(r#""text":"José राम ₹500""#)
+    assert text.contains(r#""x":12,"y":1,"text":"500""#)
+    assert text.contains(r#""text":"[]""#)
+}
+
+test "a compiled document keeps its files and draws the same" {
+    let page = r#"{"version":1,"assets":{"dot.svg":{"data":"data:image/svg+xml;base64,PHN2ZyB2aWV3Qm94PSIwIDAgOSA5Ij48cmVjdCB3aWR0aD0iOSIgaGVpZ2h0PSI5Ii8+PC9zdmc+"}},"pages":[{"elements":[{"type":"image","src":"dot.svg","x":10,"y":10,"w":9,"h":9},{"type":"text","x":1,"y":40,"text":"Dear {{name}}"}]}]}"#
+    let p = prepared(page, r#"{"name":"Asha"}"#)
+    let packed = provide { Files.Nowhere } { pack_document(p)? }
+    assert is_binary(packed)
+    let again = open_input(packed, [])
+    assert again.report.problems.is_empty() && !again.template
+    assert make_pdf(again, false)? == make_pdf(p, false)?
+    // One that was cut off is refused.
+    assert (unpack_document(packed[0..packed.len() - 1]) catch { _ => Packed { json: [], files: FileTable { names: [], blobs: [] } } }).json.is_empty()
+}
+
+test "a field without a name does no harm" {
+    assert filled(page_of(r#"{"type":"rect","":1,"x":0,"y":0,"w":4,"h":4}"#), "").contains(r#""type":"rect","x":0"#)
+}
+
+test "a file comes from the assets by its name" {
+    let page = r#"{"version":1,"assets":{"logo":{"src":"logo.svg"},"logo.svg":{"data":"data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="},"other.png":{"data":"AAAA"}},"pages":[{"elements":[{"type":"image","asset":"logo","x":0,"y":0,"w":9,"h":9},{"type":"image","src":"gone.png","x":0,"y":0,"w":9,"h":9}]}]}"#
+    let p = prepared(page, "")
+    assert p.report.problems.len() == 1
+    assert p.report.problems[0].code == "missing_file" && p.report.problems[0].path == "pages[0].elements[1].src"
+    let document = std.text.from_utf8_lossy(document_json(p, false))
+    assert document.contains(r#""src":"logo.svg""#)
+    assert document.contains(r#""assets":{"logo.svg":{"data":"#)
+    assert !document.contains("other.png")
+}
+
+test "a wrong row is reported once and named" {
+    let report = checked(stock_table(100), r#"{"share":18,"loss":0,"lines":[{"part":"A","qty":1,"grams":1},{"part":"B","grams":1},{"part":"C","grams":1}]}"#)
+    assert report.contains(r#"The data has no \"qty\" in row 2 and in 1 more row."#)
+    assert !report.contains(r#""code":"unknown_name","in":"template","path":"pages[0].elements[0].text""#)
+}
+
+test "a formula in a repeat is reported once, with a hint that fits" {
+    let bars = page_of(r#"{"type":"repeat","each":[1,2,3,4],"as":"n","elements":[{"type":"rect","x":"{{n * 9}}","y":9,"w":4,"h":"{{(n - low[index]) * 2}}"}]}"#)
+    let report = checked(bars, r#"{"low":[0]}"#)
+    assert report.split("\"code\"").len() == 2
+    assert report.contains(r#"\"low\" has no [1] in item 2 and in 2 more items."#)
+    assert report.contains(r#"write \"(low[index] ?? 0)\" in place of"#)
+    assert checked(bars.replace("low[index]", "(low[index] ?? 0)"), r#"{"low":[0]}"#).contains(r#""problems":[]"#)
+}
+
+test "a broken template and broken data are both reported" {
+    let report = checked("{\"version\":1,", "{\"name\":}")
+    assert report.contains(r#""in":"template""#) && report.contains(r#""in":"data""#)
+}
+
+test "a key that does nothing gets a warning with the closest key" {
+    let report = checked(page_of(r##"{"type":"text","x":1,"y":2,"text":"Hello","colour":"#112233","q":1,"size":9,"font_size":8}"##), "")
+    assert report.contains(r#"{"ok":true,"#)
+    assert report.contains(r#""code":"unknown_key","in":"template","path":"pages[0].elements[0].colour","#)
+    assert report.contains(r#""message":"The key \"colour\" does nothing here.","hint":"Did you mean \"color\"? The keys here are: "#)
+    assert report.contains(r#""message":"The key \"q\" does nothing here.","hint":"The keys here are: "#)
+    assert report.contains(r#""hint":"It is another name for \"font_size\", which is there too. Take one of them out.""#)
+    assert checked(r#"{"version":1,"kind":"document","styles":{},"pages":[{"elements":[]}]}"#, "").contains(r#""hint":"Only a template has it. A document is already filled.""#)
+}
+
+test "keys of editors and free data give no warning" {
+    let page = r#"{"$schema":"x.json","version":1,"pages":[{"elements":[{"type":"rect","x":0,"y":0,"w":9,"h":9,"locked":true,"selectable":false,"keep_inside":"page","min_w":4,"max_h":90},{"type":"table","x":0,"y":0,"w":90,"columns":[{"key":"a","label":"A"}],"rows":[{"a":"1","shelf":2}]}]}]}"#
+    assert places(prepared(page, "")) == ""
+    let column = r#"{"type":"table","x":0,"y":0,"w":90,"columns":[{"key":"a","width":9,"w":9}],"rows":[]}"#
+    assert places(prepared(page_of(column), "")) == "unknown_key pages[0].elements[0].columns[0].w"
+}
+
+test "a wrong value is reported at its place" {
+    for (element, place) in [
+        (r#"{"type":null}"#, "missing_key pages[0].elements[0]"),
+        (r#"{"type":"rect","x":0,"y":0,"w":9,"h":9,"radii":[1,2]}"#, "bad_value pages[0].elements[0].radii"),
+        (r#"{"type":"rect","x":0,"y":0,"w":9,"h":9,"fill":{"stops":[{"offset":0,"color":"red"},{"offset":1}]}}"#, "bad_value pages[0].elements[0].fill.stops[0].color, missing_key pages[0].elements[0].fill.stops[1]"),
+        (r#"{"type":"rect","x":0,"y":0,"w":9,"h":9,"clip":{"type":"square"}}"#, "bad_value pages[0].elements[0].clip.type"),
+        (r#"{"type":"rect","x":0,"y":0,"w":9,"h":9,"keep_inside":"box","min_w":0}"#, "bad_value pages[0].elements[0].keep_inside, bad_value pages[0].elements[0].min_w"),
+        (r#"{"type":"polygon","points":[[0,0],[9],null]}"#, "bad_value pages[0].elements[0].points[1], bad_type pages[0].elements[0].points[2]"),
+        (r#"{"type":"text","x":0,"y":0,"text":2026}"#, "bad_type pages[0].elements[0].text"),
+        (r#"{"type":"text","x":0,"y":0,"markdown":true}"#, "bad_type pages[0].elements[0].markdown"),
+        (r#"{"type":"text","x":0,"y":0,"paragraphs":[{"runs":[{"type":"mention","kind":"person","id":"a","label":"A","data":"x"}]}]}"#, "bad_type pages[0].elements[0].paragraphs[0].runs[0].data"),
+        (r#"{"type":"text","x":0,"y":0,"paragraphs":["Hello",{"runs":[{"bold":true},{"type":"mention","kind":"person","id":"a"}]}]}"#, "bad_type pages[0].elements[0].paragraphs[0], missing_key pages[0].elements[0].paragraphs[1].runs[0], missing_key pages[0].elements[0].paragraphs[1].runs[1]"),
+        (r#"{"type":"table","x":0,"y":0,"w":90,"columns":[{"width":9}],"rows":[],"header_repeat":"yes"}"#, "missing_key pages[0].elements[0].columns[0], bad_type pages[0].elements[0].header_repeat"),
+    ] { assert places(prepared(page_of(element), "")) == place }
+    let cells = r#"{"version":1,"kind":"document","pages":[{"elements":[{"type":"table","x":0,"y":0,"w":90,"columns":[{"label":"A"},{"label":"B"}],"rows":[[{"text":"1","span":3}],[{"text":"1","span":2},"2"],[{"txt":"1","fill":"red"}]],"footer":[{"cells":["1","2","3"]},{"cells":"1"}]}]}]}"#
+    assert places(prepared(cells, "")) == "unknown_key pages[0].elements[0].rows[2][0].txt, bad_value pages[0].elements[0].rows[0][0].span, bad_value pages[0].elements[0].rows[1], bad_value pages[0].elements[0].rows[2][0].fill, bad_value pages[0].elements[0].footer[0].cells, bad_type pages[0].elements[0].footer[1].cells"
+    // A row of a document has a text for each column.
+    assert places(prepared(r#"{"version":1,"kind":"document","pages":[{"elements":[{"type":"table","x":0,"y":0,"w":90,"columns":[{"label":"A"}],"rows":[["1","2"],[3]]}]}]}"#, "")) == "bad_value pages[0].elements[0].rows[0], bad_type pages[0].elements[0].rows[1][0]"
+}
+
+test "a part that these data do not print is read too" {
+    let hidden = page_of(r#"{"type":"if","when":"show","elements":[{"type":"rect","x":"a","y":"{{gone}}","w":1,"h":1},{"type":"text","x":1,"y":1,"text":"{{1 +}} {{gone}}"},{"type":"image","src":"gone.png","x":1,"y":1,"w":9,"h":9}]}"#)
+    assert places(prepared(hidden, r#"{"show":false}"#)) == "bad_formula pages[0].elements[0].elements[1].text, bad_type pages[0].elements[0].elements[0].x"
+    assert places(prepared(hidden.replace("\"if\",\"when\":\"show\"", "\"repeat\",\"each\":\"show\""), r#"{"show":[]}"#)) == "bad_formula pages[0].elements[0].elements[1].text, bad_type pages[0].elements[0].elements[0].x"
+}
+
+test "a key that is null is not in the document" {
+    let text = filled(page_of(r#"{"type":"text","x":1,"y":1,"text":"Hello","font":"{{none}}","color":null,"transform":{"rotate":null},"paragraphs":null},{"type":"table","x":0,"y":0,"w":90,"columns":[{"key":"a","label":"A","width":null}],"rows":"{{rows}}","header_fill":"{{none}}"}"#), r#"{"none":null,"rows":[{"a":null}]}"#)
+    assert text.contains(r#"{"type":"text","x":1,"y":1,"text":"Hello","transform":{}}"#)
+    assert !text.contains("null")
+}
+
+fn with_picture(src: str) -> Prepared needs { Files } { prepare(std.bytes.of_str(page_of("{\"type\":\"image\",\"src\":\"$src\",\"x\":0,\"y\":0,\"w\":9,\"h\":9}")), []) }
+
+test "a file outside the folder of the template is not read" {
+    let dot = std.bytes.of_str(r#"<svg viewBox="0 0 9 9"><rect width="9" height="9"/></svg>"#)
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work/form/art")?
+        for name in ["/work/dot.svg", "/work/form/dot.svg", "/work/form/art/dot.svg"] { std.sys.Fs.write(name, dot.clone())? }
+        std.sys.Fs.symlink("/work/dot.svg", "/work/form/out.svg")?
+        std.sys.Fs.symlink("/work", "/work/form/up")?
+        std.sys.Fs.symlink("/work/form/art/dot.svg", "/work/form/in.svg")?
+        provide { Files.Folder("/work/form") } {
+            for name in ["dot.svg", "art/dot.svg", "./art/dot.svg"] { assert places(with_picture(name)) == "" }
+            // The file system in memory finds the end of a link, but it does not read through one.
+            assert !Files.leads_out("in.svg")
+            for name in ["../dot.svg", "art/../../dot.svg", "/work/form/dot.svg", "~/dot.svg", "C:/dot.svg", "out.svg", "up/dot.svg"] {
+                let p = with_picture(name)
+                assert places(p) == "missing_file pages[0].elements[0].src"
+                assert p.report.problems[0].message == "\"$name\" is outside the folder of the template."
+                assert p.report.problems[0].hint == "Put the file into that folder, or hand it over in \"assets\"."
+            }
+            assert with_picture("gone.svg").report.problems[0].message == "There is no file \"gone.svg\"."
+            // The name of an asset may look like a path, its file may not lead out.
+            let named = prepare(std.bytes.of_str(r#"{"version":1,"assets":{"../a.svg":{"data":"PHN2Zz48L3N2Zz4="},"b":{"src":"../dot.svg"}},"font_files":[{"name":"Inter","src":"../inter.ttf"}],"pages":[{"elements":[{"type":"image","src":"../a.svg","x":0,"y":0,"w":9,"h":9},{"type":"image","src":"b","x":0,"y":0,"w":9,"h":9}]}]}"#), [])
+            assert places(named) == "missing_file font_files[0].src, missing_file pages[0].elements[1].src"
+        }
+    }
+}
+
+test "a run has the look of its text until it says something else" {
+    let p = prepared(page_of(r#"{"type":"text","x":0,"y":0,"font":"Times-Roman","bold":true,"italic":true,"underline":true,"paragraphs":[{"runs":[{"text":"a"},{"text":"b","bold":false,"italic":false,"underline":false},{"text":"c","font":"Helvetica"}]},{"text":"d"}]},{"type":"text","x":0,"y":0,"bold":true,"text":"e"}"#), "")
+    let looks: Vec<str> = []
+    for el in p.doc.pages[0].elements { if el.shape is .Text(t) { for para in t.paragraphs { for run in para.runs { looks.push("${run.text} ${run.font.id.pdf_name()} ${run.font.thick} ${run.italic} ${run.underline}") } } } }
+    assert std.text.join(looks, ", ") == "a Times-Roman true true true, b Times-Roman false false false, c Helvetica-Bold false true true, d Times-Roman true true true, e Helvetica-Bold false false false"
+}
+
+/// The words of `every_page` on each page.
+fn repeated_words(p: Prepared) -> str {
+    let out: Vec<str> = []
+    for page in p.doc.pages {
+        let words = ""
+        for el in page.every { if el.shape is .Text(t) { for para in t.paragraphs { for run in para.runs { words.push(run.text) } } } }
+        out.push(words)
+    }
+    std.text.join(out, " | ")
+}
+
+test "every page has its own size, and a long table keeps to it" {
+    let sizes: Vec<str> = []
+    for page in prepared(r#"{"version":1,"kind":"document","pages":[{"elements":[]},{"size":"A5","landscape":true,"elements":[]},{"size":[300,200.5],"elements":[]}]}"#, "").doc.pages { sizes.push("${page.width} x ${page.height}") }
+    assert std.text.join(sizes, ", ") == "595.28 x 841.89, 595.28 x 419.53, 300.0 x 200.5"
+    let small = prepared(stock_table(100).replace("{\"margins\":36", "{\"size\":\"A6\",\"landscape\":true,\"margins\":36").replace("\"w\":400", "\"w\":340"), stock(60))
+    assert small.doc.pages.len() > 5
+    assert places(reviewed(small)) == ""
+    for (page, place) in [
+        (r#"{"size":"B5","elements":[]}"#, "bad_value pages[0].size"),
+        (r#"{"size":"","name":5,"elements":[]}"#, "bad_value pages[0].size, bad_type pages[0].name"),
+        (r#"{"size":[20,400],"elements":[]}"#, "bad_value pages[0].size"),
+        (r#"{"size":[400],"elements":[]}"#, "bad_value pages[0].size"),
+        (r#"{"size":5,"landscape":"yes","elements":[]}"#, "bad_type pages[0].size, bad_type pages[0].landscape"),
+        (r#"{"elements":[]}],"every_page":[{"elements":[]}"#, "bad_type every_page"),
+        (r#"{"elements":[]}],"every_page":{},"fonts":{},"assets":{"a":{"data":"b"}}, "dpi":[1"#, "missing_key every_page, bad_type dpi"),
+    ] { assert places(prepared("{\"version\":1,\"pages\":[$page]}", "")) == place }
+}
+
+test "every_page prints on each page with its number, but not on a plain one" {
+    let table = r#"{"type":"table","x":36,"y":700,"w":300,"columns":[{"key":"a","label":"A"}],"rows":[{"a":"1"},{"a":"2"},{"a":"3"},{"a":"4"},{"a":"5"},{"a":"6"},{"a":"7"}]}"#
+    let json = "{\"version\":1,\"every_page\":{\"elements\":[{\"type\":\"text\",\"id\":\"foot\",\"x\":36,\"y\":810,\"text\":\"Page {{page}} of {{pages}}\"},{\"type\":\"rect\",\"x\":0,\"y\":0,\"w\":20,\"h\":20,\"fill\":\"#112233\"}]},\"pages\":[{\"plain\":true,\"elements\":[]},{\"margins\":36,\"elements\":[$table]}]}"
+    let p = reviewed(prepared(json, ""))
+    assert places(p) == ""
+    assert repeated_words(p) == " | Page 2 of 3 | Page 3 of 3"
+    assert hit_test(json, 2, 40.0, 815.0)? == "foot" && hit_test(json, 2, 9.0, 9.0)? == "every.1" && hit_test(json, 0, 40.0, 815.0)? == ""
+    assert element_bounds(json, 1)?.starts_with(r#"[{"id":"foot","x":36,"y":810,"#)
+    // A `number` starts to count again, and the page that the table adds counts on.
+    let counted = json.replace("{\"margins\":36", "{\"number\":5,\"elements\":[]},{\"elements\":[]},{\"number\":1,\"margins\":36")
+    assert repeated_words(prepared(counted, "")) == " | Page 5 of 6 | Page 6 of 6 | Page 1 of 2 | Page 2 of 2"
+    for wrong in ["0", "-1", "1.5", "1e9"] { assert places(prepared(counted.replace("\"number\":5", "\"number\":$wrong"), "")) == "bad_value pages[1].number" }
+    // A picture that is written into its element is loaded once for all pages, and each item of a list keeps its own.
+    let own = prepared(r#"{"version":1,"every_page":{"elements":[{"type":"image","x":0,"y":0,"w":9,"h":9,"data":"PHN2Zy8+"}]},"pages":[{"elements":[{"type":"repeat","each":"['PHN2Zy8+','PHN2ZyAvPg==']","as":"own","elements":[{"type":"image","x":0,"y":0,"w":9,"h":9,"data":"{{own}}"}]}]},{"elements":[]}]}"#, "")
+    assert own.doc.files.blobs.len() == 2
+}
+
+test "a page number stands alone in the words of a text" {
+    let text = filled(page_of(r#"{"type":"text","x":1,"y":1,"text":"Page {{page}}\nof {{ pages }}"},{"type":"text","x":1,"y":1,"markdown":"**{{page}}** / {{pages}}\n{{page}}"},{"type":"text","x":1,"y":1,"paragraphs":[{"align":"right","runs":[{"text":"p. {{page}}","bold":true}]}]}"#), "")
+    assert text.contains(r#""paragraphs":[{"runs":[{"text":"Page "},{"type":"page"}]},{"runs":[{"text":"of "},{"type":"pages"}]}]"#)
+    assert text.contains(r#"[{"runs":[{"type":"page","bold":true},{"text":" / "},{"type":"pages"}]},{"runs":[{"type":"page"}]}]"#)
+    assert text.contains(r#"[{"runs":[{"text":"p. ","bold":true},{"type":"page","bold":true}],"align":"right"}]"#)
+    let line = page_of(r#"{"type":"text","x":1,"y":1,"text":"{{page}}"}"#)
+    for (from, to) in [("{{page}}", "{{page + 1}}"), ("{{page}}", "{{page ?? 1}}"), ("{{page}}", "{{page == pages ? 'end' : ''}}")] { assert places(prepared(line.replace(from, to), "")) == "bad_formula pages[0].elements[0].text" }
+    assert places(prepared(page_of(r#"{"type":"text","x":"{{page}}","y":1,"markdown":"[a](https://a.b/{{page}})"}"#), "")) == "bad_formula pages[0].elements[0].x, bad_formula pages[0].elements[0].markdown"
+    // A cell of a table has runs too, but a code has none.
+    let table = filled(page_of(r#"{"type":"table","x":1,"y":1,"w":90,"columns":[{"key":"a"},{"key":"b"}],"rows":[{"a":1,"b":2}],"footer":[{"cells":[{"text":"{{page}}","bold":true},"of {{pages}}"]}]}"#), "")
+    assert table.contains(r#""cells":[{"runs":[{"type":"page"}],"bold":true},{"runs":[{"text":"of "},{"type":"pages"}]}]"#)
+    assert places(prepared(page_of(r#"{"type":"qr","x":1,"y":1,"w":90,"text":"{{page}}"}"#), "")) == "bad_formula pages[0].elements[0].text"
+    // A name in the data wins.
+    assert filled(line, r#"{"page":7}"#).contains(r#""text":"7""#)
+}
+
+test "nobody reads the notes of a page, and they stay out of the PDF" {
+    let p = prepared(r#"{"version":1,"pages":[{"name":"Cover {{gone}}","meta":{"todo":["{{gone}}"],"size":1},"elements":[]}]}"#, "")
+    assert places(p) == ""
+    assert std.text.from_utf8_lossy(document_json(p, false)).contains(r#""name":"Cover {{gone}}","meta":{"todo":["{{gone}}"],"size":1}"#)
+    let inside = std.text.from_utf8_lossy(pdf_to_json(make_pdf(p, true)?)?)
+    assert inside.contains("\"pages\"") && !inside.contains("gone") && !inside.contains("meta")
+}

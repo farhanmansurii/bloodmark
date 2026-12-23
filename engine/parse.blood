@@ -1,0 +1,904 @@
+namespace bloodmark
+
+// Reads a document into structs. A wrong value is reported and a harmless one goes on, so that one run finds every problem.
+
+/// What reading collects: the fonts and files of the document, and what is wrong with it.
+pub struct Reader {
+    pub fonts: Fonts
+    pub files: FileTable
+    pub report: Report
+    /// The number of the page that is read, and how many there are.
+    pub page: u64 = 1
+    pub pages: u64 = 1
+}
+
+pub fn Reader.new() -> Reader {
+    Reader { fonts: Fonts { faces: [], broken: [] }, files: FileTable { names: [], blobs: [] }, report: Report.new() }
+}
+
+/// No page needs more, and a PDF cannot hold much more.
+priv const MAX_POINTS: f64 = 1000000.0
+
+pub fn join_path(path: str, key: str) -> str {
+    if path.is_empty() { key.clone() } else { "$path.$key" }
+}
+
+/// What a value is, in words.
+pub fn JVal.in_words(v: JVal) -> str {
+    match v {
+        .Null => "empty (null)",
+        .Bool(b) => if b { "true" } else { "false" },
+        .Num(_) => "the number ${v.to_text()}",
+        .Str(s) => if s.len() > 40 { "the text \"${s[0..s.floor_char_boundary(40)]}...\"" } else { "the text \"$s\"" },
+        .Arr(_) => "a list",
+        .Obj(_) => "a group of fields",
+        .Failed => "unknown",
+    }
+}
+
+/// A value as printed text, empty when it is a list or a group.
+pub fn JVal.to_text(v: JVal) -> str {
+    match v {
+        .Str(s) => s.clone(),
+        .Num(n) => { let s = ""; push_number(mut s, n); s },
+        .Bool(b) => if b { "true" } else { "false" },
+        _ => "",
+    }
+}
+
+priv fn wrong_type(v: JVal, key: str, want: str, path: str, mut r: Report) {
+    if v is .Failed { return }
+    let hint = if want == "a text" && (v is .Num(_) || v is .Bool(_)) { "Put it in double quotes: \"${v.to_text()}\"." } else { "Change it to $want." }
+    r.error("bad_type", join_path(path, key), "\"$key\" must be $want, but it is ${v.in_words()}.", hint)
+}
+
+/// The closest of `words`, or nothing when none is close.
+pub fn closest(name: str, words: [str]) -> Option<str> {
+    let best: Option<str> = .None
+    let far = std.num.min(name.len() / 4 + 2, name.len())
+    for w in words {
+        if std.text.damerau_levenshtein(name, w, far) is .Some(n) && n < far { far = n; best = .Some(w.clone()) }
+    }
+    best
+}
+
+/// Advice for a name that does not exist: the closest one, then all of them.
+pub fn name_advice(name: str, words: [str], intro: str) -> str {
+    let out = if closest(name, words) is .Some(w) { "Did you mean \"$w\"? " } else { "" }
+    if words.is_empty() { return "${out}$intro nothing." }
+    out.push(intro)
+    for i in 0..std.num.min(words.len(), 16) { out.push(if i == 0 { ": " } else { ", " }); out.push(words[i]) }
+    out.push(if words.len() > 16 { " and ${words.len() - 16} more." } else { "." })
+    out
+}
+
+priv fn to_number(v: JVal, key: str, fallback: f64, path: str, mut r: Report) -> f64 {
+    match v {
+        .Num(n) => {
+            if n <= MAX_POINTS && n >= -MAX_POINTS { return n }
+            r.error("bad_value", join_path(path, key), "\"$key\" is too big: ${v.to_text()}.", "The largest page is 5000 points wide and high.")
+        },
+        _ => wrong_type(v, key, "a number", path, mut r),
+    }
+    fallback
+}
+
+priv fn num(el: JVal, key: str, fallback: f64, path: str, mut r: Report) -> f64 {
+    match j_view(el, key) { .None | .Some(.Null) => fallback, .Some(v) => to_number(v, key, fallback, path, mut r) }
+}
+
+/// The one of two names for the same key that is there.
+priv fn either(el: JVal, key: str, other: str) -> str { if j_view(el, key) is .None && j_view(el, other) is .Some(_) { other.clone() } else { key.clone() } }
+
+/// Reports a key that must be there and is not.
+priv fn missing(el: JVal, key: str, path: str, advice: str, mut r: Report) {
+    let kind = j_text(el, "type")
+    r.error("missing_key", path, if kind.is_empty() { "\"$key\" is missing." } else { "The $kind has no \"$key\"." }, advice.clone())
+}
+
+/// Reports a key when it is not there.
+priv fn require(el: JVal, key: str, advice: str, path: str, mut r: Report) {
+    if j_view(el, key) is .None | .Some(.Null) { missing(el, key, path, advice, mut r) }
+}
+
+priv fn need(el: JVal, key: str, path: str, mut r: Report) -> f64 {
+    match j_view(el, key) {
+        .None | .Some(.Null) => { missing(el, key, path, "Add \"$key\", a number of points.", mut r); 0.0 },
+        .Some(v) => to_number(v, key, 0.0, path, mut r),
+    }
+}
+
+/// The items of a list. Anything that is no list is reported.
+priv fn list(el: JVal, key: str, path: str, mut r: Report) -> Option<[JVal]> {
+    if j_view(el, key) is .Some(v) && !(v is .Arr(_) | .Null) { wrong_type(v, key, "a list", path, mut r) }
+    j_items(el, key)
+}
+
+/// The items of a list that needs at least one.
+priv fn need_list(el: JVal, key: str, advice: str, path: str, mut r: Report) -> Option<[JVal]> {
+    if j_view(el, key) is .Some(.Arr(items)) && items.is_empty() { missing(el, key, path, advice, mut r) } else { require(el, key, advice, path, mut r) }
+    list(el, key, path, mut r)
+}
+
+/// Is an item of a list a group of fields? When it is not, the report says how to write one.
+priv fn is_group(items: [JVal], i: u64, key: str, example: str, path: str, mut r: Report) -> bool {
+    if items[i] is .Obj(_) { return true }
+    wrong_type(items[i], "$key[$i]", "a group like $example", path, mut r)
+    false
+}
+
+/// A text for printing. Signs like tabs print as a space.
+priv fn printable(s: str) -> str {
+    let clean = true
+    for b in std.bytes.of_str(s) { if b < 32 && b != '\n' { clean = false } }
+    if clean { return s.clone() }
+    let out = ""
+    for c in s.chars() { if c < 32 && c != 10 { out.push(" ") } else { out.push_char(c) } }
+    out
+}
+
+/// A text for printing.
+priv fn text(el: JVal, key: str, path: str, mut r: Report) -> str { printable(word(el, key, path, mut r)) }
+
+/// A text, or an empty text when it is not given.
+priv fn word(el: JVal, key: str, path: str, mut r: Report) -> str {
+    match j_view(el, key) {
+        .None | .Some(.Null) => "",
+        .Some(.Str(s)) => s.clone(),
+        .Some(v) => { wrong_type(v, key, "a text", path, mut r); "" },
+    }
+}
+
+priv fn flag(el: JVal, key: str, fallback: bool, path: str, mut r: Report) -> bool {
+    match j_view(el, key) {
+        .None | .Some(.Null) => fallback,
+        .Some(.Bool(b)) => b,
+        .Some(v) => { wrong_type(v, key, "true or false", path, mut r); fallback },
+    }
+}
+
+/// The place of a setting in `options`, or nothing when it is not given or is none of them.
+priv fn choice(el: JVal, key: str, options: [str], path: str, mut r: Report) -> Option<u64> {
+    let got = word(el, key, path, mut r)
+    for i in 0..options.len() { if options[i] == got { return .Some(i) } }
+    if j_view(el, key) is .Some(.Str(_)) { r.error("bad_value", join_path(path, key), "\"$key\" cannot be \"$got\".", name_advice(got, options, "It can be")) }
+    .None
+}
+
+/// The numbers of a list.
+priv fn numbers(v: JVal, key: str, path: str, mut r: Report) -> Vec<f64> {
+    let out: Vec<f64> = []
+    match v {
+        .Arr(items) => for i in 0..items.len() { out.push(to_number(items[i], "$key[$i]", 0.0, path, mut r)) },
+        .Null => (),
+        _ => wrong_type(v, key, "a list of numbers", path, mut r),
+    }
+    out
+}
+
+/// The numbers of a list that needs exactly `count` of them, or nothing.
+priv fn exactly(v: JVal, count: u64, key: str, advice: str, path: str, mut r: Report) -> Option<Vec<f64>> {
+    let n = numbers(v, key, path, mut r)
+    if n.len() == count { return .Some(n) }
+    if v is .Arr(_) { r.error("bad_value", join_path(path, key), "\"$key\" needs $count numbers, but it has ${n.len()}.", advice.clone()) }
+    .None
+}
+
+priv fn to_color(v: JVal, key: str, fallback: Color, path: str, mut r: Report) -> Color {
+    match v {
+        .Str(s) => parse_color(s) catch { _ => {
+            r.error("bad_value", join_path(path, key), "\"$s\" is not a colour.", "Write a colour like \"#1d2126\".")
+            fallback
+        } },
+        .Null => fallback,
+        _ => { wrong_type(v, key, "a colour like \"#1d2126\"", path, mut r); fallback },
+    }
+}
+
+priv fn color(el: JVal, key: str, fallback: Color, path: str, mut r: Report) -> Color {
+    if j_view(el, key) is .Some(v) { to_color(v, key, fallback, path, mut r) } else { fallback }
+}
+
+priv fn paint(el: JVal, key: str, move fallback: Paint, path: str, mut r: Report) -> Paint {
+    let .Some(v) = j_view(el, key) else { return fallback }
+    match v {
+        .Str(s) => if s.is_empty() || s == "none" { .None } else { .Solid(to_color(v, key, Color.black(), path, mut r)) },
+        .Obj(_) => {
+            let at = join_path(path, key)
+            let stops: Vec<GradStop> = []
+            let items = list(v, "stops", at, mut r) ?? []
+            for i in 0..items.len() {
+                if !is_group(items, i, "stops", "{ \"offset\": 0, \"color\": \"#f0a400\" }", at, mut r) { continue }
+                let here = "$at.stops[$i]"
+                require(items[i], "offset", "Add \"offset\", a number from 0 to 1.", here, mut r)
+                require(items[i], "color", "Add a \"color\" like \"#f0a400\".", here, mut r)
+                stops.push(GradStop { offset: num(items[i], "offset", 0.0, here, mut r), color: color(items[i], "color", Color.black(), here, mut r) })
+            }
+            if items.len() < 2 && !(j_view(v, "stops") is .Some(.Failed)) { r.error("missing_key", at, "A gradient needs at least two \"stops\".", "Add stops like { \"offset\": 0, \"color\": \"#f0a400\" }.") }
+            if stops.len() < 2 { return .None }
+            let kind = choice(v, "type", ["linear", "radial"], at, mut r) ?? 0
+            if kind == 0 { return .Linear(num(v, "x1", 0.0, at, mut r), num(v, "y1", 0.0, at, mut r), num(v, "x2", 1.0, at, mut r), num(v, "y2", 0.0, at, mut r), stops) }
+            let cx = num(v, "cx", 0.0, at, mut r)
+            let cy = num(v, "cy", 0.0, at, mut r)
+            .Radial(cx, cy, num(v, "r", 1.0, at, mut r), num(v, "fx", cx, at, mut r), num(v, "fy", cy, at, mut r), stops)
+        },
+        .Null => fallback,
+        _ => { wrong_type(v, key, "a colour, \"none\" or a gradient", path, mut r); .None },
+    }
+}
+
+priv fn stroke(el: JVal, path: str, mut r: Report) -> Stroke {
+    Stroke {
+        paint: paint(el, "stroke", .None, path, mut r),
+        width: num(el, "stroke_width", 1.0, path, mut r),
+        dash: if j_view(el, "dash") is .Some(v) { numbers(v, "dash", path, mut r) } else { [] },
+        dash_offset: num(el, "dash_offset", 0.0, path, mut r),
+        cap: match choice(el, either(el, "line_cap", "stroke_linecap"), ["butt", "round", "square"], path, mut r) { .Some(1) => .Round, .Some(2) => .Square, _ => .Butt },
+        join: match choice(el, either(el, "line_join", "stroke_linejoin"), ["miter", "round", "bevel"], path, mut r) { .Some(1) => .Round, .Some(2) => .Bevel, _ => .Miter },
+    }
+}
+
+priv fn rule(el: JVal, key: str, path: str, mut r: Report) -> FillRule {
+    if choice(el, key, ["nonzero", "evenodd"], path, mut r) is .Some(1) { .EvenOdd } else { .Nonzero }
+}
+
+priv fn align(el: JVal, key: str, fallback: Align, path: str, mut r: Report) -> Align {
+    match choice(el, key, ["left", "center", "right"], path, mut r) { .Some(0) => .Left, .Some(1) => .Center, .Some(2) => .Right, _ => fallback }
+}
+
+/// SVG path text.
+priv fn drawing(el: JVal, key: str, path: str, mut r: Report) -> Vec<PathCmd> {
+    let d = word(el, key, path, mut r)
+    parse_path(d) catch { _ => {
+        r.error("bad_value", join_path(path, key), "\"$key\" is not a path that can be drawn.", "Use SVG path commands, for example \"M 10 10 L 90 10 L 50 80 Z\".")
+        []
+    } }
+}
+
+priv fn matrix(v: JVal, key: str, path: str, mut r: Report) -> Matrix {
+    let .Some(n) = exactly(v, 6, key, "Write [a, b, c, d, e, f], or use \"rotate\", \"scale\" and \"translate\" in a \"transform\".", path, mut r) else { return Matrix.identity() }
+    Matrix { a: n[0], b: n[1], c: n[2], d: n[3], e: n[4], f: n[5] }
+}
+
+/// The two numbers of a list, or the fallbacks.
+priv fn pair(el: JVal, key: str, x: f64, y: f64, path: str, mut r: Report) -> (f64, f64) {
+    let .Some(v) = j_view(el, key) else { return (x, y) }
+    if exactly(v, 2, key, "Write two numbers, like [0.5, 1].", path, mut r) is .Some(n) { (n[0], n[1]) } else { (x, y) }
+}
+
+priv fn transform(el: JVal, path: str, mut r: Report) -> Matrix {
+    let m = Matrix.identity()
+    if j_view(el, "transform") is .Some(t) {
+        if t is .Obj(_) {
+            let at = "$path.transform"
+            let (tx, ty) = pair(t, "translate", num(t, "translate_x", 0.0, at, mut r), num(t, "translate_y", 0.0, at, mut r), at, mut r)
+            let (sx, sy) = if j_view(t, "scale") is .Some(.Arr(_)) { pair(t, "scale", 1.0, 1.0, at, mut r) } else {
+                let both = num(t, "scale", 1.0, at, mut r)
+                (num(t, "scale_x", both, at, mut r), num(t, "scale_y", both, at, mut r))
+            }
+            // Turns and scales about the start of the element. A wrong `x` is reported where the element is read.
+            let quiet = Report.new()
+            let ox = num(t, "origin_x", num(el, "x", 0.0, path, mut quiet), at, mut r)
+            let oy = num(t, "origin_y", num(el, "y", 0.0, path, mut quiet), at, mut r)
+            let turn = Matrix.rotate_deg(num(t, "rotate", 0.0, at, mut r)).mul(Matrix.scale(sx, sy))
+            m = Matrix.translate(tx + ox, ty + oy).mul(turn).mul(Matrix.translate(-ox, -oy))
+        } else if t is .Arr(_) { m = matrix(t, "transform", path, mut r) }
+        else if !(t is .Null) { wrong_type(t, "transform", "a group like { \"rotate\": 90 }", path, mut r) }
+    }
+    if j_view(el, "matrix") is .Some(v) { m = m.mul(matrix(v, "matrix", path, mut r)) }
+    m
+}
+
+priv fn clip(el: JVal, path: str, mut r: Report) -> Vec<PathCmd> {
+    let .Some(c) = j_view(el, "clip") else { return [] }
+    if c is .Str(_) { return drawing(el, "clip", path, mut r) }
+    if c is .Null { return [] }
+    if !(c is .Obj(_)) { wrong_type(c, "clip", "a shape like { \"type\": \"rect\", \"x\": 0, \"y\": 0, \"w\": 200, \"h\": 100 }", path, mut r); return [] }
+    let at = "$path.clip"
+    let named = choice(c, "type", ["path", "rect", "ellipse", "circle"], at, mut r)
+    if named is .None && !(j_view(c, "type") is .None | .Some(.Null)) { return [] }
+    let kind = named ?? 0
+    if kind == 0 {
+        require(c, "d", "Add \"d\", an SVG path, or a \"type\" like \"rect\" with \"x\", \"y\", \"w\" and \"h\".", at, mut r)
+        return drawing(c, "d", at, mut r)
+    }
+    let x = num(c, "x", 0.0, at, mut r)
+    let y = num(c, "y", 0.0, at, mut r)
+    let w = need(c, either(c, "w", "width"), at, mut r)
+    let h = need(c, either(c, "h", "height"), at, mut r)
+    if kind > 1 { return ellipse_path(x, y, w, h) }
+    let k = num(c, "radius", 0.0, at, mut r)
+    round_rect_path(x, y, w, h, k, k, k, k)
+}
+
+/// Checks the keys that only the editor uses.
+priv fn check_editor_keys(el: JVal, path: str, mut r: Report) {
+    for key in ["locked", "selectable"] { let _ = flag(el, key, false, path, mut r) }
+    let _ = choice(el, "keep_inside", ["page", "parent"], path, mut r)
+    for key in ["min_w", "min_h", "max_w", "max_h"] {
+        if num(el, key, 1.0, path, mut r) <= 0.0 { r.error("bad_value", join_path(path, key), "\"$key\" must be more than 0.", "Write a number of points, or take it out.") }
+    }
+}
+
+priv fn style(el: JVal, path: str, mut r: Report) -> Style {
+    check_editor_keys(el, path, mut r)
+    Style {
+        id: text(el, "id", path, mut r),
+        path: path.clone(),
+        transform: transform(el, path, mut r),
+        opacity: num(el, "opacity", 1.0, path, mut r),
+        fill_opacity: num(el, "fill_opacity", 1.0, path, mut r),
+        stroke_opacity: num(el, "stroke_opacity", 1.0, path, mut r),
+        clip: clip(el, path, mut r),
+        clip_rule: rule(el, either(el, "clip_rule", "fill_rule"), path, mut r),
+    }
+}
+
+/// `x`, `y`, `w` and `h` of an element that needs all four.
+priv fn bounds(el: JVal, path: str, mut r: Report) -> (f64, f64, f64, f64) {
+    (need(el, "x", path, mut r), need(el, "y", path, mut r), need(el, either(el, "w", "width"), path, mut r), need(el, either(el, "h", "height"), path, mut r))
+}
+
+priv fn read_rect(el: JVal, path: str, mut r: Report) -> Shape {
+    let (x, y, w, h) = bounds(el, path, mut r)
+    let k = num(el, either(el, "radius", "corner_radius"), 0.0, path, mut r)
+    let radii = (k, k, k, k)
+    if j_view(el, "radii") is .Some(v) && exactly(v, 4, "radii", "Write one number for each corner: [top left, top right, bottom right, bottom left].", path, mut r) is .Some(n) { radii = (n[0], n[1], n[2], n[3]) }
+    read_path(el, round_rect_path(x, y, w, h, radii.0, radii.1, radii.2, radii.3), path, mut r)
+}
+
+priv fn read_ellipse(el: JVal, path: str, mut r: Report) -> Shape {
+    let (x, y, w, h) = bounds(el, path, mut r)
+    read_path(el, ellipse_path(x, y, w, h), path, mut r)
+}
+
+priv fn read_line(el: JVal, path: str, mut r: Report) -> Shape {
+    let line = stroke(el, path, mut r)
+    if line.paint is .None { line.paint = .Solid(Color.black()) }
+    let start = PathCmd.Move(num(el, either(el, "x1", "x"), 0.0, path, mut r), num(el, either(el, "y1", "y"), 0.0, path, mut r))
+    .Path(PathEl { cmds: [start, .Line(need(el, "x2", path, mut r), need(el, "y2", path, mut r))], fill: .None, stroke: line, rule: .Nonzero })
+}
+
+priv fn read_path(el: JVal, move cmds: Vec<PathCmd>, path: str, mut r: Report) -> Shape {
+    .Path(PathEl { cmds, fill: paint(el, "fill", .None, path, mut r), stroke: stroke(el, path, mut r), rule: rule(el, "fill_rule", path, mut r) })
+}
+
+priv fn polygon(el: JVal, path: str, mut r: Report) -> Vec<PathCmd> {
+    let cmds: Vec<PathCmd> = []
+    let points = need_list(el, "points", "Add \"points\" like [[0, 0], [90, 0], [45, 80]].", path, mut r) ?? []
+    for i in 0..points.len() {
+        if points[i] is .Null { wrong_type(points[i], "points[$i]", "a point like [90, 0]", path, mut r) }
+        let .Some(p) = exactly(points[i], 2, "points[$i]", "Write a point as [x, y].", path, mut r) else { continue }
+        cmds.push(if cmds.is_empty() { .Move(p[0], p[1]) } else { .Line(p[0], p[1]) })
+    }
+    if !cmds.is_empty() { cmds.push(.Close) }
+    cmds
+}
+
+priv fn star(el: JVal, path: str, mut r: Report) -> Vec<PathCmd> {
+    let cx = need(el, "cx", path, mut r)
+    let cy = need(el, "cy", path, mut r)
+    let outer = num(el, "r", 20.0, path, mut r)
+    let inner = num(el, "r2", outer * 0.4, path, mut r)
+    let n = num(el, "points", 5.0, path, mut r)
+    if n < 3.0 || n > 1000.0 { r.error("bad_value", "$path.points", "A star needs between 3 and 1000 points.", "For a common star write 5."); n = 5.0 }
+    let count = n.to_u64()
+    let cmds: Vec<PathCmd> = []
+    for i in 0..count * 2 {
+        let angle = i.to_f64() * std.f64.PI / count.to_f64() - std.f64.PI / 2.0
+        let far = if i % 2 == 0 { outer } else { inner }
+        let x = cx + far * std.f64.cos(angle)
+        let y = cy + far * std.f64.sin(angle)
+        cmds.push(if i == 0 { .Move(x, y) } else { .Line(x, y) })
+    }
+    cmds.push(.Close)
+    cmds
+}
+
+/// Reports a file that cannot be found.
+priv fn no_file(name: str, path: str, mut r: Report) needs { Files } {
+    if Files.leads_out(name) { r.error("missing_file", path, "\"$name\" is outside the folder of the template.", "Put the file into that folder, or hand it over in \"assets\".") }
+    else { r.error("missing_file", path, "There is no file \"$name\".", "Put the file next to the template, or add it to \"assets\".") }
+}
+
+/// Loads the picture of an element once and returns its place in the file table.
+priv fn image_file(el: JVal, path: str, root: JVal, mut r: Reader) -> u64 needs { Files } {
+    let src = word(el, either(el, "src", "path"), path, mut r.report)
+    let data = word(el, either(el, "data", "base64"), path, mut r.report)
+    if src.is_empty() { src = word(el, "asset", path, mut r.report) }
+    if src.is_empty() && data.is_empty() {
+        for key in ["src", "data", "base64"] { if j_view(el, key) is .Some(.Failed) { return 0 } }
+        missing(el, "src", path, "Add \"src\", the name of a picture file.", mut r.report)
+        return 0
+    }
+    // `every_page` is read again for each page, so also a picture that is written into its element gets a name.
+    let name = if data.is_empty() { src.clone() } else { "data:${hash_bytes(std.bytes.of_str(data))}" }
+    if r.files.names.find_index({ x => x == name }) is .Some(i) { return i + 1 }
+    let key = if data.is_empty() { either(el, "src", if j_view(el, "path") is .Some(_) { "path" } else { "asset" }) } else { either(el, "data", "base64") }
+    let shown = if src.is_empty() || src.starts_with("data:") { "The picture" } else { "The picture \"$src\"" }
+    let blob = load_file(src, data, root) catch {
+        Error.Io => {
+            no_file(asset_name(src, root), join_path(path, key), mut r.report)
+            return 0
+        },
+        _ => {
+            r.report.error("bad_image", join_path(path, key), "$shown cannot be read.", "Its data must be base64 text.")
+            return 0
+        },
+    }
+    if !is_svg(blob) {
+        let _ = image_pixel_size(blob) catch { _ => {
+            r.report.error("bad_image", join_path(path, key), "$shown cannot be read.", "Use a PNG, JPEG, WebP or simple SVG file.")
+            return 0
+        } }
+    }
+    r.files.names.push(name)
+    r.files.blobs.push(blob)
+    r.files.blobs.len()
+}
+
+priv fn read_image(el: JVal, path: str, root: JVal, mut r: Reader) -> Shape needs { Files } {
+    let (x, y, w, h) = bounds(el, path, mut r.report)
+    let file = image_file(el, path, root, mut r)
+    let crop: Option<(f64, f64, f64, f64)> = .None
+    if j_view(el, "crop") is .Some(c) && !(c is .Null) {
+        if !(c is .Obj(_)) { wrong_type(c, "crop", "a group like { \"x\": 0, \"y\": 0, \"w\": 200, \"h\": 100 }", path, mut r.report) }
+        let at = "$path.crop"
+        if c is .Obj(_) { crop = .Some((num(c, "x", 0.0, at, mut r.report), num(c, "y", 0.0, at, mut r.report), need(c, "w", at, mut r.report), need(c, "h", at, mut r.report))) }
+    }
+    let (focus_x, focus_y) = pair(el, "focus", 0.5, 0.5, path, mut r.report)
+    let fit = match choice(el, "fit", ["fill", "contain", "cover", "none"], path, mut r.report) { .Some(1) => Fit.Contain, .Some(2) => Fit.Cover, .Some(3) => Fit.None, _ => Fit.Fill }
+    .Image(ImageEl { x, y, w, h, file, fit, crop, focus_x, focus_y })
+}
+
+priv fn face_of(name: str, fonts: Fonts) -> Option<Font> {
+    if face_named(fonts.faces, name) is .Some(i) { .Some(Font { face: i + 1 }) }
+    else if builtin_font(name) is .Some(id) { .Some(Font { id }) }
+    else { .None }
+}
+
+/// The bold look of a font: its own bold file, the bold Helvetica, or thicker letters.
+priv fn bold_of(font: Font, fonts: Fonts) -> Font {
+    if font.face == 0 { return if font.id is .Helvetica | .HelveticaBold { Font { id: .HelveticaBold } } else { Font { thick: true, ..font } } }
+    let name = fonts.faces[font.face - 1].name
+    if name.contains("Bold") || name.contains("Black") { return font }
+    face_of("$name Bold", fonts) ?? face_of("$name-Bold", fonts) ?? Font { thick: true, ..font }
+}
+
+priv fn font(el: JVal, key: str, fallback: Font, path: str, mut r: Reader) -> Font {
+    let name = word(el, key, path, mut r.report)
+    if name.is_empty() || r.fonts.broken.contains(name) { return fallback }
+    if face_of(name, r.fonts) is .Some(f) { return f }
+    let names: Vec<str> = []
+    for face in r.fonts.faces { names.push(face.name.clone()) }
+    for own in ["Helvetica", "Helvetica-Bold", "Times-Roman", "Courier"] { names.push(own.clone()) }
+    r.report.error("unknown_name", join_path(path, key), "There is no font \"$name\".", name_advice(name, names, "The fonts here are"))
+    fallback
+}
+
+priv fn font_size(el: JVal, key: str, fallback: f64, path: str, mut r: Report) -> f64 {
+    let size = num(el, key, fallback, path, mut r)
+    if size > 0.0 { return size }
+    r.error("bad_value", join_path(path, key), "\"$key\" must be more than 0.", "Text is easy to read from 8 up.")
+    fallback
+}
+
+/// A line height up to 4 counts font sizes, a bigger one is in points.
+priv fn line_height(el: JVal, size: f64, fallback: f64, path: str, mut r: Report) -> f64 {
+    let h = num(el, "line_height", 0.0, path, mut r)
+    if h <= 0.0 { fallback } else if h <= 4.0 { size * h } else { h }
+}
+
+/// The look that a text or a run gives to its words. What it does not say comes from `base`, which has its font without `bold`.
+priv fn word_look(el: JVal, base: TextRun, path: str, mut r: Report) -> TextRun {
+    let behind = base.highlight
+    if j_text(el, "highlight") == "none" { behind = .None }
+    else if j_view(el, "highlight") is .Some(v) && !(v is .Null) { behind = .Some(to_color(v, "highlight", Color.white(), path, mut r)) }
+    TextRun {
+        bold: flag(el, "bold", base.bold, path, mut r),
+        italic: flag(el, "italic", base.italic, path, mut r),
+        underline: flag(el, "underline", base.underline, path, mut r),
+        strike: flag(el, "strike", base.strike, path, mut r),
+        highlight: behind,
+        position: match choice(el, "position", ["super", "sub"], path, mut r) { .Some(0) => .Super, .Some(_) => .Sub, .None => base.position },
+        spacing: num(el, "letter_spacing", base.spacing, path, mut r),
+        ..base.clone()
+    }
+}
+
+/// The run with the font that it prints in.
+priv fn ready(move run: TextRun, fonts: Fonts) -> TextRun {
+    if run.bold { TextRun { font: bold_of(run.font, fonts), ..run } } else { run }
+}
+
+priv fn read_run(run: JVal, base: TextRun, path: str, mut r: Reader) -> TextRun {
+    let what = choice(run, "type", ["text", "mention", "page", "pages"], path, mut r.report) ?? 0
+    let mention = what == 1
+    let look = font(run, "font", base.font, path, mut r)
+    let kind = if mention { word(run, "kind", path, mut r.report) } else { "" }
+    if mention {
+        require(run, "kind", "Add \"kind\": \"person\" for a person, or \"field\" for a name in the data.", path, mut r.report)
+        require(run, "id", "Add \"id\". With the kind \"field\" it is a name in the data.", path, mut r.report)
+        require(run, "label", "Add \"label\", the words to print.", path, mut r.report)
+        let _ = word(run, "id", path, mut r.report)
+    } else if what == 0 { require(run, "text", "Add \"text\", what to print.", path, mut r.report) }
+    let ink = if mention { Color.rgb(0x1e, 0x3a, 0x8a) } else { base.color }
+    let own = word_look(run, base, path, mut r.report)
+    ready(TextRun {
+        text: match what { 2 => "${r.page}", 3 => "${r.pages}", _ => text(run, if mention { "label" } else { "text" }, path, mut r.report) },
+        font: look,
+        size: font_size(run, either(run, "size", "font_size"), base.size, path, mut r.report),
+        color: color(run, "color", ink, path, mut r.report),
+        link: text(run, either(run, "link", "href"), path, mut r.report),
+        mention: if mention && kind.is_empty() { "person" } else { kind },
+        ..own
+    }, r.fonts)
+}
+
+priv fn read_text(el: JVal, path: str, mut r: Reader) -> Shape {
+    let size = font_size(el, either(el, "font_size", "size"), 12.0, path, mut r.report)
+    let ink = color(el, "color", Color.black(), path, mut r.report)
+    let plain = TextRun { text: "", font: font(el, "font", Font {}, path, mut r), size, color: ink }
+    let base = word_look(el, plain, path, mut r.report)
+    let side = align(el, "align", .Left, path, mut r.report)
+    let height = line_height(el, size, size * 1.2, path, mut r.report)
+    let paragraphs: Vec<Paragraph> = []
+    let items = list(el, "paragraphs", path, mut r.report) ?? []
+    let words = text(el, either(el, "text", "string"), path, mut r.report)
+    if !items.is_empty() {
+        for i in 0..items.len() {
+            let p = items[i]
+            let at = "$path.paragraphs[$i]"
+            if !is_group(items, i, "paragraphs", "{ \"text\": \"Hello\" }", path, mut r.report) { continue }
+            let runs: Vec<TextRun> = []
+            let words = text(p, "text", at, mut r.report)
+            let parts = list(p, "runs", at, mut r.report) ?? []
+            for k in 0..parts.len() { if is_group(parts, k, "runs", "{ \"text\": \"Hello\" }", at, mut r.report) { runs.push(read_run(parts[k], base, "$at.runs[$k]", mut r)) } }
+            if j_view(p, "runs") is .None | .Some(.Null) { runs.push(ready(TextRun { text: words, ..base.clone() }, r.fonts)) }
+            paragraphs.push(Paragraph {
+                align: align(p, "align", side, at, mut r.report),
+                line_height: line_height(p, size, height, at, mut r.report),
+                list: match choice(p, "list", ["none", "bullet", "number", "numbered"], at, mut r.report) { .Some(1) => .Bullet, .Some(2) | .Some(3) => .Number, _ => .None },
+                runs,
+            })
+        }
+    } else {
+        if j_view(el, "markdown") is .Some(_) { r.report.error("wrong_kind", "$path.markdown", "A document cannot hold \"markdown\".", "Set \"kind\" to \"template\" to have it filled.") }
+        else if j_view(el, "paragraphs") is .None | .Some(.Null) { require(el, either(el, "text", "string"), "Add \"text\", what to print.", path, mut r.report) }
+        paragraphs.push(Paragraph { align: side, line_height: height, list: .None, runs: [ready(TextRun { text: words, ..base }, r.fonts)] })
+    }
+    if j_view(el, "shrink") is .Some(_) { r.report.error("wrong_kind", "$path.shrink", "A document cannot hold \"shrink\".", "Set \"kind\" to \"template\" to have it filled.") }
+    let grows = flag(el, "auto_grow", false, path, mut r.report)
+    .Text(TextEl {
+        x: need(el, "x", path, mut r.report),
+        y: need(el, "y", path, mut r.report),
+        max_width: num(el, either(el, "max_width", "width"), 0.0, path, mut r.report),
+        wrap: flag(el, "wrap", true, path, mut r.report) && !grows,
+        font_size: size,
+        color: ink,
+        paragraphs,
+    })
+}
+
+/// A colour behind something. "none" and an empty text take away what `fallback` has.
+priv fn back(el: JVal, key: str, fallback: Color, path: str, mut r: Report) -> Color {
+    if j_view(el, key) is .Some(.Str(s)) && (s.is_empty() || s == "none") { CLEAR } else { color(el, key, fallback, path, mut r) }
+}
+
+/// The fonts and the size of the words in a table.
+@derive(Copy)
+priv struct CellFonts { plain: Font, bold: Font, size: f64 }
+
+/// The look that a column, a footer line or a cell asks for. What it does not say comes from `base`.
+priv fn cell_look(el: JVal, base: TableCell, fonts: CellFonts, path: str, mut r: Report) -> TableCell {
+    let bold = flag(el, "bold", false, path, mut r)
+    TableCell {
+        font: if j_view(el, "bold") is .Some(.Bool(_)) { if bold { fonts.bold } else { fonts.plain } } else { base.font },
+        italic: flag(el, "italic", base.italic, path, mut r),
+        color: color(el, "color", base.color, path, mut r),
+        fill: back(el, "fill", base.fill, path, mut r),
+        align: align(el, "align", base.align, path, mut r),
+    }
+}
+
+/// A cell is a text, or a group with a `text` or `runs` and a look of its own.
+priv fn read_cell(v: JVal, base: TableCell, fonts: CellFonts, key: str, path: str, mut r: Reader) -> TableCell {
+    if v is .Str(s) { return TableCell { text: printable(s), ..base.clone() } }
+    if !(v is .Obj(_)) { wrong_type(v, key, "a text", path, mut r.report); return base.clone() }
+    let at = join_path(path, key)
+    let cell = cell_look(v, base, fonts, at, mut r.report)
+    let runs = list(v, "runs", at, mut r.report) ?? []
+    for i in 0..runs.len() {
+        if !is_group(runs, i, "runs", "{ \"text\": \"Hello\" }", at, mut r.report) { continue }
+        let run = read_run(runs[i], TextRun { text: "", font: fonts.plain, size: fonts.size, color: cell.color, italic: cell.italic }, "$at.runs[$i]", mut r)
+        if j_text(runs[i], "font").is_empty() { run.font = match j_view(runs[i], "bold") { .Some(.Bool(b)) => if b { fonts.bold } else { fonts.plain }, _ => cell.font } }
+        cell.runs.push(run)
+    }
+    let words = text(v, "text", at, mut r.report)
+    if cell.runs.is_empty() { cell.text = words }
+    cell
+}
+
+/// The cells of a row or a footer line, one after the other in the columns. `looks` has the look of each column.
+priv fn read_cells(items: [JVal], looks: Vec<TableCell>, fonts: CellFonts, key: str, name: str, path: str, mut r: Reader) -> Vec<TableCell> {
+    let out: Vec<TableCell> = []
+    let at: u64 = 0
+    for i in 0..items.len() {
+        if looks.is_empty() { break }
+        let cell = read_cell(items[i], looks[std.num.min(at, looks.len() - 1)], fonts, "$key[$i]", path, mut r)
+        let span = num(items[i], "span", 1.0, "$path.$key[$i]", mut r.report)
+        let room = looks.len() - std.num.min(at, looks.len())
+        if span >= 1.0 && span == std.f64.floor(span) && (span <= room.to_f64() || room == 0) { cell.span = span.to_u64() }
+        else { r.report.error("bad_value", "$path.$key[$i].span", "The cell cannot cover ${JVal.Num(span).to_text()} columns.", if room == 1 { "It stands in the last column, so take \"span\" out." } else { "Write a whole number from 1 to $room. It counts the column of the cell too." }) }
+        at += cell.span
+        out.push(cell)
+    }
+    if at > looks.len() {
+        if at == items.len() { r.report.error("bad_value", "$path.$key", "$name has ${items.len()} cells, but the table has ${looks.len()} columns.", "Take the last cells out, or add a column.") }
+        else { r.report.error("bad_value", "$path.$key", "$name covers $at columns, but the table has ${looks.len()}.", "A cell with \"span\": 2 stands for two cells, so leave out the one after it.") }
+    }
+    // A short row ends with empty cells, which still have the look of their columns.
+    for k in at..looks.len() { out.push(looks[k].clone()) }
+    out
+}
+
+pub fn read_table(el: JVal, path: str, mut r: Reader) -> TableEl {
+    let plain = font(el, "font", Font {}, path, mut r)
+    let fonts = CellFonts { plain, bold: font(el, "bold_font", bold_of(plain, r.fonts), path, mut r), size: font_size(el, "font_size", 9.0, path, mut r.report) }
+    let base = TableCell { font: plain, color: color(el, "color", Color.rgb(26, 32, 44), path, mut r.report) }
+    let columns: Vec<TableCol> = []
+    let looks: Vec<TableCell> = []
+    let cols = need_list(el, "columns", COLUMN_ADVICE, path, mut r.report) ?? []
+    for i in 0..cols.len() {
+        let at = "$path.columns[$i]"
+        let _ = is_group(cols, i, "columns", "{ \"label\": \"Item\" }", path, mut r.report)
+        let look = cell_look(cols[i], base, fonts, at, mut r.report)
+        looks.push(look.clone())
+        columns.push(TableCol { label: text(cols[i], "label", at, mut r.report), width: num(cols[i], "width", 0.0, at, mut r.report), look })
+    }
+    require(el, "rows", "Add \"rows\" like [[\"Cable\", \"2\"]].", path, mut r.report)
+    let rows: Vec<Vec<TableCell>> = []
+    let lines = list(el, "rows", path, mut r.report) ?? []
+    for i in 0..lines.len() {
+        if !(lines[i] is .Arr(_)) { wrong_type(lines[i], "rows[$i]", "a list of texts", path, mut r.report) }
+        rows.push(read_cells(list_view(lines[i]) ?? [], looks, fonts, "rows[$i]", "Row ${i + 1}", path, mut r))
+    }
+    let footer: Vec<TableFooter> = []
+    let feet = list(el, "footer", path, mut r.report) ?? []
+    for i in 0..feet.len() {
+        let at = "$path.footer[$i]"
+        if !is_group(feet, i, "footer", "{ \"label\": \"Total\", \"text\": \"120\" }", path, mut r.report) { continue }
+        let look = cell_look(feet[i], base, fonts, at, mut r.report)
+        // A line with cells follows the columns only in where its words stand. The colour of the line is behind all of it.
+        for k in 0..looks.len() { looks[k] = TableCell { fill: CLEAR, align: columns[k].look.align, ..look.clone() } }
+        let foot = TableFooter { label: text(feet[i], "label", at, mut r.report), text: text(feet[i], "text", at, mut r.report), look }
+        if list(feet[i], "cells", at, mut r.report) is .Some(cells) { foot.cells = read_cells(cells, looks, fonts, "cells", "Footer line ${i + 1}", at, mut r) }
+        else if j_view(feet[i], "cells") is .None | .Some(.Null) {
+            require(feet[i], "label", "Add \"label\", the name of this line.", at, mut r.report)
+            require(feet[i], "text", "Add \"text\", the words next to the label.", at, mut r.report)
+        }
+        footer.push(foot)
+    }
+    let _ = flag(el, "header_repeat", true, path, mut r.report)
+    let first_row = num(el, "first_row", 1.0, path, mut r.report)
+    if first_row < 1.0 { r.report.error("bad_value", "$path.first_row", "\"first_row\" must be 1 or more.", "It is the number of the first row on this page. Take it out when the table begins here."); first_row = 1.0 }
+    TableEl {
+        x: need(el, "x", path, mut r.report),
+        y: need(el, "y", path, mut r.report),
+        w: need(el, either(el, "w", "width"), path, mut r.report),
+        h: num(el, "h", 0.0, path, mut r.report),
+        columns,
+        rows,
+        footer,
+        header: flag(el, "header", true, path, mut r.report),
+        font: fonts.plain,
+        bold_font: fonts.bold,
+        font_size: fonts.size,
+        color: base.color,
+        header_color: color(el, "header_color", Color.rgb(45, 55, 72), path, mut r.report),
+        header_fill: paint(el, "header_fill", .Solid(Color.rgb(237, 242, 247)), path, mut r.report),
+        rule: paint(el, "rule_color", .Solid(Color.rgb(226, 232, 240)), path, mut r.report),
+        border: flag(el, "border", true, path, mut r.report),
+        padding: num(el, "cell_padding", 4.0, path, mut r.report),
+        row_height: num(el, "row_height", 18.0, path, mut r.report),
+        header_height: num(el, "header_height", 22.0, path, mut r.report),
+        footer_right: choice(el, "footer_align", ["left", "right"], path, mut r.report) is .Some(1),
+        stripe: back(el, "stripe", CLEAR, path, mut r.report),
+        first_row: first_row.to_u64(),
+        column_rule: back(el, "column_rules", CLEAR, path, mut r.report),
+        radius: num(el, "radius", 0.0, path, mut r.report),
+    }
+}
+
+priv const COLUMN_ADVICE: str = "Add \"columns\" like [{ \"key\": \"item\", \"label\": \"Item\" }]."
+priv const KINDS: [str; 14] = ["rect", "ellipse", "circle", "line", "path", "polygon", "star", "image", "text", "group", "table", "graph", "qr", "barcode"]
+
+priv fn read_element(el: JVal, path: str, root: JVal, mut r: Reader) -> Option<Element> needs { Files } {
+    if !(el is .Obj(_)) { r.report.error("bad_type", path, "An element must be a group of fields, but it is ${el.in_words()}.", "Write it like { \"type\": \"text\", \"x\": 48, \"y\": 48, \"text\": \"Hello\" }."); return .None }
+    let kind = word(el, "type", path, mut r.report)
+    let shape: Shape = match kind {
+        "rect" => read_rect(el, path, mut r.report),
+        "ellipse" | "circle" => read_ellipse(el, path, mut r.report),
+        "line" => read_line(el, path, mut r.report),
+        "path" => {
+            require(el, "d", "Add \"d\", an SVG path like \"M 10 10 L 90 10 L 50 80 Z\".", path, mut r.report)
+            match read_path(el, drawing(el, "d", path, mut r.report), path, mut r.report) { .Path(p) => .Path(PathEl { free: true, ..p }), other => other }
+        },
+        "polygon" => read_path(el, polygon(el, path, mut r.report), path, mut r.report),
+        "star" => read_path(el, star(el, path, mut r.report), path, mut r.report),
+        "image" => read_image(el, path, root, mut r),
+        "text" => read_text(el, path, mut r),
+        "group" | "g" => .Group(read_elements(el, path, root, mut r)),
+        "table" => .Table(read_table(el, path, mut r)),
+        "graph" => .Graph(read_graph(el, path, mut r)),
+        "qr" | "barcode" => read_code(el, path, mut r.report),
+        _ => {
+            if kind.is_empty() { if j_view(el, "type") is .None | .Some(.Null) | .Some(.Str(_)) { missing(el, "type", path, name_advice("", KINDS, "Add \"type\". It can be"), mut r.report) } }
+            else if has_word("stack row repeat if", kind) { r.report.error("wrong_kind", "$path.type", "A document cannot hold a \"$kind\".", "Set \"kind\" to \"template\" to have it filled.") }
+            else {
+                let kinds: Vec<str> = []
+                for k in KINDS { kinds.push(k.clone()) }
+                // Only an element that filling has made has a place in a template.
+                if j_view(el, "") is .Some(_) { for k in ["stack", "row", "repeat", "if"] { kinds.push(k.clone()) } }
+                r.report.error("bad_value", "$path.type", "There is no element type \"$kind\".", name_advice(if kind.starts_with("qr") { "qr" } else { kind }, kinds, "The types are"))
+            }
+            return .None
+        },
+    }
+    .Some(Element { style: style(el, path, mut r.report), shape })
+}
+
+/// The elements of a page or a group. A filled element carries its place in the template in the field with the empty name.
+priv fn read_elements(el: JVal, path: str, root: JVal, mut r: Reader) -> Vec<Element> needs { Files } {
+    let out: Vec<Element> = []
+    let items = list(el, "elements", path, mut r.report) ?? []
+    for i in 0..items.len() {
+        let own = j_text(items[i], "")
+        if read_element(items[i], if own.is_empty() { "$path.elements[$i]" } else { own }, root, mut r) is .Some(x) { out.push(x) }
+    }
+    out
+}
+
+/// Sheets by name, and their width and height when they stand.
+priv const SHEETS: [str; 6] = ["A3", "A4", "A5", "A6", "Letter", "Legal"]
+priv const SHEET_SIZES: [(f64, f64); 6] = [(841.89, 1190.55), (A4_WIDTH, A4_HEIGHT), (419.53, 595.28), (297.64, 419.53), (612.0, 792.0), (612.0, 1008.0)]
+
+/// The width and the height of a page.
+pub fn read_size(page: JVal, path: str, mut r: Report) -> (f64, f64) {
+    let size = (A4_WIDTH, A4_HEIGHT)
+    match j_view(page, "size") {
+        .None | .Some(.Null) => (),
+        .Some(.Str(s)) => if s != "a4" && choice(page, "size", SHEETS, path, mut r) is .Some(i) { size = SHEET_SIZES[i] },
+        .Some(v) => {
+            if !(v is .Arr(_)) { wrong_type(v, "size", "a name like \"A4\" or [width, height]", path, mut r) }
+            else if exactly(v, 2, "size", "Write [width, height] in points, like [612, 792].", path, mut r) is .Some(n) {
+                if n.any({ side => side < 36.0 || side > 5000.0 }) { r.error("bad_value", "$path.size", "The width and the height of a page must be from 36 to 5000 points.", "28.35 points are 1 cm.") } else { size = (n[0], n[1]) }
+            }
+        },
+    }
+    if flag(page, "landscape", false, path, mut r) { (size.1, size.0) } else { size }
+}
+
+pub fn read_margins(page: JVal, path: str, mut r: Report) -> Margins {
+    let .Some(m) = j_view(page, "margins") else { return Margins.zero() }
+    if m is .Obj(_) {
+        let at = "$path.margins"
+        return Margins { top: num(m, "top", 0.0, at, mut r), right: num(m, "right", 0.0, at, mut r), bottom: num(m, "bottom", 0.0, at, mut r), left: num(m, "left", 0.0, at, mut r) }
+    }
+    let all = num(page, "margins", 0.0, path, mut r)
+    Margins { top: all, right: all, bottom: all, left: all }
+}
+
+/// Checks `assets`, `styles` and `fonts`, which are groups with a name for each thing in them.
+pub fn check_names(root: JVal, template: bool, mut r: Report) {
+    for key in ["assets", "styles", "fonts"] {
+        let .Some(v) = j_view(root, key) else { continue }
+        if v is .Null || (!template && key != "assets") { continue }
+        let .Obj(named) = v else { wrong_type(v, key, "a group of names", "", mut r); continue }
+        for x in named {
+            if key == "fonts" { if !(x.val is .Str(_)) { wrong_type(x.val, x.key, "the name of a font", key, mut r) }; continue }
+            if !(x.val is .Obj(_)) { wrong_type(x.val, x.key, if key == "assets" { "a group like { \"data\": \"data:image/png;base64,...\" }" } else { "a group like { \"font_size\": 12 }" }, key, mut r); continue }
+            if key == "styles" { continue }
+            let at = "assets.${x.key}"
+            let src = word(x.val, "src", at, mut r)
+            if word(x.val, "data", at, mut r).is_empty() && (src.is_empty() || !template) { missing(x.val, "data", at, "Add \"data\", the file as base64 text.", mut r) }
+        }
+    }
+}
+
+/// Loads the fonts of `font_files`.
+pub fn read_fonts(root: JVal, mut r: Reader) needs { Files } {
+    let files = list(root, "font_files", "", mut r.report) ?? []
+    for i in 0..files.len() {
+        let at = "font_files[$i]"
+        if !is_group(files, i, "font_files", "{ \"name\": \"Inter\", \"src\": \"Inter.ttf\" }", "", mut r.report) { continue }
+        let name = word(files[i], "name", at, mut r.report)
+        let src = word(files[i], "src", at, mut r.report)
+        let data = word(files[i], "data", at, mut r.report)
+        if name.is_empty() { missing(files[i], "name", at, "Add \"name\", the name that texts use for this font.", mut r.report) }
+        if src.is_empty() && data.is_empty() { missing(files[i], "src", at, "Add \"src\", the name of a .ttf file.", mut r.report) }
+        let key = if data.is_empty() { "$at.src" } else { "$at.data" }
+        let font = try { parse_ttf(load_file(src, data, root)?)? } catch {
+            Error.Io => {
+                if !src.is_empty() { no_file(asset_name(src, root), key, mut r.report) }
+                r.fonts.broken.push(name)
+                continue
+            },
+            _ => {
+                r.report.error("bad_font", key, "The font \"$name\" cannot be read.", "Use a .ttf file. Files like .otf, .woff and .woff2 do not work.")
+                r.fonts.broken.push(name)
+                continue
+            },
+        }
+        r.fonts.faces.push(Face { name, font })
+    }
+}
+
+/// The number of each page and the number of the last page that is counted with it. A page with a `number` starts to count again.
+priv fn count_pages(items: [JVal], mut r: Report) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let first: u64 = 0
+    for i in 0..items.len() {
+        let next: u64 = if i == 0 { 1 } else { out[i - 1].0 + 1 }
+        if j_view(items[i], "number") is .Some(v) && !(v is .Null) {
+            let path = page_path(items[i], i)
+            let own = num(items[i], "number", 1.0, path, mut r)
+            if own < 1.0 || own > 1000000.0 || own != std.f64.floor(own) { r.error("bad_value", "$path.number", "\"number\" must be a whole number from 1 to 1000000.", "It is what {{page}} prints on this page. For a count that starts here write 1."); own = 1.0 }
+            for k in first..i { out[k].1 = next - 1 }
+            first = i
+            next = own.to_u64()
+        }
+        out.push((next, 0))
+    }
+    for k in first..out.len() { out[k].1 = out[out.len() - 1].0 }
+    out
+}
+
+/// The place of a page in the file as its author has it.
+priv fn page_path(page: JVal, i: u64) -> str {
+    let own = j_text(page, "")
+    if own.is_empty() { "pages[$i]" } else { own }
+}
+
+/// Reads a page without what stands on every page.
+priv fn read_page(page: JVal, at: str, root: JVal, mut r: Reader) -> Page needs { Files } {
+    let (width, height) = read_size(page, at, mut r.report)
+    let regions = list(page, "locked_regions", at, mut r.report) ?? []
+    for k in 0..regions.len() { if is_group(regions, k, "locked_regions", "{ \"x\": 0, \"y\": 0, \"w\": 595, \"h\": 80 }", at, mut r.report) { let _ = bounds(regions[k], "$at.locked_regions[$k]", mut r.report) } }
+    for key in ["id", "name"] { let _ = word(page, key, at, mut r.report) }
+    let _ = flag(page, "plain", false, at, mut r.report)
+    require(page, "elements", "Add \"elements\", the list of what to draw.", at, mut r.report)
+    Page { width, height, margins: read_margins(page, at, mut r.report), fill: paint(page, "fill", .None, at, mut r.report), every: [], elements: read_elements(page, at, root, mut r) }
+}
+
+/// Reads a document that is filled.
+pub fn read_document(root: JVal, mut r: Reader) -> Document needs { Files } {
+    let pages: Vec<Page> = []
+    if j_view(root, "every_page") is .Some(x) && !(x is .Null) {
+        if x is .Obj(_) { require(x, "elements", "Add \"elements\", the list of what to draw.", "every_page", mut r.report) }
+        else { wrong_type(x, "every_page", "a group like { \"elements\": [] }", "", mut r.report) }
+    }
+    let counts = count_pages(j_items(root, "pages") ?? [], mut r.report)
+    match j_view(root, "pages") {
+        .Some(.Arr(items)) => for i in 0..items.len() {
+            let page = items[i]
+            let at = page_path(page, i)
+            if !(page is .Obj(_)) { wrong_type(page, "pages[$i]", "a page like { \"size\": \"A4\", \"elements\": [] }", "", mut r.report); continue }
+            let kind = j_text(page, "type")
+            if kind == "repeat" || kind == "if" { r.report.error("wrong_kind", "$at.type", "A document cannot hold a \"$kind\".", "Set \"kind\" to \"template\" to have it filled."); continue }
+            r.page = counts[i].0
+            r.pages = counts[i].1
+            // It is read for a plain page too, so that its mistakes are always found.
+            let every: Vec<Element> = if j_view(root, "every_page") is .Some(x) { read_elements(x, "every_page", root, mut r) } else { [] }
+            let read = read_page(page, at, root, mut r)
+            if !(j_view(page, "plain") is .Some(.Bool(true))) { read.every = every }
+            pages.push(read)
+        },
+        .Some(v) => wrong_type(v, "pages", "a list", "", mut r.report),
+        .None => (),
+    }
+    if pages.is_empty() && r.report.errors == 0 { r.report.error("missing_key", "", "There is no page.", "Add \"pages\" like [{ \"size\": \"A4\", \"elements\": [] }].") }
+    let dpi = num(root, "dpi", DEFAULT_DPI, "", mut r.report)
+    if dpi < 1.0 || dpi > 2400.0 { r.report.error("bad_value", "dpi", "\"dpi\" must be between 1 and 2400.", "For print write 200 or 300."); dpi = DEFAULT_DPI }
+    Document { dpi, pages, files: std.mem.replace(mut r.files, FileTable { names: [], blobs: [] }) }
+}

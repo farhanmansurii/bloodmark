@@ -1,0 +1,965 @@
+namespace bloodmark
+
+pub struct TtfFont {
+    pub bytes: Vec<u8>
+    pub units: u32
+    pub ascent: i32
+    pub descent: i32
+    pub glyph_count: u32
+    pub loc_long: bool
+    pub num_hmetrics: u32
+    /// The lists that lead from a letter to its drawing: one for common letters, one for all of them. 0 when the font has no such list.
+    pub letters: u64
+    pub all_letters: u64
+    pub hmtx: u64
+    pub loca: u64
+    pub glyf: u64
+    pub gsub: u64
+    pub gpos: u64
+    pub gdef: u64
+    /// What swaps letters, for common text and for Hindi, and what moves letter pairs together.
+    /// `joins` makes one drawing of letters like "fi", which must not happen to letters with room between them.
+    /// `hindi_joins` works before the signs of a syllable are at their places, `hindi_looks` after that.
+    pub swaps: Vec<Lookup>
+    pub joins: Vec<Lookup>
+    pub hindi_joins: Vec<Lookup>
+    pub hindi_looks: Vec<Lookup>
+    pub kerns: Vec<Lookup>
+}
+
+/// A list of rules in the font, at `at`. `starts` has one bit for each letter that a rule can start with, because most letters have none.
+/// Rules for a `role` are only for letters that have it, the others for all.
+pub struct Lookup {
+    pub at: u64
+    pub starts: Vec<u64>
+    pub role: LetterRole
+}
+
+/// What a letter does in a syllable of Hindi. It says which rules of the font are for it and where it stands in the end.
+@derive(Copy, Eq)
+pub enum LetterRole {
+    Plain
+    /// "र्" before a consonant, the hook above the end of the syllable.
+    Hook
+    /// A consonant that is joined to the next one.
+    Half
+    /// "ि", which stands before its consonants.
+    Front
+    /// "ं" and other signs that stand behind the hook.
+    Last
+}
+
+/// A letter that is at `at` in the text.
+@derive(Copy)
+priv struct Letter { cp: u32, at: u32, syllable: u32 = 0, role: LetterRole = .Plain }
+
+pub struct Face {
+    pub name: str
+    pub font: TtfFont
+}
+
+@derive(Copy)
+pub struct ShapedGlyph {
+    pub gid: u32
+    pub cluster: u32
+    pub advance: f64
+    pub x_off: f64
+    pub y_off: f64
+}
+
+priv fn ttf_u16(b: [u8], at: u64) -> u32 {
+    if at + 1 >= b.len() { return 0 }
+    (b[at].to_u32() << 8) | b[at + 1].to_u32()
+}
+
+priv fn ttf_i16(b: [u8], at: u64) -> i32 {
+    let v = ttf_u16(b, at)
+    if v >= 32768 { v.to_i32() - 65536 } else { v.to_i32() }
+}
+
+priv fn ttf_u32(b: [u8], at: u64) -> u32 {
+    if at + 3 >= b.len() { return 0 }
+    (b[at].to_u32() << 24) | (b[at + 1].to_u32() << 16) | (b[at + 2].to_u32() << 8) | b[at + 3].to_u32()
+}
+
+priv fn ttf_tag(b: [u8], at: u64) -> str {
+    if at + 3 >= b.len() { return "" }
+    let s = ""
+    s.push_byte(b[at])
+    s.push_byte(b[at + 1])
+    s.push_byte(b[at + 2])
+    s.push_byte(b[at + 3])
+    s
+}
+
+priv fn find_table(b: [u8], tag: str) -> (u64, u64) {
+    if b.len() < 12 { return (0, 0) }
+    let n = ttf_u16(b, 4)
+    let i: u64 = 0
+    while i < n.to_u64() {
+        let at = 12 + i * 16
+        if ttf_tag(b, at) == tag {
+            return (ttf_u32(b, at + 8).to_u64(), ttf_u32(b, at + 12).to_u64())
+        }
+        i += 1
+    }
+    (0, 0)
+}
+
+pub fn parse_ttf(move bytes: Vec<u8>) -> TtfFont fails { Error } {
+    if bytes.len() < 12 { fail .Font }
+    let (head, head_len) = find_table(bytes, "head")
+    let (hhea, _) = find_table(bytes, "hhea")
+    let (maxp, _) = find_table(bytes, "maxp")
+    let (hmtx, _) = find_table(bytes, "hmtx")
+    let (cmap, _) = find_table(bytes, "cmap")
+    let (loca, _) = find_table(bytes, "loca")
+    let (glyf, _) = find_table(bytes, "glyf")
+    let (gsub, _) = find_table(bytes, "GSUB")
+    let (gpos, _) = find_table(bytes, "GPOS")
+    let (gdef, _) = find_table(bytes, "GDEF")
+    if head_len < 54 || hhea == 0 || maxp == 0 || hmtx == 0 || cmap == 0 { fail .Font }
+    let units = ttf_u16(bytes, head + 18)
+    if units == 0 { fail .Font }
+    let loc_long = ttf_i16(bytes, head + 50) == 1
+    let letters = letter_list(bytes, cmap, 4)
+    let all_letters = letter_list(bytes, cmap, 12)
+    let glyph_count = ttf_u16(bytes, maxp + 4)
+    let common = script_features(bytes, gsub, [])
+    let hindi = script_features(bytes, gsub, ["dev2", "deva", "DFLT"])
+    let swaps = feature_lookups(bytes, gsub, common, ["ccmp", "locl"], .Plain, 7, glyph_count)
+    let joins = feature_lookups(bytes, gsub, common, ["calt", "liga"], .Plain, 7, glyph_count)
+    let hindi_joins: Vec<Lookup> = []
+    for tag in ["ccmp", "nukt", "akhn", "rphf", "rkrf", "blwf", "half", "vatu", "cjct"] {
+        let role: LetterRole = match tag { "rphf" => .Hook, "half" => .Half, _ => .Plain }
+        for l in move feature_lookups(bytes, gsub, hindi, [tag.clone()], role, 7, glyph_count) { hindi_joins.push(l) }
+    }
+    let hindi_looks = feature_lookups(bytes, gsub, hindi, ["pres", "abvs", "blws", "psts", "haln", "calt"], .Plain, 7, glyph_count)
+    let kerns = feature_lookups(bytes, gpos, script_features(bytes, gpos, []), ["dist", "kern"], .Plain, 9, glyph_count)
+    TtfFont {
+        bytes,
+        units,
+        ascent: ttf_i16(bytes, hhea + 4),
+        descent: ttf_i16(bytes, hhea + 6),
+        glyph_count,
+        loc_long,
+        num_hmetrics: ttf_u16(bytes, hhea + 34),
+        letters,
+        all_letters,
+        hmtx,
+        loca,
+        glyf,
+        gsub,
+        gpos,
+        gdef,
+        swaps,
+        joins,
+        hindi_joins,
+        hindi_looks,
+        kerns,
+    }
+}
+
+/// How many of `n` sorted records start with `want` or less. They are `step` bytes apart.
+@overflow(wrap)
+priv fn records_up_to(b: [u8], at: u64, n: u32, step: u64, wide: bool, want: u32) -> u64 {
+    let low: u64 = 0
+    let high = n.to_u64()
+    while low < high {
+        let mid = (low + high) / 2
+        let start = if wide { ttf_u32(b, at + mid * step) } else { ttf_u16(b, at + mid * step) }
+        if start <= want { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+priv fn cmap_format4(font: TtfFont, sub: u64, cp: u32) -> u32 {
+    if cp > 65535 { return 0 }
+    let size = ttf_u16(font.bytes, sub + 6).to_u64()
+    let start_at = sub + 16 + size
+    let k = records_up_to(font.bytes, start_at, (size / 2).to_u32(), 2, false, cp)
+    if k == 0 { return 0 }
+    let i = (k - 1) * 2
+    if cp > ttf_u16(font.bytes, sub + 14 + i) { return 0 }
+    let delta = ttf_i16(font.bytes, start_at + size + i)
+    let range_at = start_at + size * 2 + i
+    let range = ttf_u16(font.bytes, range_at).to_u64()
+    if range == 0 { return ((cp.to_i32() + delta) & 65535).to_u32() }
+    let gid = ttf_u16(font.bytes, range_at + range + (cp - ttf_u16(font.bytes, start_at + i)).to_u64() * 2)
+    if gid == 0 { 0 } else { ((gid.to_i32() + delta) & 65535).to_u32() }
+}
+
+priv fn cmap_format12(font: TtfFont, sub: u64, cp: u32) -> u32 {
+    let k = records_up_to(font.bytes, sub + 16, ttf_u32(font.bytes, sub + 12), 12, true, cp)
+    if k == 0 { return 0 }
+    let at = sub + 16 + (k - 1) * 12
+    if cp > ttf_u32(font.bytes, at + 4) { 0 } else { ttf_u32(font.bytes, at + 8) + (cp - ttf_u32(font.bytes, at)) }
+}
+
+/// The place of the letter list with this format, or 0.
+priv fn letter_list(b: [u8], cmap: u64, format: u32) -> u64 {
+    for i in 0..ttf_u16(b, cmap + 2).to_u64() {
+        let platform = ttf_u16(b, cmap + 4 + i * 8)
+        let at = cmap + ttf_u32(b, cmap + 8 + i * 8).to_u64()
+        if (platform == 0 || platform == 3) && ttf_u16(b, at) == format { return at }
+    }
+    0
+}
+
+/// The number of a letter in the font, or 0 when the font does not have it.
+pub fn glyph_index(font: TtfFont, cp: u32) -> u32 {
+    let gid = if font.all_letters == 0 { 0 } else { cmap_format12(font, font.all_letters, cp) }
+    if gid == 0 && font.letters != 0 { cmap_format4(font, font.letters, cp) } else { gid }
+}
+
+pub fn glyph_advance_units(font: TtfFont, gid: u32) -> u32 {
+    if font.num_hmetrics == 0 { return 0 }
+    let idx = if gid < font.num_hmetrics { gid } else { font.num_hmetrics - 1 }
+    ttf_u16(font.bytes, font.hmtx + idx.to_u64() * 4)
+}
+
+pub fn units_to_pt(font: TtfFont, units: f64, size: f64) -> f64 {
+    units * size / font.units.to_f64()
+}
+
+/// The place of a letter in a coverage list of the font, or -1.
+priv fn coverage_index(font: TtfFont, base: u64, cov: u64, gid: u32) -> i32 {
+    let at = base + cov
+    let ranges = ttf_u16(font.bytes, at) == 2
+    let step: u64 = if ranges { 6 } else { 2 }
+    let k = records_up_to(font.bytes, at + 4, ttf_u16(font.bytes, at + 2), step, false, gid)
+    if k == 0 { return -1 }
+    let rec = at + 4 + (k - 1) * step
+    let start = ttf_u16(font.bytes, rec)
+    if !ranges { return if start == gid { (k - 1).to_i32() } else { -1 } }
+    if gid > ttf_u16(font.bytes, rec + 2) { -1 } else { (ttf_u16(font.bytes, rec + 4) + (gid - start)).to_i32() }
+}
+
+priv fn class_of(font: TtfFont, base: u64, def: u64, gid: u32) -> u32 {
+    if def == 0 { return 0 }
+    let at = base + def
+    if ttf_u16(font.bytes, at) == 1 {
+        let start = ttf_u16(font.bytes, at + 2)
+        return if gid >= start && gid < start + ttf_u16(font.bytes, at + 4) { ttf_u16(font.bytes, at + 6 + (gid - start).to_u64() * 2) } else { 0 }
+    }
+    let k = records_up_to(font.bytes, at + 4, ttf_u16(font.bytes, at + 2), 6, false, gid)
+    if k == 0 { return 0 }
+    let rec = at + 4 + (k - 1) * 6
+    if gid > ttf_u16(font.bytes, rec + 2) { 0 } else { ttf_u16(font.bytes, rec + 4) }
+}
+
+priv fn value_size(fmt: u32) -> u64 {
+    let n: u64 = 0
+    if (fmt & 1) != 0 { n += 2 }
+    if (fmt & 2) != 0 { n += 2 }
+    if (fmt & 4) != 0 { n += 2 }
+    if (fmt & 8) != 0 { n += 2 }
+    if (fmt & 16) != 0 { n += 2 }
+    if (fmt & 32) != 0 { n += 2 }
+    if (fmt & 64) != 0 { n += 2 }
+    if (fmt & 128) != 0 { n += 2 }
+    n
+}
+
+priv fn value_x_advance(font: TtfFont, at: u64, fmt: u32) -> i32 {
+    if (fmt & 4) == 0 { return 0 }
+    let skip: u64 = 0
+    if (fmt & 1) != 0 { skip += 2 }
+    if (fmt & 2) != 0 { skip += 2 }
+    ttf_i16(font.bytes, at + skip)
+}
+
+priv fn is_mark(font: TtfFont, gid: u32) -> bool {
+    if font.gdef == 0 { return false }
+    let class_off = ttf_u16(font.bytes, font.gdef + 4)
+    if class_off == 0 { return false }
+    class_of(font, font.gdef, class_off.to_u64(), gid) == 3
+}
+
+priv fn lookup_offset(b: [u8], table: u64, index: u32) -> u64 {
+    let list = table + ttf_u16(b, table + 8).to_u64()
+    if index >= ttf_u16(b, list) { return 0 }
+    list + ttf_u16(b, list + 2 + index.to_u64() * 2).to_u64()
+}
+
+/// Sets the bits of the letters that the rules of a lookup can start with.
+priv fn mark_starts(b: [u8], look: u64, far: u32, mut starts: Vec<u64>) {
+    for i in 0..ttf_u16(b, look + 4).to_u64() {
+        let (kind, sub) = subtable(b, look, i, far)
+        // The rules for letters in a row name their first letter after the ones that stand before it.
+        let first = if far == 7 && kind == 6 { sub + 6 + ttf_u16(b, sub + 2).to_u64() * 2 } else if far == 7 && kind == 5 { sub + 6 } else { sub + 2 }
+        let at = sub + ttf_u16(b, first).to_u64()
+        let ranges = ttf_u16(b, at) == 2
+        for k in 0..ttf_u16(b, at + 2).to_u64() {
+            let rec = at + 4 + k * (if ranges { 6 } else { 2 })
+            let from = ttf_u16(b, rec).to_u64()
+            for gid in from..=(if ranges { ttf_u16(b, rec + 2).to_u64() } else { from }) { if gid / 64 < starts.len() { starts[gid / 64] |= 1u64 << (gid % 64) } }
+        }
+    }
+}
+
+/// The features that a font has for a script in every language: for the first of `scripts` that it knows, or for all scripts.
+/// Those of a single language are left out, they would print the letters of Marathi in Hindi and those of Romanian in Turkish.
+priv fn script_features(b: [u8], table: u64, scripts: Vec<str>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if table == 0 { return out }
+    let list = table + ttf_u16(b, table + 4).to_u64()
+    let count = ttf_u16(b, list).to_u64()
+    let known: Vec<str> = []
+    for i in 0..count { known.push(ttf_tag(b, list + 2 + i * 6)) }
+    let first = scripts.find_index({ s => known.contains(s) })
+    for i in 0..count {
+        if first is .Some(k) && known[i] != scripts[k] { continue }
+        let script = list + ttf_u16(b, list + 6 + i * 6).to_u64()
+        let every = ttf_u16(b, script).to_u64()
+        if every == 0 { continue }
+        for k in 0..ttf_u16(b, script + every + 4).to_u64() {
+            let feature = ttf_u16(b, script + every + 6 + k * 2).to_u64()
+            if !out.contains(feature) { out.push(feature) }
+        }
+    }
+    out
+}
+
+/// The lookups of all `features` with one of these names, in the order of the font. A lookup of the kind `far` only points to the real one.
+priv fn feature_lookups(b: [u8], table: u64, features: Vec<u64>, tags: Vec<str>, role: LetterRole, far: u32, glyph_count: u32) -> Vec<Lookup> {
+    let numbers: Vec<u32> = []
+    let list = table + ttf_u16(b, table + 6).to_u64()
+    for f in features {
+        if !tags.contains(ttf_tag(b, list + 2 + f * 6)) { continue }
+        let feature = list + ttf_u16(b, list + 6 + f * 6).to_u64()
+        for k in 0..ttf_u16(b, feature + 2).to_u64() {
+            let number = ttf_u16(b, feature + 4 + k * 2)
+            if !numbers.contains(number) { numbers.push(number) }
+        }
+    }
+    numbers.sort()
+    let out: Vec<Lookup> = []
+    for number in numbers {
+        let at = lookup_offset(b, table, number)
+        if at == 0 { continue }
+        let starts: Vec<u64> = []
+        for _ in 0..glyph_count / 64 + 1 { starts.push(0) }
+        mark_starts(b, at, far, mut starts)
+        out.push(Lookup { at, starts, role })
+    }
+    out
+}
+
+/// Each of these swaps letters at `at` and returns how many it has dealt with, or 0 when its rule does not fit there.
+priv fn swap_single(font: TtfFont, sub: u64, mut glyphs: Vec<ShapedGlyph>, at: u64) -> u64 {
+    let gid = glyphs[at].gid
+    let place = coverage_index(font, sub, ttf_u16(font.bytes, sub + 2).to_u64(), gid)
+    if place < 0 { return 0 }
+    if ttf_u16(font.bytes, sub) == 1 { glyphs[at].gid = ((gid.to_i32() + ttf_i16(font.bytes, sub + 4)) & 65535).to_u32() }
+    else if place.to_u32() < ttf_u16(font.bytes, sub + 4) { glyphs[at].gid = ttf_u16(font.bytes, sub + 6 + place.to_u64() * 2) }
+    1
+}
+
+priv fn swap_ligature(font: TtfFont, sub: u64, mut glyphs: Vec<ShapedGlyph>, at: u64) -> u64 {
+    let place = coverage_index(font, sub, ttf_u16(font.bytes, sub + 2).to_u64(), glyphs[at].gid)
+    if place < 0 || place.to_u32() >= ttf_u16(font.bytes, sub + 4) { return 0 }
+    let set = sub + ttf_u16(font.bytes, sub + 6 + place.to_u64() * 2).to_u64()
+    for i in 0..ttf_u16(font.bytes, set).to_u64() {
+        let lig = set + ttf_u16(font.bytes, set + 2 + i * 2).to_u64()
+        let count = ttf_u16(font.bytes, lig + 2).to_u64()
+        if count == 0 || at + count > glyphs.len() { continue }
+        let fits = true
+        for c in 1..count { if glyphs[at + c].gid != ttf_u16(font.bytes, lig + 4 + (c - 1) * 2) { fits = false; break } }
+        if !fits { continue }
+        glyphs[at].gid = ttf_u16(font.bytes, lig)
+        for _ in 1..count { let _ = glyphs.try_remove(at + 1) }
+        return 1
+    }
+    0
+}
+
+/// True when the letters from `at` on are in the coverage lists at `lists`. `back` goes to the left.
+priv fn letters_fit(font: TtfFont, sub: u64, lists: u64, count: u64, glyphs: Vec<ShapedGlyph>, at: u64, back: bool) -> bool {
+    if if back { count > at } else { at + count > glyphs.len() } { return false }
+    for i in 0..count {
+        let gid = glyphs[if back { at - 1 - i } else { at + i }].gid
+        if coverage_index(font, sub, ttf_u16(font.bytes, lists + i * 2).to_u64(), gid) < 0 { return false }
+    }
+    true
+}
+
+/// A rule for letters in a row, for `chain` also with what stands before and after them. It names other lookups to use.
+priv fn swap_context(font: TtfFont, chain: bool, sub: u64, mut glyphs: Vec<ShapedGlyph>, at: u64, depth: u64) -> u64 {
+    // shortcut: only rules of format 3, the ones that common fonts use
+    if ttf_u16(font.bytes, sub) != 3 { return 0 }
+    let count: u64 = 0
+    let uses: u64 = 0
+    if chain {
+        let before = ttf_u16(font.bytes, sub + 2).to_u64()
+        let own = sub + 4 + before * 2
+        count = ttf_u16(font.bytes, own).to_u64()
+        let after = own + 2 + count * 2
+        let ahead = ttf_u16(font.bytes, after).to_u64()
+        uses = after + 2 + ahead * 2
+        if !letters_fit(font, sub, own + 2, count, glyphs, at, false) || !letters_fit(font, sub, sub + 4, before, glyphs, at, true) || !letters_fit(font, sub, after + 2, ahead, glyphs, at + count, false) { return 0 }
+    } else {
+        count = ttf_u16(font.bytes, sub + 2).to_u64()
+        uses = sub + 4
+        if !letters_fit(font, sub, sub + 6, count, glyphs, at, false) { return 0 }
+    }
+    if count == 0 { return 0 }
+    let first = if chain { uses + 2 } else { sub + 6 + count * 2 }
+    let total = glyphs.len()
+    for k in 0..ttf_u16(font.bytes, uses).to_u64() {
+        let look = lookup_offset(font.bytes, font.gsub, ttf_u16(font.bytes, first + k * 4 + 2))
+        let _ = swap_at(font, mut glyphs, at + ttf_u16(font.bytes, first + k * 4).to_u64(), look, depth + 1)
+    }
+    std.num.max(count + glyphs.len() - total, 1)
+}
+
+priv fn swap_at(font: TtfFont, mut glyphs: Vec<ShapedGlyph>, at: u64, look: u64, depth: u64) -> u64 {
+    if look == 0 || at >= glyphs.len() || depth > 8 { return 0 }
+    if (ttf_u16(font.bytes, look + 2) & 8) != 0 && is_mark(font, glyphs[at].gid) { return 0 }
+    for s in 0..ttf_u16(font.bytes, look + 4).to_u64() {
+        let (kind, sub) = subtable(font.bytes, look, s, 7)
+        let used = match kind {
+            1 => swap_single(font, sub, mut glyphs, at),
+            4 => swap_ligature(font, sub, mut glyphs, at),
+            5 | 6 => swap_context(font, kind == 6, sub, mut glyphs, at, depth),
+            _ => 0,
+        }
+        if used > 0 { return used }
+    }
+    0
+}
+
+/// The kind and the place of a rule of a lookup. A lookup of the kind `far` only points to it.
+priv fn subtable(b: [u8], look: u64, i: u64, far: u32) -> (u32, u64) {
+    let kind = ttf_u16(b, look)
+    let sub = look + ttf_u16(b, look + 6 + i * 2).to_u64()
+    if kind == far { (ttf_u16(b, sub + 2), sub + ttf_u32(b, sub + 4).to_u64()) } else { (kind, sub) }
+}
+
+priv fn Lookup.can_start(l: Lookup, gid: u32) -> bool {
+    let i = gid.to_u64()
+    i / 64 < l.starts.len() && (l.starts[i / 64] >> (i % 64)) & 1 == 1
+}
+
+priv fn is_deva(cp: u32) -> bool {
+    cp >= 0x0900 && cp <= 0x097F
+}
+
+priv fn is_deva_consonant(cp: u32) -> bool {
+    (cp >= 0x0915 && cp <= 0x0939) || (cp >= 0x0958 && cp <= 0x095F) || (cp >= 0x0978 && cp <= 0x097F)
+}
+
+priv fn is_deva_vowel(cp: u32) -> bool {
+    (cp >= 0x0904 && cp <= 0x0914) || cp == 0x0960 || cp == 0x0961 || (cp >= 0x0972 && cp <= 0x0977)
+}
+
+priv const HALANT: u32 = 0x094D
+
+priv fn code_at(letters: Vec<Letter>, i: u64) -> u32 { if i < letters.len() { letters[i].cp } else { 0 } }
+
+/// Finds the syllables of Hindi and what each letter does there. `hook` says that the font has a hook for "र्".
+priv fn read_syllables(mut letters: Vec<Letter>, hook: bool) {
+    let n = letters.len()
+    let i: u64 = 0
+    let number: u32 = 0
+    while i < n {
+        let start = i
+        if hook && code_at(letters, i) == 0x0930 && code_at(letters, i + 1) == HALANT && (is_deva_consonant(code_at(letters, i + 2)) || is_deva_vowel(code_at(letters, i + 2))) { i += 2 }
+        let first = i
+        for k in start..first { letters[k].role = .Hook }
+        while is_deva_consonant(code_at(letters, i)) {
+            let own = i
+            i += 1
+            if code_at(letters, i) == 0x093C { i += 1 }
+            if code_at(letters, i) != HALANT { break }
+            // A joiner after the "्" asks for the half letter, a non-joiner for the whole one.
+            if code_at(letters, i + 1) == 0x200C { i += 2; break }
+            if code_at(letters, i + 1) != 0x200D && !is_deva_consonant(code_at(letters, i + 1)) { break }
+            i += if code_at(letters, i + 1) == 0x200D { 2 } else { 1 }
+            for k in own..i { letters[k].role = .Half }
+        }
+        if i == first { i += 1 }
+        while i < n && is_mark_char(code_at(letters, i)) {
+            let cp = code_at(letters, i)
+            if cp == 0x093F || cp == 0x094E { letters[i].role = .Front } else if cp <= 0x0903 || (cp >= 0x0951 && cp <= 0x0954) { letters[i].role = .Last }
+            i += 1
+        }
+        number += 1
+        for k in start..i { letters[k].syllable = number }
+    }
+}
+
+/// Puts the signs of each syllable to their places when its letters are joined: "ि" before the letters that print as one, the hook behind them.
+/// A letter that keeps its "्" before another one stays in front of both.
+priv fn settle_signs(glyphs: Vec<ShapedGlyph>, letters: Vec<Letter>, halant: u32) -> Vec<ShapedGlyph> {
+    let places: Vec<(u64, u64)> = []
+    let syllable: u32 = 0
+    let base = false
+    let open = false
+    for k in 1..=glyphs.len() {
+        let i = glyphs.len() - k
+        let l = letters[glyphs[i].cluster.to_u64()]
+        if l.syllable != syllable { syllable = l.syllable; base = false; open = false }
+        if l.role is .Plain | .Half { if glyphs[i].gid != halant { base = true } else if base { open = true } }
+        let part: u64 = match l.role { .Hook => if open { 1 } else { 4 }, .Front => 2, .Last => 5, _ => if open { 0 } else { 3 } }
+        places.push(((syllable.to_u64() << 35) | (part << 32) | i, i))
+    }
+    places.sort_by_key({ p => p.0 })
+    places.map({ p => glyphs[p.1] })
+}
+
+/// How much closer two letters stand, or nothing when this rule does not know the pair.
+priv fn pair_adjust(font: TtfFont, sub: u64, left: u32, right: u32) -> Option<i32> {
+    let place = coverage_index(font, sub, ttf_u16(font.bytes, sub + 2).to_u64(), left)
+    if place < 0 { return .None }
+    let own = ttf_u16(font.bytes, sub + 4)
+    let step = value_size(own) + value_size(ttf_u16(font.bytes, sub + 6))
+    if ttf_u16(font.bytes, sub) == 1 {
+        if place.to_u32() >= ttf_u16(font.bytes, sub + 8) { return .None }
+        let set = sub + ttf_u16(font.bytes, sub + 10 + place.to_u64() * 2).to_u64()
+        let k = records_up_to(font.bytes, set + 2, ttf_u16(font.bytes, set), step + 2, false, right)
+        if k == 0 { return .None }
+        let rec = set + 2 + (k - 1) * (step + 2)
+        return if ttf_u16(font.bytes, rec) == right { .Some(value_x_advance(font, rec + 2, own)) } else { .None }
+    }
+    let a = class_of(font, sub, ttf_u16(font.bytes, sub + 8).to_u64(), left)
+    let b = class_of(font, sub, ttf_u16(font.bytes, sub + 10).to_u64(), right)
+    let wide = ttf_u16(font.bytes, sub + 14)
+    if a >= ttf_u16(font.bytes, sub + 12) || b == 0 || b >= wide { return .None }
+    .Some(value_x_advance(font, sub + 16 + (a.to_u64() * wide.to_u64() + b.to_u64()) * step, own))
+}
+
+priv fn apply_kern(font: TtfFont, l: Lookup, mut glyphs: Vec<ShapedGlyph>) {
+    for i in 1..glyphs.len() {
+        if !l.can_start(glyphs[i - 1].gid) { continue }
+        for s in 0..ttf_u16(font.bytes, l.at + 4).to_u64() {
+            let (kind, sub) = subtable(font.bytes, l.at, s, 9)
+            if kind != 2 { continue }
+            if pair_adjust(font, sub, glyphs[i - 1].gid, glyphs[i].gid) is .Some(n) { glyphs[i - 1].advance += n.to_f64(); break }
+        }
+    }
+}
+
+priv fn swap_letters(font: TtfFont, swaps: Vec<Lookup>, letters: Vec<Letter>, mut glyphs: Vec<ShapedGlyph>) {
+    for l in swaps {
+        let at: u64 = 0
+        while at < glyphs.len() {
+            let fits = l.can_start(glyphs[at].gid) && (l.role is .Plain || l.role == letters[glyphs[at].cluster.to_u64()].role)
+            at += if fits { std.num.max(swap_at(font, mut glyphs, at, l.at, 0), 1) } else { 1 }
+        }
+    }
+}
+
+pub fn shape_text(font: TtfFont, text: str, size: f64) -> Vec<ShapedGlyph> { shape_letters(font, text, size, true) }
+
+/// `joined` allows one drawing for letters like "fi".
+pub fn shape_letters(font: TtfFont, text: str, size: f64, joined: bool) -> Vec<ShapedGlyph> {
+    let letters: Vec<Letter> = []
+    let at: u64 = 0
+    let deva = false
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        letters.push(Letter { cp: d.c, at: at.to_u32() })
+        if is_deva(d.c) { deva = true }
+        at += d.len
+    }
+    if deva {
+        read_syllables(mut letters, font.hindi_joins.any({ l => l.role is .Hook }))
+        // The font expects the "र्" of the hook first, then "ि", then the consonants.
+        letters.sort_by_key({ l => (l.syllable.to_u64() << 35) | ((match l.role { .Hook => 0u64, .Front => 1u64, _ => 2u64 }) << 32) | l.at.to_u64() })
+    }
+    let glyphs: Vec<ShapedGlyph> = Vec.with_capacity(letters.len())
+    for i in 0..letters.len() {
+        let cp = letters[i].cp
+        let gid = glyph_index(font, cp)
+        let sign = seen_sign(cp)
+        // Joiners have glyphs in the fonts that need them. A soft hyphen has one too, but it must not print.
+        if sign == 0 && (gid == 0 || cp == 0xAD) { continue }
+        // Until the letters are in order, `cluster` counts the letters.
+        glyphs.push(ShapedGlyph { gid: if gid == 0 && sign == ' ' { glyph_index(font, ' ') } else { gid }, cluster: i.to_u32(), advance: 0.0, x_off: 0.0, y_off: 0.0 })
+    }
+    if deva {
+        swap_letters(font, font.hindi_joins, letters, mut glyphs)
+        glyphs = settle_signs(glyphs, letters, glyph_index(font, HALANT))
+        swap_letters(font, font.hindi_looks, letters, mut glyphs)
+    } else {
+        swap_letters(font, font.swaps, letters, mut glyphs)
+        if joined { swap_letters(font, font.joins, letters, mut glyphs) }
+    }
+    for i in 0..glyphs.len() {
+        glyphs[i].cluster = letters[glyphs[i].cluster.to_u64()].at
+        glyphs[i].advance = glyph_advance_units(font, glyphs[i].gid).to_f64()
+    }
+    for l in font.kerns { apply_kern(font, l, mut glyphs) }
+    for i in 0..glyphs.len() { glyphs[i].advance = units_to_pt(font, glyphs[i].advance, size) }
+    glyphs
+}
+
+pub fn shape_width(glyphs: Vec<ShapedGlyph>) -> f64 {
+    let w = 0.0
+    for g in glyphs { w += g.advance }
+    w
+}
+
+priv fn loca_at(font: TtfFont, gid: u32) -> u64 {
+    if font.loca == 0 { return 0 }
+    if font.loc_long { ttf_u32(font.bytes, font.loca + gid.to_u64() * 4).to_u64() }
+    else { ttf_u16(font.bytes, font.loca + gid.to_u64() * 2).to_u64() * 2 }
+}
+
+priv fn quad_to(move path: Vec<PathCmd>, x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> Vec<PathCmd> {
+    let c1x = x0 + (x1 - x0) * 2.0 / 3.0
+    let c1y = y0 + (y1 - y0) * 2.0 / 3.0
+    let c2x = x2 + (x1 - x2) * 2.0 / 3.0
+    let c2y = y2 + (y1 - y2) * 2.0 / 3.0
+    path.push(.Cubic(c1x, c1y, c2x, c2y, x2, y2))
+    path
+}
+
+priv fn glyph_simple(font: TtfFont, at: u64, contours: i32, ox: f64, oy: f64, scale: f64, move path: Vec<PathCmd>) -> Vec<PathCmd> {
+    let ends: Vec<u32> = []
+    let i: u64 = 0
+    while i < contours.to_u64() {
+        ends.push(ttf_u16(font.bytes, at + 10 + i * 2))
+        i += 1
+    }
+    if ends.len() == 0 { return path }
+    let points = ends[ends.len() - 1].to_u64() + 1
+    let inst_at = at + 10 + contours.to_u64() * 2
+    let inst_len = ttf_u16(font.bytes, inst_at)
+    let flag_at = inst_at + 2 + inst_len.to_u64()
+    let flags: Vec<u32> = []
+    let cursor = flag_at
+    while flags.len() < points {
+        if cursor >= font.bytes.len() { return path }
+        let f = font.bytes[cursor].to_u32()
+        cursor += 1
+        flags.push(f)
+        if (f & 8) != 0 {
+            if cursor >= font.bytes.len() { return path }
+            let rep = font.bytes[cursor].to_u64()
+            cursor += 1
+            let r: u64 = 0
+            while r < rep && flags.len() < points {
+                flags.push(f)
+                r += 1
+            }
+        }
+    }
+    let xs: Vec<i32> = []
+    let x = 0
+    for f in flags {
+        if (f & 2) != 0 {
+            if cursor >= font.bytes.len() { return path }
+            let dx = font.bytes[cursor].to_i32()
+            cursor += 1
+            if (f & 16) == 0 { x -= dx } else { x += dx }
+        } else if (f & 16) == 0 {
+            x += ttf_i16(font.bytes, cursor)
+            cursor += 2
+        }
+        xs.push(x)
+    }
+    let ys: Vec<i32> = []
+    let y = 0
+    for f in flags {
+        if (f & 4) != 0 {
+            if cursor >= font.bytes.len() { return path }
+            let dy = font.bytes[cursor].to_i32()
+            cursor += 1
+            if (f & 32) == 0 { y -= dy } else { y += dy }
+        } else if (f & 32) == 0 {
+            y += ttf_i16(font.bytes, cursor)
+            cursor += 2
+        }
+        ys.push(y)
+    }
+    let start: u64 = 0
+    for end in ends {
+        let last = end.to_u64()
+        if start > last || last >= xs.len() { return path }
+        // Build contour with implied on-curve midpoints.
+        let cx: Vec<f64> = []
+        let cy: Vec<f64> = []
+        let on: Vec<bool> = []
+        for p in start..=last {
+            cx.push(ox + xs[p].to_f64() * scale)
+            cy.push(oy + ys[p].to_f64() * scale)
+            on.push((flags[p] & 1) != 0)
+        }
+        let n = cx.len()
+        if n == 0 { start = last + 1; continue }
+        let first_on = 0
+        let found = false
+        for p in 0..n {
+            if on[p] { first_on = p; found = true; break }
+        }
+        let sx = cx[0]
+        let sy = cy[0]
+        if !found {
+            sx = (cx[0] + cx[n - 1]) / 2.0
+            sy = (cy[0] + cy[n - 1]) / 2.0
+        } else {
+            sx = cx[first_on]
+            sy = cy[first_on]
+        }
+        path.push(.Move(sx, sy))
+        let px = sx
+        let py = sy
+        let step: u64 = 1
+        while step <= n {
+            let idx = (first_on + step) % n
+            if on[idx] {
+                path.push(.Line(cx[idx], cy[idx]))
+                px = cx[idx]
+                py = cy[idx]
+            } else {
+                let next = (idx + 1) % n
+                let ex = cx[next]
+                let ey = cy[next]
+                if !on[next] {
+                    ex = (cx[idx] + cx[next]) / 2.0
+                    ey = (cy[idx] + cy[next]) / 2.0
+                }
+                path = quad_to(move path, px, py, cx[idx], cy[idx], ex, ey)
+                px = ex
+                py = ey
+                if on[next] { step += 1 }
+            }
+            step += 1
+        }
+        path.push(.Close)
+        start = last + 1
+    }
+    path
+}
+
+priv fn glyph_outline_at(font: TtfFont, gid: u32, ox: f64, oy: f64, scale: f64, depth: u64, move path: Vec<PathCmd>) -> Vec<PathCmd> {
+    if depth > 8 || gid >= font.glyph_count || font.glyf == 0 { return path }
+    let start = loca_at(font, gid)
+    let end = loca_at(font, gid + 1)
+    if end <= start { return path }
+    let at = font.glyf + start
+    let contours = ttf_i16(font.bytes, at)
+    if contours >= 0 { return glyph_simple(font, at, contours, ox, oy, scale, move path) }
+    let cursor = at + 10
+    let more = true
+    while more {
+        let flags = ttf_u16(font.bytes, cursor)
+        let component = ttf_u16(font.bytes, cursor + 2)
+        cursor += 4
+        let dx = 0.0
+        let dy = 0.0
+        if (flags & 1) != 0 {
+            if (flags & 2) != 0 {
+                dx = ttf_i16(font.bytes, cursor).to_f64()
+                dy = ttf_i16(font.bytes, cursor + 2).to_f64()
+            }
+            cursor += 4
+        } else {
+            cursor += 2
+        }
+        let cs = 1.0
+        if (flags & 8) != 0 {
+            cs = ttf_i16(font.bytes, cursor).to_f64() / 16384.0
+            cursor += 2
+        } else if (flags & 64) != 0 {
+            cs = ttf_i16(font.bytes, cursor).to_f64() / 16384.0
+            cursor += 4
+        } else if (flags & 128) != 0 {
+            cursor += 8
+        }
+        path = glyph_outline_at(font, component, ox + dx * scale, oy + dy * scale, scale * cs, depth + 1, move path)
+        more = (flags & 32) != 0
+    }
+    path
+}
+
+/// How high small letters like "x" are, in the units of the font.
+pub fn ttf_x_height(font: TtfFont) -> f64 {
+    let gid = glyph_index(font, 'x')
+    let at = loca_at(font, gid)
+    if gid == 0 || font.glyf == 0 || loca_at(font, gid + 1) <= at { return font.units.to_f64() / 2.0 }
+    ttf_i16(font.bytes, font.glyf + at + 8).to_f64()
+}
+
+/// Glyph outline in a Y-up em square scaled to `size`, origin at the glyph position.
+pub fn glyph_path(font: TtfFont, gid: u32, x: f64, y: f64, size: f64) -> Vec<PathCmd> {
+    let scale = size / font.units.to_f64()
+    let path: Vec<PathCmd> = []
+    glyph_outline_at(font, gid, x, y, scale, 0, move path)
+}
+
+priv fn push_u16(mut out: Vec<u8>, v: u32) {
+    out.push(((v >> 8) & 255).to_u8())
+    out.push((v & 255).to_u8())
+}
+
+priv fn push_u32b(mut out: Vec<u8>, v: u32) {
+    out.push(((v >> 24) & 255).to_u8())
+    out.push(((v >> 16) & 255).to_u8())
+    out.push(((v >> 8) & 255).to_u8())
+    out.push((v & 255).to_u8())
+}
+
+priv fn pad4(mut out: Vec<u8>) {
+    while out.len() % 4 != 0 { out.push(0) }
+}
+
+priv fn checksum(bytes: [u8], at: u64, len: u64) -> u32 {
+    let sum: u32 = 0
+    let i: u64 = 0
+    while i < len {
+        let b0 = if at + i < bytes.len() { bytes[at + i].to_u32() } else { 0 }
+        let b1 = if at + i + 1 < bytes.len() { bytes[at + i + 1].to_u32() } else { 0 }
+        let b2 = if at + i + 2 < bytes.len() { bytes[at + i + 2].to_u32() } else { 0 }
+        let b3 = if at + i + 3 < bytes.len() { bytes[at + i + 3].to_u32() } else { 0 }
+        sum = sum.wrapping_add((b0 << 24) | (b1 << 16) | (b2 << 8) | b3)
+        i += 4
+    }
+    sum
+}
+
+priv fn collect_gid(font: TtfFont, gid: u32, mut used: Vec<bool>) {
+    if gid >= font.glyph_count || used[gid.to_u64()] { return }
+    used[gid.to_u64()] = true
+    let start = loca_at(font, gid)
+    let end = loca_at(font, gid + 1)
+    if end <= start || font.glyf == 0 { return }
+    let at = font.glyf + start
+    if ttf_i16(font.bytes, at) >= 0 { return }
+    let cursor = at + 10
+    let more = true
+    while more {
+        let flags = ttf_u16(font.bytes, cursor)
+        let component = ttf_u16(font.bytes, cursor + 2)
+        collect_gid(font, component, mut used)
+        cursor += 4
+        cursor += if (flags & 1) != 0 { 4 } else { 2 }
+        if (flags & 8) != 0 { cursor += 2 }
+        else if (flags & 64) != 0 { cursor += 4 }
+        else if (flags & 128) != 0 { cursor += 8 }
+        more = (flags & 32) != 0
+    }
+}
+
+/// Subset that keeps original glyph ids so CID Identity maps stay valid.
+pub fn subset_ttf(font: TtfFont, gids: Vec<u32>) -> Vec<u8> {
+    let used: Vec<bool> = []
+    for _ in 0..font.glyph_count { used.push(false) }
+    if used.len() > 0 { used[0] = true }
+    for gid in gids { collect_gid(font, gid, mut used) }
+
+    let glyf: Vec<u8> = []
+    let loca: Vec<u8> = []
+    push_u32b(mut loca, 0)
+    for gid in 0..font.glyph_count {
+        if used[gid.to_u64()] {
+            let start = loca_at(font, gid)
+            let end = loca_at(font, gid + 1)
+            let i = start
+            while i < end {
+                glyf.push(font.bytes[font.glyf + i])
+                i += 1
+            }
+        }
+        push_u32b(mut loca, glyf.len().to_u32())
+    }
+
+    // Rebuild a small sfnt: head, hhea, maxp, hmtx, loca, glyf, cmap, post.
+    let tables = ["cmap", "glyf", "head", "hhea", "hmtx", "loca", "maxp", "post"]
+    let bodies: Vec<Vec<u8>> = []
+    for tag in tables {
+        if tag == "glyf" { bodies.push(glyf.clone()); continue }
+        if tag == "loca" { bodies.push(loca.clone()); continue }
+        if tag == "post" {
+            let post: Vec<u8> = []
+            push_u32b(mut post, 0x00030000)
+            for _ in 0..28 { post.push(0) }
+            bodies.push(post)
+            continue
+        }
+        let (off, len) = find_table(font.bytes, tag)
+        let body: Vec<u8> = []
+        let i: u64 = 0
+        while i < len {
+            body.push(font.bytes[off + i])
+            i += 1
+        }
+        if tag == "head" && body.len() >= 54 {
+            body[8] = 0
+            body[9] = 0
+            body[10] = 0
+            body[11] = 0
+            // long loca
+            body[50] = 0
+            body[51] = 1
+        }
+        bodies.push(body)
+    }
+
+    let n = tables.len()
+    let out: Vec<u8> = []
+    push_u32b(mut out, 0x00010000)
+    push_u16(mut out, n.to_u32())
+    // searchRange fields
+    push_u16(mut out, 128)
+    push_u16(mut out, 3)
+    push_u16(mut out, 0)
+    let dir = out.len()
+    for _ in 0..n {
+        for _b in 0..16 { out.push(0) }
+    }
+    let offsets: Vec<u64> = []
+    for i in 0..n {
+        pad4(mut out)
+        offsets.push(out.len())
+        for b in bodies[i] { out.push(b) }
+    }
+    pad4(mut out)
+    for i in 0..n {
+        let rec = dir + i * 16
+        let tag = tables[i]
+        out[rec] = tag.byte(0)
+        out[rec + 1] = tag.byte(1)
+        out[rec + 2] = tag.byte(2)
+        out[rec + 3] = tag.byte(3)
+        let len = bodies[i].len()
+        let sum = checksum(out, offsets[i], len)
+        let at = offsets[i]
+        out[rec + 4] = ((sum >> 24) & 255).to_u8()
+        out[rec + 5] = ((sum >> 16) & 255).to_u8()
+        out[rec + 6] = ((sum >> 8) & 255).to_u8()
+        out[rec + 7] = (sum & 255).to_u8()
+        out[rec + 8] = ((at >> 24) & 255).to_u8()
+        out[rec + 9] = ((at >> 16) & 255).to_u8()
+        out[rec + 10] = ((at >> 8) & 255).to_u8()
+        out[rec + 11] = (at & 255).to_u8()
+        out[rec + 12] = ((len >> 24) & 255).to_u8()
+        out[rec + 13] = ((len >> 16) & 255).to_u8()
+        out[rec + 14] = ((len >> 8) & 255).to_u8()
+        out[rec + 15] = (len & 255).to_u8()
+    }
+    let total = checksum(out, 0, out.len())
+    let magic: u32 = 0xB1B0AFBA
+    let adj = magic.wrapping_sub(total)
+    let (head_off, _) = find_table(out, "head")
+    if head_off + 12 <= out.len() {
+        let b0 = ((adj >> 24) & 255).to_u8()
+        let b1 = ((adj >> 16) & 255).to_u8()
+        let b2 = ((adj >> 8) & 255).to_u8()
+        let b3 = (adj & 255).to_u8()
+        out[head_off + 8] = b0
+        out[head_off + 9] = b1
+        out[head_off + 10] = b2
+        out[head_off + 11] = b3
+    }
+    out
+}
+
+pub fn face_named(faces: Vec<Face>, name: str) -> Option<u64> {
+    for i in 0..faces.len() {
+        if faces[i].name == name { return .Some(i) }
+    }
+    .None
+}

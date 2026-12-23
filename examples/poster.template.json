@@ -1,0 +1,160 @@
+{
+  "version": 1,
+  "kind": "template",
+  "pages": [
+    {
+      "size": "A3",
+      "fill": "#1d2f92",
+      "margins": 48,
+      "elements": [
+        {
+          "id": "waves",
+          "type": "repeat",
+          "each": "[0, 1, 2, 3, 4]",
+          "as": "line",
+          "elements": [
+            {
+              "type": "path",
+              "d": "M{{line * 31 - 168}} {{556 + line * 92}}q42 -17 84 0t84 0t84 0t84 0t84 0t84 0t84 0t84 0t84 0t84 0t84 0t84 0t84 0",
+              "stroke": "#ff9fb6",
+              "stroke_width": 10
+            }
+          ]
+        },
+        {
+          "id": "masts",
+          "type": "path",
+          "d": "M276 140L743.89 48V720H719.89V138.72L300 221.28V812H276Z",
+          "fill": "#ff9fb6"
+        },
+        {
+          "id": "boats",
+          "type": "repeat",
+          "each": "[0, 1]",
+          "as": "boat",
+          "elements": [
+            {
+              "type": "group",
+              "transform": { "translate": ["{{300 + boat * 443.89}}", "{{792 - boat * 92}}"] },
+              "elements": [
+                {
+                  "type": "path",
+                  "d": "M50 -50C2 0 -104 24 -252 6L-226 62C-206 92 -150 104 -98 102C-22 98 28 44 50 -50Z",
+                  "fill": "#ff9fb6"
+                },
+                {
+                  "type": "group",
+                  "clip": {
+                    "type": "path",
+                    "d": "M50 -50C2 0 -104 24 -252 6L-226 62C-206 92 -150 104 -98 102C-22 98 28 44 50 -50Z"
+                  },
+                  "elements": [
+                    {
+                      "type": "path",
+                      "d": "M{{boat * -474.89 - 375}} 40q42 -17 84 0t84 0t84 0t84 0t84 0t84 0t84 0t84 0t84 0t84 0t84 0t84 0",
+                      "stroke": "#1d2f92",
+                      "stroke_width": 10
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "lantern",
+          "type": "group",
+          "elements": [
+            {
+              "type": "line",
+              "x1": 509.94,
+              "y1": 170,
+              "x2": 509.94,
+              "y2": 278,
+              "stroke": "#ff9fb6",
+              "stroke_width": 10
+            },
+            { "type": "ellipse", "x": 319.94, "y": 278, "w": 380, "h": 380, "fill": "#ffd23b" },
+            { "type": "rect", "x": 463.94, "y": 266, "w": 92, "h": 22, "fill": "#ff9fb6" },
+            { "type": "rect", "x": 463.94, "y": 648, "w": 92, "h": 22, "fill": "#ff9fb6" }
+          ]
+        },
+        {
+          "type": "text",
+          "font": "Times-Roman",
+          "color": "#1d2f92",
+          "id": "day",
+          "x": 319.94,
+          "y": 342,
+          "max_width": 380,
+          "align": "center",
+          "text": "{{day}}",
+          "font_size": 294,
+          "letter_spacing": -6,
+          "line_height": 1
+        },
+        {
+          "type": "text",
+          "font": "Times-Roman",
+          "color": "#1d2f92",
+          "id": "month",
+          "x": 319.94,
+          "y": 560,
+          "max_width": 380,
+          "align": "center",
+          "text": "{{month}}",
+          "font_size": 56,
+          "letter_spacing": -1
+        },
+        {
+          "id": "programme",
+          "type": "repeat",
+          "each": "programme",
+          "as": "part",
+          "elements": [
+            {
+              "type": "text",
+              "font": "Times-Roman",
+              "color": "#ff9fb6",
+              "x": 48,
+              "y": "{{48 + index * min(74, 490 / count(programme))}}",
+              "max_width": 208,
+              "text": "{{part.time}}\n{{part.what}}",
+              "font_size": 21,
+              "line_height": 1.15
+            }
+          ]
+        },
+        {
+          "type": "repeat",
+          "each": "[min(136, 745.89 / (0.1 + 0.47 * len(title)))]",
+          "as": "size",
+          "elements": [
+            {
+              "type": "text",
+              "font": "Times-Roman",
+              "color": "#ff9fb6",
+              "id": "title",
+              "x": "{{48 - size * 0.016}}",
+              "y": "{{1090.55 - size * 0.683}}",
+              "text": "{{title}}",
+              "font_size": "{{size}}",
+              "letter_spacing": "{{size * -0.03}}"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "font": "Times-Roman",
+          "color": "#ff9fb6",
+          "id": "about",
+          "x": 48,
+          "y": 1128.21,
+          "max_width": 745.89,
+          "text": "{{about}}",
+          "font_size": 21
+        }
+      ]
+    }
+  ]
+}

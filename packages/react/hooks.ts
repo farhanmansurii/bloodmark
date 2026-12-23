@@ -1,5 +1,5 @@
 import { useMemo, useRef } from "react";
-import { Editor, type Doc } from "../editor/index.ts";
+import { Editor, type Doc } from "@bloodmark/editor";
 
 /** Keep one headless editor for a document. Controlled hosts pass the next doc in. */
 export function useEditor(doc: Doc) {

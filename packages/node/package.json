@@ -1,5 +1,5 @@
 {
-  "name": "@render/node",
+  "name": "@bloodmark/node",
   "version": "0.1.0",
   "type": "module",
   "main": "./src/index.ts",

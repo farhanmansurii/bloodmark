@@ -1,0 +1,232 @@
+namespace bloodmark
+
+priv const CELL_LINE: f64 = 1.2
+
+/// What stands in a cell, broken into lines for the space from `x` to `x + w`.
+/// `mixed` is text with more than one look, laid out from 0 down with its first line standing on `first`.
+pub struct Cell {
+    pub text: str = ""
+    pub x: f64
+    pub w: f64
+    pub align: Align
+    pub font: Font
+    pub italic: bool
+    pub color: Color
+    pub fill: Color
+    pub lines: Vec<(u64, u64)> = []
+    pub mixed: Option<TextEl> = .None
+    pub first: f64 = 0.0
+    /// The size of the first line, how far the last line is below it, and the height that the row needs.
+    pub size: f64
+    pub deep: f64 = 0.0
+    pub h: f64
+}
+
+/// The header, a row or a footer line. `y` is its top, `fill` is behind all of it.
+/// `closed` has the lines between columns that do not go through it, because a cell covers them.
+pub struct Band {
+    pub y: f64 = 0.0
+    pub h: f64
+    pub cells: Vec<Cell>
+    pub fill: Color = CLEAR
+    pub closed: Vec<u64> = []
+}
+
+/// A table with the place of every line. The page split and the drawing both use this, so they always agree.
+pub struct TableLayout {
+    pub header: Band
+    pub rows: Vec<Band>
+    pub footer: Vec<Band>
+}
+
+pub fn Band.sum(bands: [Band]) -> f64 {
+    let h = 0.0
+    for b in bands { h += b.h }
+    h
+}
+
+pub fn TableLayout.height(l: TableLayout) -> f64 { l.header.h + Band.sum(l.rows) + Band.sum(l.footer) }
+
+pub fn TableLayout.count(l: TableLayout) -> u64 { 1 + l.rows.len() + l.footer.len() }
+
+/// The bands from the top down: the header, the rows, the footer lines.
+pub fn TableLayout.band(l: TableLayout, i: u64) -> view Band {
+    if i == 0 { l.header } else if i <= l.rows.len() { l.rows[i - 1] } else { l.footer[i - 1 - l.rows.len()] }
+}
+
+priv fn column_widths(t: TableEl) -> Vec<f64> {
+    let fixed = 0.0
+    let open: u64 = 0
+    for col in t.columns { if col.width > 0.0 { fixed += col.width } else { open += 1 } }
+    let share = if open == 0 { 0.0 } else { std.f64.max(t.w - fixed, 0.0) / open.to_f64() }
+    let widths: Vec<f64> = []
+    for col in t.columns { widths.push(if col.width > 0.0 { col.width } else { share }) }
+    widths
+}
+
+/// Places a cell. Its row is never lower than `least`.
+priv fn make_cell(t: TableEl, c: TableCell, x: f64, w: f64, least: f64, faces: Vec<Face>) -> Cell {
+    let inner = w - t.padding * 2.0
+    let step = t.font_size * CELL_LINE
+    let cell = Cell { x: x + t.padding, w: inner, align: c.align, font: c.font, italic: c.italic, color: c.color, fill: c.fill, size: t.font_size, h: std.f64.max(least, step) }
+    if c.runs.is_empty() {
+        cell.text = c.text.clone()
+        cell.lines = break_lines(c.text, if inner > 0.0 { inner } else { NO_WRAP }, { a, b => text_width(c.text[a..b], c.font, t.font_size, faces) })
+        cell.deep = (cell.lines.len() - 1).to_f64() * step
+        cell.h += cell.deep
+        return cell
+    }
+    let words = TextEl { x: cell.x, y: 0.0, max_width: inner, wrap: true, font_size: t.font_size, color: c.color, paragraphs: [Paragraph { align: c.align, line_height: step, list: .None, runs: c.runs.clone() }] }
+    let lines = layout_text(words, faces)
+    for line in lines { cell.h = std.f64.max(cell.h, line.h) }
+    for piece in lines[0].pieces { cell.size = std.f64.max(cell.size, c.runs[piece.run].size) }
+    cell.first = lines[0].base
+    cell.deep = lines[lines.len() - 1].base - cell.first
+    cell.h += cell.deep
+    cell.mixed = .Some(words)
+    cell
+}
+
+/// A row is as high as its longest cell needs, and never lower than `least`.
+priv fn make_band(t: TableEl, least: f64, move cells: Vec<Cell>) -> Band {
+    let h = std.f64.max(least, t.font_size * CELL_LINE)
+    for c in cells { h = std.f64.max(h, c.h) }
+    Band { h, cells }
+}
+
+/// A row, or a footer line with cells: every cell starts at the line of its column.
+priv fn make_row(t: TableEl, row: Vec<TableCell>, widths: Vec<f64>, faces: Vec<Face>) -> Band {
+    let cells: Vec<Cell> = []
+    let closed: Vec<u64> = []
+    let x = t.x
+    let at: u64 = 0
+    for c in row {
+        if at >= widths.len() { break }
+        let w = widths[at]
+        for k in at + 1..std.num.min(at + c.span, widths.len()) { w += widths[k]; closed.push(k) }
+        cells.push(make_cell(t, c, x, w, t.row_height, faces))
+        x += w
+        at += c.span
+    }
+    Band { closed, ..make_band(t, t.row_height, cells) }
+}
+
+/// A footer line with a label and an amount. The amount is never broken. When it is wider than its column, the label makes room.
+priv fn make_foot(t: TableEl, f: TableFooter, widths: Vec<f64>, faces: Vec<Face>) -> Band {
+    let look = f.look
+    let own = text_width(f.text, look.font, t.font_size, faces) + t.padding * 2.0
+    let column = if widths.len() > 1 { widths[widths.len() - 1] } else { t.w / 2.0 }
+    let amount = if own > column { own + t.font_size } else { column }
+    let label = make_cell(t, TableCell { text: f.label.clone(), fill: CLEAR, align: if t.footer_right { .Right } else { .Left }, ..look.clone() }, t.x, t.w - amount, t.row_height, faces)
+    let value = Cell { text: f.text.clone(), x: t.x + t.w - own + t.padding, w: own - t.padding * 2.0, align: .Right, font: look.font, italic: look.italic, color: look.color, fill: CLEAR, lines: [(0, f.text.len())], size: t.font_size, h: 0.0 }
+    let closed: Vec<u64> = []
+    let x = 0.0
+    for k in 1..widths.len() {
+        x += widths[k - 1]
+        // Only a line between the label and the amount goes on through them.
+        if x + 0.01 < t.w - amount || x > t.w - own + 0.01 { closed.push(k) }
+    }
+    Band { closed, ..make_band(t, t.row_height, [label, value]) }
+}
+
+pub fn layout_table(t: TableEl, faces: Vec<Face>) -> TableLayout {
+    let widths = column_widths(t)
+    let header: Vec<Cell> = []
+    let x = t.x
+    for i in 0..t.columns.len() {
+        let c = t.columns[i]
+        header.push(make_cell(t, TableCell { text: c.label.clone(), font: t.bold_font, color: t.header_color, align: c.look.align }, x, widths[i], t.header_height, faces))
+        x += widths[i]
+    }
+    let l = TableLayout { header: if t.header { make_band(t, t.header_height, header) } else { Band { h: 0.0, cells: [] } }, rows: [], footer: [] }
+    l.header.y = t.y
+    let y = t.y + l.header.h
+    for row in t.rows {
+        let striped = (t.first_row + l.rows.len()) % 2 == 0
+        l.rows.push(Band { y, fill: if striped { t.stripe } else { CLEAR }, ..make_row(t, row, widths, faces) })
+        y += l.rows[l.rows.len() - 1].h
+    }
+    for f in t.footer {
+        l.footer.push(Band { y, fill: f.look.fill, ..if f.cells.is_empty() { make_foot(t, f, widths, faces) } else { make_row(t, f.cells, widths, faces) } })
+        y += l.footer[l.footer.len() - 1].h
+    }
+    l
+}
+
+priv fn emit_band(mut dl: DisplayList, t: TableEl, band: Band, pen: Pen, faces: Vec<Face>) {
+    let step = t.font_size * CELL_LINE
+    for c in band.cells {
+        // Capital letters are 0.72 high in common fonts. Their middle is the middle of the row, the same for all cells.
+        let base = band.y + (band.h - c.deep) / 2.0 + c.size * 0.36
+        if c.mixed is .Some(words) { emit_text_el(mut dl, TextEl { y: base - c.first, ..words.clone() }, pen, faces) }
+        for i in 0..c.lines.len() {
+            let (from, to) = c.lines[i]
+            let x = match c.align { .Left => c.x, .Center => c.x + c.w / 2.0, .Right => c.x + c.w }
+            emit_text(mut dl, c.text[from..to], c.font, t.font_size, c.color, c.italic, x, c.align, base + i.to_f64() * step, pen, faces)
+        }
+    }
+}
+
+priv fn emit_fill(mut dl: DisplayList, path: Vec<PathCmd>, move fill: Paint, pen: Pen) {
+    emit_painted_path(mut dl, transform_path(path, pen.m, pen.page_h), fill, Stroke.none(), .Nonzero, pen.opacity, pen.opacity, pen.m, pen.page_h)
+}
+
+priv fn emit_rule(mut dl: DisplayList, move paint: Paint, path: Vec<PathCmd>, pen: Pen) {
+    let stroke = Stroke { paint, width: 0.6, dash: [], dash_offset: 0.0, cap: .Butt, join: .Miter }
+    emit_painted_path(mut dl, transform_path(path, pen.m, pen.page_h), .None, stroke, .Nonzero, pen.opacity, pen.opacity, pen.m, pen.page_h)
+}
+
+/// The colours behind the cells and the lines between the columns.
+priv fn emit_back(mut dl: DisplayList, t: TableEl, l: TableLayout, pen: Pen) {
+    if l.header.h > 0.0 { emit_fill(mut dl, rect_path(t.x, t.y, t.w, l.header.h), t.header_fill.clone(), pen) }
+    for i in 0..l.count() {
+        let b = l.band(i)
+        if b.fill.a > 0 { emit_fill(mut dl, rect_path(t.x, b.y, t.w, b.h), .Solid(b.fill), pen) }
+        for c in b.cells { if c.fill.a > 0 { emit_fill(mut dl, rect_path(c.x - t.padding, b.y, c.w + t.padding * 2.0, b.h), .Solid(c.fill), pen) } }
+    }
+    if t.column_rule.a == 0 { return }
+    let widths = column_widths(t)
+    let x = t.x
+    for k in 1..widths.len() {
+        x += widths[k - 1]
+        // One line for as many rows as it goes through.
+        let from = t.y
+        let to = t.y
+        for i in 0..l.count() {
+            let b = l.band(i)
+            if !b.closed.contains(k) { to = b.y + b.h; if i + 1 < l.count() { continue } }
+            if to > from { emit_rule(mut dl, .Solid(t.column_rule), [.Move(x, from), .Line(x, to)], pen) }
+            from = b.y + b.h
+            to = from
+        }
+    }
+}
+
+pub fn emit_table(mut dl: DisplayList, t: TableEl, pen: Pen, faces: Vec<Face>) {
+    let l = layout_table(t, faces)
+    let last = l.band(l.count() - 1)
+    let h = last.y + last.h - t.y
+    let k = std.f64.max(std.f64.min(t.radius, std.f64.min(t.w, h) / 2.0), 0.0)
+    let frame = round_rect_path(t.x, t.y, t.w, h, k, k, k, k)
+    if k > 0.0 {
+        push_save(mut dl)
+        let op = Op.blank(.Clip)
+        dl.ops.push(Op { path: transform_path(frame, pen.m, pen.page_h), ..op })
+    }
+    emit_back(mut dl, t, l, pen)
+    if k > 0.0 { push_restore(mut dl) }
+    let rows = l.rows.len()
+    for i in 0..l.count() {
+        let b = l.band(i)
+        emit_band(mut dl, t, b, pen, faces)
+        // A header without a background needs a line to stand apart from the rows.
+        let ruled = if i == 0 { b.h > 0.0 && t.header_fill is .None } else { i <= rows }
+        if !ruled { continue }
+        let y = b.y + b.h
+        // Rounded corners make the lines near them shorter.
+        let near = std.f64.min(std.f64.min(y - t.y, t.y + h - y), k)
+        let cut = k - std.f64.sqrt(std.f64.max(k * k - (k - near) * (k - near), 0.0))
+        emit_rule(mut dl, t.rule.clone(), [.Move(t.x + cut, y), .Line(t.x + t.w - cut, y)], pen)
+    }
+    if t.border { emit_rule(mut dl, t.rule.clone(), frame, pen) }
+}

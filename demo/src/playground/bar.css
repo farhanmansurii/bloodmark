@@ -1,0 +1,51 @@
+/* The strip above the paper. The name stands in the middle of the desk, as long as the actions leave it room. */
+.pg-bar {
+  grid-area: bar; container: bar / inline-size; min-width: 0; margin-left: -12px; padding: 0 10px 0 12px;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: center; gap: 8px;
+}
+.pg-file { grid-column: 2; display: flex; align-items: center; min-width: 0; font-weight: 500; }
+.pg-file i { margin-left: -7px; padding-right: 8px; font-style: normal; font-weight: 400; color: var(--ink-2); pointer-events: none; transition: opacity 120ms ease; }
+.pg-file:focus-within i { opacity: 0; }
+.pg-name {
+  height: var(--h-s); min-width: 36px; max-width: min(320px, 40vw); padding: 0 8px; border: 0; border-radius: var(--r-s); background: none;
+  text-align: right; text-overflow: ellipsis; field-sizing: content; cursor: text; transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+.pg-name:focus { outline: none; background: var(--sheet); box-shadow: inset 0 0 0 1px var(--blue), 0 0 0 3px var(--blue-tint); }
+@media (hover: hover) and (pointer: fine) {
+  .pg-name:hover:not(:focus) { background: var(--hover); }
+}
+.pg-acts { grid-column: 3; justify-self: end; display: flex; align-items: center; gap: 2px; }
+@container bar (max-width: 640px) { .pg-agent-open { width: var(--h); padding: 0; } .pg-agent-open span > span { display: none; } }
+@container bar (max-width: 460px) {
+  .pg-file { grid-column: 1; }
+  /* The mark says who it is. The room belongs to the name of the file. */
+  .pg-bar .pg-brand span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+
+.pg-brand { display: flex; align-items: center; gap: 9px; font-size: 15px; line-height: 20px; letter-spacing: -0.01em; user-select: none; }
+
+/* The button with its small menu reads as one control. */
+.pg-split { display: flex; gap: 1px; margin-left: 8px; }
+.pg-split > .bm-btn:not(:only-child) { border-radius: var(--r-s) 0 0 var(--r-s); transform-origin: 100% 50%; }
+.pg-split > .bm-btn[data-square] { width: 28px; border-radius: 0 var(--r-s) var(--r-s) 0; transform-origin: 0 50%; }
+.pg-export[aria-disabled] { color: var(--ink-2); }
+.pg-export[aria-disabled] svg { color: var(--blood); }
+
+.pg-turns { display: inline-grid; justify-items: center; }
+.pg-turns > span {
+  grid-area: 1 / 1; display: inline-flex; align-items: center; gap: 6px; opacity: 0; filter: blur(2px);
+  transition: opacity 140ms ease, filter 140ms ease;
+}
+.pg-turns > [data-on] { opacity: 1; filter: none; }
+.pg-spin { width: 16px; height: 16px; border: 1.5px solid; border-right-color: transparent; border-radius: 50%; animation: pg-spin 600ms linear infinite; }
+@keyframes pg-spin { to { transform: rotate(1turn); } }
+
+.pg-agent { display: grid; gap: 12px; }
+.pg-agent > p { color: var(--ink-2); }
+.pg-agent footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pg-agent footer .bm-btn:first-child { margin-left: -12px; }
+.pg-agent footer .bm-btn[data-kind="primary"] { margin-left: auto; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pg-spin { animation-name: none; }
+}

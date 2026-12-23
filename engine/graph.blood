@@ -1,0 +1,565 @@
+namespace bloodmark
+
+// Graphs. Filling works out the names and numbers of a graph in a template. Reading a document makes the shapes and words that a graph prints.
+
+/// For series without a colour of their own. They are checked for colour-blind readers and for print, so there are only four.
+priv const SERIES_COLORS: [str; 4] = ["#2f6fed", "#d9622b", "#1f9e8a", "#8a4fd3"]
+priv const WORDS: Color = Color.rgb(0x4b, 0x55, 0x63)
+priv const GRID: Color = Color.rgb(0xe5, 0xe7, 0xeb)
+priv const AXIS: Color = Color.rgb(0x9c, 0xa3, 0xaf)
+
+priv fn is_color(s: str) -> bool { try { parse_color(s)?; true } catch { _ => false } }
+
+/// The rows as the names that a formula can use: `item`, `index` and the fields of the row, which win.
+priv fn graph_rows(el: JVal, path: str, root: JVal, mut f: Fill, mut r: Report) -> Vec<std.json.Value> {
+    let rows: Vec<std.json.Value> = []
+    let given = formula_value(el, "rows", path, root, mut f, mut r)
+    if f.blind { return rows }
+    match given {
+        .None => (),
+        .Some(.Array(items)) => for x in items {
+            let own = if x is .Object(o) { o.clone() } else { json_value(to_tree(x)) }
+            let row = std.json.object()
+            row.push("item", own)
+            row.push("index", std.json.Value.from_u64(rows.len()))
+            if own is .Object { keys, values } { for i in 0..keys.len() { row.push(keys[i], values[i]) } }
+            rows.push(row.finish())
+        },
+        .Some(v) => r.error("not_a_list", "$path.rows", "\"rows\" must be a list, but it is ${v.kind()}.", "Use a list of the data, for example \"{{months}}\"."),
+    }
+    rows
+}
+
+/// The value of a formula for each row. It is worked out and reported like the column of a table.
+priv fn each_row(src: str, at: str, numbers: bool, rows: Vec<std.json.Value>, mut f: Fill, mut r: Report) -> Vec<expr.Value> {
+    if f.blind { let _ = work_out(src, at, f, mut r); return [] }
+    let problems: Vec<expr.TableProblem> = []
+    let table = expr.Table { columns: [expr.Column { key: "", label: "", formula: .Some(src.clone()), format: .None }], footers: [] }
+    let values = expr.compute_table(table, rows, mut f.ctx, mut problems).rows.map({ cells => cells[0].value.clone() })
+    let wrong: Vec<u64> = []
+    if numbers { for i in 0..values.len() { if !(values[i] is .Number(_) || values[i] is .Null) { wrong.push(i) } } }
+    if problems.is_empty() && !wrong.is_empty() {
+        let error = expr.ExprError { message: "a number is needed, but this is ${values[wrong[0]].kind()}", position: 0 }
+        problems.push(expr.TableProblem { part: .Value, footer: false, index: 0, row: .Some(wrong[0]), rows: wrong.len(), error })
+    }
+    for p in problems { report_table(p, src, at, "", numbers, rows.len(), "", f, mut r) }
+    values
+}
+
+/// A text with its `{{ }}` worked out for each row.
+priv fn text_each_row(text: str, at: str, rows: Vec<std.json.Value>, mut f: Fill, mut r: Report) -> Vec<str> {
+    let out: Vec<str> = rows.map({ _ => "" })
+    let from: u64 = 0
+    while next_formula(text, from, at, mut r) is .Some(p) {
+        let src = text[p.from..p.to].clone()
+        let values = each_row(src, at, false, rows, mut f, mut r)
+        for i in 0..out.len() {
+            out[i].push(text[from..p.start])
+            if printed(values[i]) is .Some(word) { out[i].push(word) }
+            else { r.error("bad_type", at, "\"${src.trim()}\" is ${values[i].kind()}, so it cannot be printed as text.", "Print one field of it.") }
+        }
+        from = p.end
+    }
+    for i in 0..out.len() { out[i].push(text[from..]) }
+    out
+}
+
+/// The one that is there most often.
+priv fn most_common(words: Vec<str>) -> Option<str> {
+    let names: Vec<str> = []
+    let counts: Vec<u64> = []
+    for word in words {
+        let i = names.find_index({ name => name == word }) ?? names.len()
+        if i == names.len() { names.push(word.clone()); counts.push(0) }
+        counts[i] += 1
+    }
+    let best: u64 = 0
+    for i in 0..counts.len() { if counts[i] > counts[best] { best = i } }
+    if names.is_empty() { .None } else { .Some(names[best].clone()) }
+}
+
+priv fn num_field(key: str, n: f64) -> JField { JField { key: key.clone(), val: .Num(rounded(n)) } }
+
+priv fn text_field(key: str, s: str) -> JField { JField { key: key.clone(), val: .Str(s.clone()) } }
+
+/// The series `i` of a graph, as a document has it.
+priv fn fill_series(one: JVal, i: u64, at: str, root: JVal, rows: Vec<std.json.Value>, mut f: Fill, mut r: Report) -> JVal {
+    let out: Vec<JField> = []
+    let label = label_of(one, at, root, mut f, mut r)
+    if !label.is_empty() { out.push(text_field("label", label)) }
+    let values: Vec<JVal> = []
+    let (src, src_path) = formula_of(one, at)
+    if src.is_empty() {
+        r.error("missing_key", at, "This series has no \"value\".", "Add a formula for each row, for example \"value\": \"trips\".")
+        for _ in rows { values.push(.Null) }
+    } else { for v in each_row(src, src_path, true, rows, mut f, mut r) { values.push(if v is .Number(_) { to_tree(v) } else { .Null }) } }
+    out.push(JField { key: "values", val: .Arr(values) })
+    if format_of(one, at, mut r) is .Some(format) { out.push(text_field("format", format)) }
+    let own = if i < SERIES_COLORS.len() { SERIES_COLORS[i].clone() } else { "" }
+    let color = word(one, "color", at, mut r)
+    if !color.contains("{{") {
+        if color.is_empty() { color = own }
+        if !color.is_empty() { out.push(text_field("color", color)) }
+        return .Obj(out)
+    }
+    let colors = text_each_row(color, "$at.color", rows, mut f, mut r)
+    for k in 0..colors.len() {
+        if !colors[k].is_empty() && !is_color(colors[k]) { r.error("bad_value", "$at.color", "\"${colors[k]}\" is not a colour.", "Write a colour like \"#1d2126\"."); colors[k] = "" }
+        if colors[k].is_empty() { colors[k] = own.clone() }
+    }
+    // The series has the colour that most of its rows have, and only the others have one of their own.
+    let main = most_common(colors) ?? own
+    if !main.is_empty() { out.push(text_field("color", main)) }
+    if colors.any({ x => x != main }) { out.push(JField { key: "colors", val: .Arr(colors.map({ x => if x == main { JVal.Null } else { JVal.Str(x.clone()) } })) }) }
+    .Obj(out)
+}
+
+/// Works out the names and the numbers of the graph of a template. All its other keys are in `fields` already.
+priv fn fill_graph(el: JVal, path: str, root: JVal, mut f: Fill, mut r: Report, mut fields: Vec<JField>) {
+    let rows = graph_rows(el, path, root, mut f, mut r)
+    let label = word(el, "label", path, mut r)
+    if !label.is_empty() { fields.push(JField { key: "names", val: .Arr(text_each_row(label, "$path.label", rows, mut f, mut r).map({ name => JVal.Str(name.clone()) })) }) }
+    let series: Vec<JVal> = []
+    let given = need_list(el, "series", "Add what to draw, for example \"series\": [{ \"value\": \"trips\" }].", path, mut r) ?? []
+    for i in 0..given.len() { if is_group(given, i, "series", "{ \"value\": \"trips\" }", path, mut r) { series.push(fill_series(given[i], i, "$path.series[$i]", root, rows, mut f, mut r)) } }
+    fields.push(JField { key: "series", val: if series.is_empty() { .Failed } else { .Arr(series) } })
+}
+
+/// One number and text for each row. A row without a number shows nothing.
+priv struct Series {
+    label: str
+    format: str
+    color: Color
+    /// For rows with a colour of their own.
+    colors: Vec<Option<Color>>
+    values: Vec<Option<i64>>
+    texts: Vec<str>
+}
+
+/// A graph while it is drawn. `x`, `y`, `w` and `h` hold all of it, also the words. `line` is the height of a line of words.
+priv struct Graph {
+    path: str
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+    size: f64
+    line: f64
+    color: Color
+    font: Font
+    faces: view Vec<Face>
+    names: Vec<str>
+    series: Vec<Series>
+    /// Numbers that the scale must reach.
+    reach: Vec<i64>
+    /// Every number is whole, so that a format can leave out the decimals.
+    whole: bool
+    /// The elements of each row, and all others.
+    rows: Vec<Vec<Element>>
+    out: Vec<Element>
+    parts: Vec<GraphPart>
+    zero: f64
+    unit: f64
+}
+
+/// A number of a graph, exact to six decimals like all numbers. For anything else that is not `null`, the message says that it must be `what`.
+priv fn graph_number(v: JVal, key: str, what: str, path: str, mut r: Report) -> Option<i64> {
+    match v {
+        .Num(n) if n < 9.0e12 && n > -9.0e12 => return .Some(std.f64.round(n * 1000000.0).to_i64()),
+        .Num(_) => r.error("bad_value", join_path(path, key), "\"$key\" is too big: ${v.to_text()}.", "A graph can draw numbers up to 9 trillion."),
+        .Null => (),
+        _ => wrong_type(v, key, what, path, mut r),
+    }
+    .None
+}
+
+/// Does a list have as many items as the one that it belongs to?
+priv fn fits(key: str, len: u64, other: str, count: u64, path: str, mut r: Report) -> bool {
+    if len == count { return true }
+    r.error("bad_value", join_path(path, key), "\"$key\" has $len ${if len == 1 { "item" } else { "items" }}, but $other has $count.", "Both need one item for each row. Write null where there is none.")
+    false
+}
+
+priv fn read_series(one: JVal, i: u64, at: str, mut r: Report) -> Series {
+    let values: Vec<Option<i64>> = []
+    let given = list(one, "values", at, mut r) ?? []
+    for k in 0..given.len() { values.push(graph_number(given[k], "values[$k]", "a number, or null for a gap", at, mut r)) }
+    let own = Color.black()
+    if i < SERIES_COLORS.len() { own = parse_color(SERIES_COLORS[i]) catch { _ => own } }
+    else if j_view(one, "color") is .None | .Some(.Null) { r.error("missing_key", at, "This series has no \"color\".", "Only the first four series get one. Add your own, for example \"color\": \"#6b7280\".") }
+    let colors: Vec<Option<Color>> = []
+    let single = list(one, "colors", at, mut r) ?? []
+    for k in 0..single.len() { colors.push(if single[k] is .Null { .None } else { .Some(to_color(single[k], "colors[$k]", own, at, mut r)) }) }
+    Series { label: text(one, "label", at, mut r).replace("\n", " "), format: format_of(one, at, mut r) ?? "", color: color(one, "color", own, at, mut r), colors, values, texts: [] }
+}
+
+/// Reads a graph and draws it.
+pub fn read_graph(el: JVal, path: str, mut r: Reader) -> GraphEl {
+    let kinds: [str; 3] = ["bar", "hbar", "line"]
+    let wish = word(el, "kind", path, mut r.report)
+    let kind: u64 = 0
+    if has_word("pie donut ring", wish) { r.report.error("bad_value", "$path.kind", "\"kind\" cannot be \"$wish\".", "Use \"hbar\" for the parts of a whole. ${name_advice(wish, kinds, "It can be")}") }
+    else { kind = choice(el, "kind", kinds, path, mut r.report) ?? 0 }
+    let (x, y, w, h) = bounds(el, path, mut r.report)
+    let size = font_size(el, "font_size", 8.0, path, mut r.report)
+    let look = font(el, "font", Font {}, path, mut r)
+    let ink = color(el, "color", WORDS, path, mut r.report)
+    // Without its place, or with lists that do not fit, there is nothing to draw. The report has the reason.
+    let ready = true
+    for key in ["x", "y", "w", "h"] { if !(j_view(el, key) is .Some(.Num(_))) { ready = false } }
+    let names: Vec<str> = []
+    let words = list(el, "names", path, mut r.report)
+    for i in 0..(words ?? []).len() { if (words ?? [])[i] is .Str(s) { names.push(printable(s)) } else { wrong_type((words ?? [])[i], "names[$i]", "a text", path, mut r.report); names.push("") } }
+    let count = names.len()
+    let series: Vec<Series> = []
+    let given = need_list(el, "series", "Add what to draw, for example \"series\": [{ \"values\": [12, 18] }].", path, mut r.report) ?? []
+    for i in 0..given.len() {
+        let at = "$path.series[$i]"
+        if !is_group(given, i, "series", "{ \"values\": [12, 18] }", path, mut r.report) { ready = false; continue }
+        if j_view(given[i], "values") is .None | .Some(.Null) { r.report.error("missing_key", at, "This series has no \"values\".", "Add a number for each row, for example \"values\": [12, 18]."); ready = false }
+        let one = read_series(given[i], i, at, mut r.report)
+        if words is .None && i == 0 { count = one.values.len() }
+        if ready && !fits("values", one.values.len(), if words is .None { "the first series" } else { "\"names\"" }, count, at, mut r.report) { ready = false }
+        if ready && !one.colors.is_empty() && !fits("colors", one.colors.len(), "\"values\"", count, at, mut r.report) { ready = false }
+        series.push(one)
+    }
+    let reach: Vec<i64> = []
+    for key in ["min", "max"] { if j_view(el, key) is .Some(v) && graph_number(v, key, "a number", path, mut r.report) is .Some(n) { reach.push(n) } }
+    let g = Graph {
+        path: path.clone(), x, y, w, h, size, line: size * 1.2, color: ink, font: look, faces: r.fonts.faces,
+        names, series, reach, whole: true, rows: [], out: [], parts: [], zero: 0.0, unit: 0.0,
+    }
+    if ready && !g.series.is_empty() {
+        for _ in 0..count { g.rows.push([]) }
+        g.print_numbers(!g.series.any({ one => one.values.any({ v => v is .Some(n) && !is_whole(n) }) }))
+        let top = y
+        let labels = 0.0
+        if g.series.len() > 1 {
+            labels = g.draw_labels()
+            top += g.line + 10.0
+        }
+        if kind == 1 { g.draw_lying(top, labels, mut r.report) } else { g.draw_standing(kind == 0, top, labels, mut r.report) }
+    }
+    GraphEl { x, y, w, h, elements: std.mem.replace(mut g.out, []), parts: std.mem.replace(mut g.parts, []), zero: g.zero, unit: g.unit }
+}
+
+priv fn float_of(n: i64) -> f64 { n.to_f64() / 1000000.0 }
+
+priv fn is_whole(n: i64) -> bool { n % expr.SCALE == 0 }
+
+/// A number as a table prints it with this format, but without decimals when all numbers of the graph are whole.
+priv fn number_text(n: i64, format: str, whole: bool) -> str {
+    let value = expr.Value.Number(n)
+    if format.is_empty() { return value.display() }
+    let cell = expr.format_value(.Some(value.clone()), .Some(format.clone())) catch { _ => return value.display() }
+    let text = cell.formatted ?? ""
+    if whole && text.ends_with(".00") { text[0..text.len() - 3].clone() } else { text }
+}
+
+/// A number on the scale. It is never rounded: a step of 2.5 % must not print as 3 %.
+priv fn tick_text(n: i64, format: str, whole: bool) -> str {
+    if format == "percent" { "${JVal.Num(n.to_f64() / 10000.0).to_text()}%" }
+    else if n % 10000 != 0 { expr.Value.Number(n).display() }
+    else { number_text(n, format, whole) }
+}
+
+/// The last row with a number, and the number.
+priv fn Series.last(one: Series) -> Option<(u64, i64)> {
+    let out: Option<(u64, i64)> = .None
+    for i in 0..one.values.len() { if one.values[i] is .Some(v) { out = .Some((i, v)) } }
+    out
+}
+
+/// The numbers from `low` to `high`, and the round numbers around them.
+priv struct Scale {
+    low: f64
+    high: f64
+    from: f64
+    to: f64
+    ticks: Vec<i64>
+}
+
+/// The smallest round step (1, 2, 2.5 or 5 times a power of ten) that needs at most `most` steps for `range`.
+priv fn round_step(range: f64, most: f64) -> f64 {
+    let power = std.f64.pow(10.0, std.f64.floor(std.f64.log10(range / most)))
+    for n in [1.0f64, 2.0, 2.5, 5.0] { if range / (n * power) <= most + 1e-9 { return n * power } }
+    power * 10.0
+}
+
+/// Zero is always on the scale of bars. A line may start higher when all of it is far from zero.
+priv fn Graph.scale(g: Graph, bars: bool, most: f64) -> Scale {
+    let low = std.f64.INFINITY
+    let high = std.f64.NEG_INFINITY
+    for n in g.reach { low = std.f64.min(low, float_of(n)); high = std.f64.max(high, float_of(n)) }
+    for one in g.series {
+        for v in one.values { if v is .Some(n) { low = std.f64.min(low, float_of(n)); high = std.f64.max(high, float_of(n)) } }
+    }
+    if low > high { low = 0.0; high = 0.0 }
+    if bars || low <= 0.0 || low < (high - low) * 2.0 { low = std.f64.min(low, 0.0); high = std.f64.max(high, 0.0) }
+    if low == high { high = low + 1.0 }
+    let step = round_step(high - low, most)
+    let from = std.f64.floor(low / step + 1e-9) * step
+    let to = std.f64.ceil(high / step - 1e-9) * step
+    let ticks: Vec<i64> = []
+    let i = 0.0
+    while from + i * step <= to + step / 1000000.0 {
+        // A bigger number cannot be printed.
+        if std.f64.abs(from + i * step) < 9.0e12 { ticks.push(std.f64.round((from + i * step) * 1000000.0).to_i64()) }
+        i += 1.0
+    }
+    Scale { low, high, from, to, ticks }
+}
+
+/// Where a number stands on the page: `from` at the `bottom` and `to` at the `top`.
+@derive(Copy)
+priv struct Plot { top: f64, bottom: f64, from: f64, to: f64 }
+
+priv fn Plot.place(p: Plot, n: i64) -> f64 { p.bottom - (float_of(n) - p.from) / (p.to - p.from) * (p.bottom - p.top) }
+
+priv fn Graph.width(g: Graph, text: str) -> f64 { text_width(text, g.font, g.size, g.faces) }
+
+priv fn Graph.widest(g: Graph, texts: [str]) -> f64 {
+    let out = 0.0
+    for text in texts { out = std.f64.max(out, g.width(text)) }
+    out
+}
+
+/// Prints the numbers. When all numbers of the graph are `whole`, a format leaves out the decimals.
+priv fn Graph.print_numbers(mut g: Graph, whole: bool) {
+    g.whole = whole
+    for s in 0..g.series.len() {
+        let texts: Vec<str> = []
+        for v in g.series[s].values { texts.push(if v is .Some(n) { number_text(n, g.series[s].format, whole) } else { "" }) }
+        g.series[s].texts = texts
+    }
+}
+
+priv fn solid(move cmds: Vec<PathCmd>, color: Color) -> Shape { .Path(PathEl { cmds, fill: .Solid(color), stroke: Stroke.none(), rule: .Nonzero }) }
+
+priv fn thin_line(x1: f64, y1: f64, x2: f64, y2: f64, color: Color, width: f64) -> Shape {
+    .Path(PathEl { cmds: [.Move(x1, y1), .Line(x2, y2)], fill: .None, stroke: Stroke { paint: .Solid(color), width, ..Stroke.none() }, rule: .Nonzero })
+}
+
+/// A plain element. For messages, its place is the graph. `row` is for the group of a row.
+priv fn Graph.element(g: Graph, move shape: Shape, row: Option<u64>) -> Element {
+    Element { style: Style { id: "", path: g.path.clone(), transform: Matrix.identity(), opacity: 1.0, fill_opacity: 1.0, stroke_opacity: 1.0, clip: [], clip_rule: .Nonzero, row }, shape }
+}
+
+priv fn Graph.add(mut g: Graph, move shape: Shape) { g.out.push(g.element(shape, .None)) }
+
+priv fn Graph.add_to_row(mut g: Graph, row: u64, move shape: Shape) { g.rows[row].push(g.element(shape, .None)) }
+
+/// Words on one line, or on more lines when `at` has a width. `at.x` is their left end, their middle or their right end, as `side` says.
+priv fn Graph.words(mut g: Graph, at: GraphPart, text: str, side: Align) -> Shape {
+    let w = g.width(text)
+    let x = match side { .Left => at.x, .Center => at.x - w / 2.0, .Right => at.x - w }
+    if !text.is_empty() { g.parts.push(GraphPart { x, w: if at.w > 0.0 { std.f64.min(w, at.w) } else { w }, h: std.f64.max(at.h, g.line), ..at }) }
+    let run = TextRun { text: text.clone(), font: g.font, size: g.size, color: g.color }
+    .Text(TextEl { x, y: at.y, max_width: at.w, wrap: at.w > 0.0, font_size: g.size, color: g.color, paragraphs: [Paragraph { align: .Left, line_height: g.line, list: .None, runs: [run] }] })
+}
+
+/// A bar. The corners that are away from zero are round. A bar of zero has a place, but nothing prints there.
+priv fn Graph.bar(mut g: Graph, row: u64, series: u64, x: f64, y: f64, w: f64, h: f64, c: [f64; 4]) {
+    g.parts.push(GraphPart { kind: .Mark, row, series, x, y, w, h })
+    let color = g.series[series].color
+    if row < g.series[series].colors.len() { color = g.series[series].colors[row] ?? color }
+    if w > 0.0 && h > 0.0 { g.add_to_row(row, solid(round_rect_path(x, y, w, h, c[0], c[1], c[2], c[3]), color)) }
+}
+
+/// Puts the elements of each row into a group, like `trips[3]` in the graph `trips`.
+priv fn Graph.close_rows(mut g: Graph) {
+    for i in 0..g.rows.len() {
+        let own = std.mem.replace(mut g.rows[i], [])
+        if !own.is_empty() { g.out.push(g.element(.Group(own), .Some(i))) }
+    }
+}
+
+/// The labels of the series side by side. Returns the width of all.
+priv fn Graph.draw_labels(mut g: Graph) -> f64 {
+    let at = g.x
+    for s in 0..g.series.len() {
+        let label = g.series[s].label.clone()
+        g.add(solid(round_rect_path(at, g.y + (g.line - 7.0) / 2.0, 7.0, 7.0, 2.0, 2.0, 2.0, 2.0), g.series[s].color))
+        g.add(g.words(GraphPart { kind: .Label, series: s, x: at + 12.0, y: g.y }, label, .Left))
+        at += 12.0 + g.width(label) + 16.0
+    }
+    at - 16.0 - g.x
+}
+
+/// Reports a graph that is too small to read. `need` is the least size.
+priv fn Graph.too_small(g: Graph, key: str, what: str, need: f64, mut r: Report) {
+    r.error("bad_value", "${g.path}.$key", "The graph is too $what.", "Set \"$key\" to ${std.f64.ceil(need).to_u64()} or more.")
+}
+
+/// Lying bars: the names on the left, each number at the end of its bar. `labels` is the width of the labels of the series.
+priv fn Graph.draw_lying(mut g: Graph, top: f64, labels: f64, mut r: Report) {
+    let n = g.rows.len().to_f64()
+    let k = g.series.len().to_f64()
+    let bottom = g.y + g.h
+    let longest = g.widest(g.names) + 1.0
+    let room = std.f64.min(longest, g.w * 0.4)
+    let left = if g.names.is_empty() { g.x } else { g.x + room + 8.0 }
+    let tip = 0.0
+    for one in g.series { tip = std.f64.max(tip, g.widest(one.texts) + 5.0) }
+    let scale = g.scale(true, 4.0)
+    let before = if scale.low < 0.0 { tip } else { 0.0 }
+    let after = if scale.high > 0.0 { tip } else { 0.0 }
+    let plot = g.x + g.w - left - before - after
+    g.unit = plot / (scale.high - scale.low)
+    let zero = left + before - scale.low * g.unit
+    g.zero = zero
+    let step = (bottom - top) / n
+    // Each number needs its line, and the bars need room next to the names and numbers.
+    let most = k
+    let lines = g.names.map({ name => break_lines(name, room, { a, b => g.width(name[a..b]) }).len().to_f64() })
+    for i in 1..lines.len() { most = std.f64.max(most, (lines[i - 1] + lines[i]) / 2.0) }
+    if step < most * g.line - 1e-9 { g.too_small("h", "low for ${g.rows.len()} ${if g.rows.len() == 1 { "row" } else { "rows" }}", n * most * g.line + top - g.y, mut r) }
+    let least = 2.0 * g.line + before + after
+    if plot < 2.0 * g.line - 1e-9 || labels > g.w + 1e-9 {
+        if !g.names.is_empty() { least = std.f64.min(least + longest + 8.0, (least + 8.0) / 0.6) }
+        g.too_small("w", "narrow", std.f64.max(least, labels), mut r)
+    }
+    let thick = std.f64.min(14.0, (step * 0.62 - 1.5 * (k - 1.0)) / k)
+    let pitch = if k > 1.0 { std.f64.max(thick + 1.5, g.line) } else { thick }
+    for i in 0..g.rows.len() {
+        let middle = top + (i.to_f64() + 0.5) * step
+        for s in 0..g.series.len() {
+            let .Some(v) = g.series[s].values[i] else { continue }
+            let at = middle + (s.to_f64() - (k - 1.0) / 2.0) * pitch - thick / 2.0
+            let long = std.f64.abs(float_of(v)) * g.unit
+            let c = std.f64.min(std.f64.min(3.0, thick / 2.0), long)
+            g.bar(i, s, if v < 0 { zero - long } else { zero }, at, long, thick, if v < 0 { [c, 0.0, 0.0, c] } else { [0.0, c, c, 0.0] })
+            let text = g.series[s].texts[i].clone()
+            let number = GraphPart { kind: .Number, row: i, series: s, x: if v < 0 { zero - long - 5.0 } else { zero + long + 5.0 }, y: at + (thick - g.line) / 2.0 }
+            g.add_to_row(i, g.words(number, text, if v < 0 { .Right } else { .Left }))
+        }
+        if g.names.is_empty() || g.names[i].is_empty() { continue }
+        let name = g.names[i].clone()
+        let high = lines[i] * g.line
+        g.add_to_row(i, g.words(GraphPart { kind: .Name, row: i, x: g.x, y: middle - high / 2.0, w: room, h: high }, name, .Left))
+    }
+    g.close_rows()
+    if !g.rows.is_empty() { g.add(thin_line(zero, top, zero, bottom, AXIS, 0.75)) }
+}
+
+/// Standing bars, or lines. Thin lines with round numbers carry the scale, unless each bar has room for its own number.
+priv fn Graph.draw_standing(mut g: Graph, bars: bool, start: f64, labels: f64, mut r: Report) {
+    let n = g.rows.len().to_f64()
+    let k = g.series.len().to_f64()
+    let left = g.x
+    let right = g.x + g.w
+    let p = Plot { top: start, bottom: g.y + g.h - if g.names.is_empty() { 0.0 } else { g.line + 6.0 }, from: 0.0, to: 0.0 }
+    let scale = g.scale(bars, std.f64.max(2.0, std.f64.min(5.0, std.f64.floor((p.bottom - p.top) / (g.line * 2.2)))))
+    let on_bars = bars && g.series.len() == 1 && g.widest(g.series[0].texts) <= g.w / n - 3.0
+    let texts: Vec<str> = []
+    if on_bars {
+        p.from = scale.low
+        p.to = scale.high
+        if p.to > 0.0 { p.top += g.line + 2.0 }
+        if p.from < 0.0 { p.bottom -= g.line + 2.0 }
+    } else {
+        p.from = scale.from
+        p.to = scale.to
+        p.top += g.line / 2.0
+        if scale.ticks.find_index({ t => !is_whole(t) }) is .Some(_) { g.print_numbers(false) }
+        for t in scale.ticks { texts.push(tick_text(t, g.series[0].format, g.whole)) }
+        left += g.widest(texts) + 8.0
+    }
+    if p.bottom - p.top < 2.0 * g.line - 1e-9 { g.too_small("h", "low", g.h - (p.bottom - p.top) + 2.0 * g.line, mut r) }
+    // The last number of a line stands at its end, when no two of them are too close.
+    let ends: Vec<f64> = []
+    let apart = true
+    let tip = 0.0
+    if !bars {
+        for one in g.series {
+            let .Some((i, v)) = one.last() else { continue }
+            for end in ends { if std.f64.abs(p.place(v) - end) < g.line { apart = false } }
+            ends.push(p.place(v))
+            tip = std.f64.max(tip, g.width(one.texts[i]) + 8.0)
+        }
+        if apart && tip > 0.0 { right = std.f64.min(right, left + (right - left - tip) * n / (n - 0.5)) }
+    }
+    // A bar is half a point wide or more.
+    let least = std.f64.max(2.0 * g.line, if bars { n * (2.0 * k - 1.5) / 0.66 } else { 0.0 })
+    if right - left < least - 1e-9 || labels > g.w + 1e-9 { g.too_small("w", "narrow", std.f64.max(g.w - (right - left) + least, labels), mut r) }
+    let step = (right - left) / std.f64.max(n, 1.0)
+    for i in 0..texts.len() {
+        let at = p.place(scale.ticks[i])
+        if scale.ticks[i] != 0 || !bars { g.add(thin_line(left, at, right, at, GRID, 0.5)) }
+        g.add(g.words(GraphPart { kind: .Scale, x: left - 8.0, y: at - g.line / 2.0 }, texts[i], .Right))
+    }
+    let zero = p.place(0)
+    g.zero = zero
+    g.unit = (p.bottom - p.top) / (p.to - p.from)
+    if bars {
+        let thick = std.f64.max(0.5, std.f64.min(24.0, (step * 0.66 - 1.5 * (k - 1.0)) / k))
+        for i in 0..g.rows.len() {
+            for s in 0..g.series.len() {
+                let .Some(v) = g.series[s].values[i] else { continue }
+                let at = left + (i.to_f64() + 0.5) * step - (k * thick + (k - 1.0) * 1.5) / 2.0 + s.to_f64() * (thick + 1.5)
+                let end = p.place(v)
+                let tall = std.f64.abs(end - zero)
+                let c = std.f64.min(std.f64.min(3.0, thick / 2.0), tall)
+                g.bar(i, s, at, if v < 0 { zero } else { end }, thick, tall, if v < 0 { [0.0, 0.0, c, c] } else { [c, c, 0.0, 0.0] })
+                if !on_bars { continue }
+                let text = g.series[s].texts[i].clone()
+                g.add_to_row(i, g.words(GraphPart { kind: .Number, row: i, series: s, x: left + (i.to_f64() + 0.5) * step, y: if v < 0 { end + 2.0 } else { end - g.line - 2.0 } }, text, .Center))
+            }
+        }
+    }
+    // When the names are too wide, only every second, fifth, tenth and so on stays.
+    let names = g.names.map({ name => name.replace("\n", " ") })
+    let widest = g.widest(names)
+    let every = g.rows.len()
+    for m in [1u64, 2, 5, 10, 20, 50, 100, 200, 500, 1000] { if widest + 4.0 <= step * m.to_f64() { every = m; break } }
+    for i in 0..names.len() {
+        if i % every != 0 || names[i].is_empty() { continue }
+        let half = g.width(names[i]) / 2.0
+        let middle = std.f64.max(g.x + half, std.f64.min(g.x + g.w - half, left + (i.to_f64() + 0.5) * step))
+        g.add_to_row(i, g.words(GraphPart { kind: .Name, row: i, x: middle, y: g.y + g.h - g.line }, names[i], .Center))
+    }
+    g.close_rows()
+    if bars { g.add(thin_line(left, zero, right, zero, AXIS, 0.75)) }
+    else { for s in 0..g.series.len() { g.draw_line(s, p, left, step, apart) } }
+}
+
+/// One line, with a dot at its last number. Its text stands next to the dot when there is `room`.
+priv fn Graph.draw_line(mut g: Graph, s: u64, p: Plot, left: f64, step: f64, room: bool) {
+    let .Some((last, end)) = g.series[s].last() else { return }
+    let color = g.series[s].color
+    let path: Vec<PathCmd> = []
+    let pen = false
+    for i in 0..g.rows.len() {
+        let .Some(v) = g.series[s].values[i] else { pen = false; continue }
+        let (x, y) = (left + (i.to_f64() + 0.5) * step, p.place(v))
+        g.parts.push(GraphPart { kind: .Mark, row: i, series: s, x, y })
+        path.push(if pen { .Line(x, y) } else { .Move(x, y) })
+        // A number between two gaps has no line.
+        if !pen && i != last && g.series[s].values[i + 1] is .None { g.add(solid(ellipse_path(x - 2.0, y - 2.0, 4.0, 4.0), color)) }
+        pen = true
+    }
+    g.add(.Path(PathEl { cmds: path, fill: .None, stroke: Stroke { paint: .Solid(color), width: 1.75, cap: .Round, join: .Round, ..Stroke.none() }, rule: .Nonzero }))
+    let (x, y) = (left + (last.to_f64() + 0.5) * step, p.place(end))
+    g.add(solid(ellipse_path(x - 3.0, y - 3.0, 6.0, 6.0), color))
+    let text = g.series[s].texts[last].clone()
+    if room { g.add(g.words(GraphPart { kind: .Number, row: last, series: s, x: x + 8.0, y: y - g.line / 2.0 }, text, .Left)) }
+}
+
+/// Where the parts of a graph are: `zero` and `unit` of its scale, a box for each mark, and the boxes of its words.
+priv fn graph_parts(g: GraphEl) -> JVal {
+    let out: Vec<JField> = [num_field("zero", g.zero), JField { key: "unit", val: .Num(g.unit) }]
+    let lists: [(str, PartKind); 4] = [("marks", .Mark), ("names", .Name), ("numbers", .Number), ("labels", .Label)]
+    for (key, kind) in lists {
+        let items: Vec<JVal> = []
+        for p in g.parts {
+            if p.kind != kind { continue }
+            let own: Vec<JField> = []
+            if kind != .Label { own.push(num_field("row", p.row.to_f64())) }
+            if kind != .Name { own.push(num_field("series", p.series.to_f64())) }
+            own.append_move([num_field("x", p.x), num_field("y", p.y), num_field("w", p.w), num_field("h", p.h)])
+            items.push(.Obj(own))
+        }
+        out.push(JField { key: key.clone(), val: .Arr(items) })
+    }
+    .Obj(out)
+}

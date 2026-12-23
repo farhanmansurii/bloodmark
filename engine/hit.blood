@@ -1,0 +1,213 @@
+namespace bloodmark
+
+// Where things are on a page. The shapes and lines are the same ones that the drawing uses.
+
+/// What an element covers, in its own points. A text is the box around its lines, a table the box around its rows.
+priv fn Element.outline(el: Element, faces: Vec<Face>) -> Vec<PathCmd> {
+    match el.shape {
+        .Path(p) => p.cmds.clone(),
+        .Image(im) => rect_path(im.x, im.y, im.w, im.h),
+        .Text(t) => { let (x, y, w, h) = text_box(t, faces); rect_path(x, y, w, h) },
+        .Table(t) => rect_path(t.x, t.y, t.w, layout_table(t, faces).height()),
+        .Graph(g) => rect_path(g.x, g.y, g.w, g.h),
+        .Code(c) => rect_path(c.x, c.y, c.w, c.h),
+        .Group(_) => [],
+    }
+}
+
+/// The id of an element. One without an id gets its place, like `p0.3`, or `every.0` in `every_page`. A row of a graph is `trips[3]`.
+pub fn Element.name(el: Element, prefix: str, i: u64) -> str {
+    if el.style.row is .Some(row) { "$prefix[$row]" } else if el.style.id.is_empty() { "$prefix.$i" } else { el.style.id.clone() }
+}
+
+/// A straight piece of an outline on the page.
+@derive(Copy)
+priv struct Side { x1: f64, y1: f64, x2: f64, y2: f64 }
+
+priv fn add_side(mut out: Vec<Side>, m: Matrix, x1: f64, y1: f64, x2: f64, y2: f64) {
+    let (ax, ay) = m.apply(x1, y1)
+    let (bx, by) = m.apply(x2, y2)
+    out.push(Side { x1: ax, y1: ay, x2: bx, y2: by })
+}
+
+/// The outline on the page. A curve counts as 8 sides. `close` also closes the parts that are open, as a fill does.
+priv fn sides(path: Vec<PathCmd>, m: Matrix, close: bool) -> Vec<Side> {
+    let out: Vec<Side> = []
+    let x = 0.0
+    let y = 0.0
+    let start_x = 0.0
+    let start_y = 0.0
+    for cmd in path {
+        match cmd {
+            .Move(to_x, to_y) => {
+                if close { add_side(mut out, m, x, y, start_x, start_y) }
+                x = to_x
+                y = to_y
+                start_x = x
+                start_y = y
+            },
+            .Line(to_x, to_y) => {
+                add_side(mut out, m, x, y, to_x, to_y)
+                x = to_x
+                y = to_y
+            },
+            .Cubic(ax, ay, bx, by, to_x, to_y) => {
+                let from_x = x
+                let from_y = y
+                for i in 1..9 {
+                    let t = i.to_f64() / 8.0
+                    let u = 1.0 - t
+                    let next_x = u * u * u * from_x + 3.0 * u * u * t * ax + 3.0 * u * t * t * bx + t * t * t * to_x
+                    let next_y = u * u * u * from_y + 3.0 * u * u * t * ay + 3.0 * u * t * t * by + t * t * t * to_y
+                    add_side(mut out, m, x, y, next_x, next_y)
+                    x = next_x
+                    y = next_y
+                }
+            },
+            .Close => {
+                add_side(mut out, m, x, y, start_x, start_y)
+                x = start_x
+                y = start_y
+            },
+        }
+    }
+    if close { add_side(mut out, m, x, y, start_x, start_y) }
+    out
+}
+
+/// Is a point inside a filled path?
+priv fn covers(path: Vec<PathCmd>, m: Matrix, rule: FillRule, x: f64, y: f64) -> bool {
+    let turns: i64 = 0
+    for s in sides(path, m, true) {
+        if (s.y1 > y) == (s.y2 > y) || x >= s.x1 + (s.x2 - s.x1) * (y - s.y1) / (s.y2 - s.y1) { continue }
+        turns += if s.y2 > s.y1 { 1 } else { -1 }
+    }
+    if rule is .EvenOdd { turns % 2 != 0 } else { turns != 0 }
+}
+
+/// Is a point on a line that is `width` wide? A thin line can be picked from 4 points away.
+priv fn is_on_line(path: Vec<PathCmd>, m: Matrix, width: f64, x: f64, y: f64) -> bool {
+    for s in sides(path, m, false) {
+        let dx = s.x2 - s.x1
+        let dy = s.y2 - s.y1
+        let long = dx * dx + dy * dy
+        let along = if long > 0.0 { std.f64.clamp(((x - s.x1) * dx + (y - s.y1) * dy) / long, 0.0, 1.0) } else { 0.0 }
+        if std.f64.hypot(x - s.x1 - along * dx, y - s.y1 - along * dy) <= std.f64.max(4.0, width / 2.0 + 2.0) { return true }
+    }
+    false
+}
+
+priv fn top_at(els: Vec<Element>, parent: Matrix, prefix: str, x: f64, y: f64, faces: Vec<Face>) -> str {
+    let i = els.len()
+    while i > 0 {
+        i -= 1
+        let el = els[i]
+        let m = parent.mul(el.style.transform)
+        if !el.style.clip.is_empty() && !covers(el.style.clip, m, el.style.clip_rule, x, y) { continue }
+        let name = el.name(prefix, i)
+        let hit = match el.shape {
+            .Group(children) => {
+                let inner = top_at(children, m, name, x, y, faces)
+                if !inner.is_empty() { return inner }
+                false
+            },
+            .Graph(g) => {
+                // The line at zero lies on the bars, so only the rows count.
+                for part in g.elements { if part.shape is .Group(row) && !top_at(row, m, name, x, y, faces).is_empty() { return part.name(name, 0) } }
+                covers(el.outline(faces), m, .Nonzero, x, y)
+            },
+            .Path(p) => {
+                let has_line = !(p.stroke.paint is .None)
+                // A shape without a fill and a line can still be picked.
+                (!has_line || !(p.fill is .None)) && covers(p.cmds, m, p.rule, x, y) || has_line && is_on_line(p.cmds, m, p.stroke.width, x, y)
+            },
+            _ => covers(el.outline(faces), m, .Nonzero, x, y),
+        }
+        if hit { return name }
+    }
+    ""
+}
+
+/// The id of the top element at a point of a page, or an empty text. `x` and `y` are points from the top left.
+pub fn hit_test(input: [u8], page: u64, x: f64, y: f64) -> str fails { Error } {
+    let p = drawable(input)?
+    if page >= p.doc.pages.len() { return "" }
+    let sheet = p.doc.pages[page]
+    let found = top_at(sheet.elements, Matrix.identity(), "p$page", x, y, p.faces)
+    if found.is_empty() { top_at(sheet.every, Matrix.identity(), "every", x, y, p.faces) } else { found }
+}
+
+/// A box on the page.
+@derive(Copy)
+pub struct Box { left: f64, top: f64, right: f64, bottom: f64 }
+
+/// The box around nothing.
+pub fn Box.none() -> Box { Box { left: std.f64.INFINITY, top: std.f64.INFINITY, right: std.f64.NEG_INFINITY, bottom: std.f64.NEG_INFINITY } }
+
+pub fn Box.is_none(b: Box) -> bool { b.left > b.right || b.top > b.bottom }
+
+pub fn Box.include(mut b: Box, other: Box) {
+    b.left = std.f64.min(b.left, other.left)
+    b.top = std.f64.min(b.top, other.top)
+    b.right = std.f64.max(b.right, other.right)
+    b.bottom = std.f64.max(b.bottom, other.bottom)
+}
+
+/// The part that two boxes share.
+pub fn Box.common(a: Box, b: Box) -> Box { Box { left: std.f64.max(a.left, b.left), top: std.f64.max(a.top, b.top), right: std.f64.min(a.right, b.right), bottom: std.f64.min(a.bottom, b.bottom) } }
+
+/// Do two boxes share more than a point in both directions?
+pub fn Box.touches(a: Box, b: Box) -> bool {
+    let both = a.common(b)
+    both.right - both.left > 1.0 && both.bottom - both.top > 1.0
+}
+
+/// The box on the page around a box of an element.
+pub fn Box.on_page(b: Box, m: Matrix) -> Box {
+    let out = Box.none()
+    let corners: [(f64, f64); 4] = [(b.left, b.top), (b.right, b.top), (b.left, b.bottom), (b.right, b.bottom)]
+    for (x, y) in corners {
+        let (left, top) = m.apply(x, y)
+        out.include(Box { left, top, right: left, bottom: top })
+    }
+    out
+}
+
+/// The box on the page around an outline.
+pub fn box_around(path: Vec<PathCmd>, m: Matrix) -> Box {
+    let b = Box.none()
+    for s in sides(path, m, false) { b.include(Box { left: std.f64.min(s.x1, s.x2), top: std.f64.min(s.y1, s.y2), right: std.f64.max(s.x1, s.x2), bottom: std.f64.max(s.y1, s.y2) }) }
+    b
+}
+
+/// The id and the printed box of every element. A group comes after its elements and is the box around them.
+priv fn collect_boxes(els: Vec<Element>, parent: Matrix, prefix: str, faces: Vec<Face>, mut out: Vec<(str, Box)>) {
+    for i in 0..els.len() {
+        let el = els[i]
+        let m = parent.mul(el.style.transform)
+        let name = el.name(prefix, i)
+        let b = box_around(el.outline(faces), m)
+        if el.shape is .Group(children) {
+            let first = out.len()
+            collect_boxes(children, m, name, faces, mut out)
+            for k in first..out.len() { b.include(out[k].1) }
+        }
+        if el.shape is .Graph(g) { collect_boxes(g.elements, m, name, faces, mut out) }
+        out.push((name, b))
+    }
+}
+
+/// The boxes of a page as JSON: `[{"id":"title","x":48,"y":44,"w":126,"h":14}]`.
+pub fn element_bounds(input: [u8], page: u64) -> str fails { Error } {
+    let p = drawable(input)?
+    if page >= p.doc.pages.len() { return "[]" }
+    let boxes: Vec<(str, Box)> = []
+    collect_boxes(p.doc.pages[page].every, Matrix.identity(), "every", p.faces, mut boxes)
+    collect_boxes(p.doc.pages[page].elements, Matrix.identity(), "p$page", p.faces, mut boxes)
+    let out: Vec<JVal> = []
+    for (name, found) in boxes {
+        let b = if found.is_none() { Box { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 } } else { found }
+        out.push(.Obj([JField { key: "id", val: .Str(name.clone()) }, JField { key: "x", val: .Num(b.left) }, JField { key: "y", val: .Num(b.top) }, JField { key: "w", val: .Num(b.right - b.left) }, JField { key: "h", val: .Num(b.bottom - b.top) }]))
+    }
+    std.text.from_utf8_lossy(dump_json(.Arr(out)))
+}

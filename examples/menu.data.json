@@ -1,0 +1,38 @@
+{
+  "title": "This evening",
+  "place": "Café on the pier",
+  "when": "Wednesday to Sunday, from six to ten",
+  "sections": [
+    {
+      "name": "To begin",
+      "dishes": [
+        { "name": "Fish soup", "with": "saffron, fennel, toast", "price": 9 },
+        { "name": "Smoked mackerel", "with": "rye bread, pickled cucumber", "price": 8 },
+        { "name": "Radishes", "with": "salted butter, sea salt", "price": 5 }
+      ]
+    },
+    {
+      "name": "From the boats",
+      "dishes": [
+        { "name": "Cod", "with": "brown butter, leeks", "price": 19 },
+        { "name": "Mussels in cider", "with": "a bowl of fries", "price": 17 },
+        { "name": "The catch of today, for two", "with": "ask us what came in", "price": 38 }
+      ]
+    },
+    {
+      "name": "From the garden",
+      "dishes": [
+        { "name": "Potato cake", "with": "spinach, a soft egg", "price": 14 },
+        { "name": "Beetroot", "with": "lentils, goat’s cheese", "price": 15 }
+      ]
+    },
+    {
+      "name": "Sweet",
+      "dishes": [
+        { "name": "Lemon tart", "with": "cold cream", "price": 7 },
+        { "name": "Rhubarb", "with": "almond, meringue", "price": 7 }
+      ]
+    }
+  ],
+  "note": "Water from the tap is free.\nTell us what you cannot eat."
+}

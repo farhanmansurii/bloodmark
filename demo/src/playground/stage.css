@@ -1,0 +1,126 @@
+/* The desk with the pages */
+.pg-stage { grid-area: stage; position: relative; min-width: 0; min-height: 0; }
+.pg-scroll {
+  /* It reaches under the strip, and under the gap to the panel, so the paper is in the middle of the free desk. */
+  position: absolute; inset: -52px 0 0 -12px; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable both-edges;
+  /* A pinch belongs to the pages, not to the browser. */
+  touch-action: pan-x pan-y;
+}
+.pg-scroll:focus-visible { outline-offset: -3px; border-radius: var(--r-l); }
+/* The strip has no ground of its own. It gets one when a page goes under it. */
+.pg-shade { position: absolute; inset: -52px 0 auto -12px; height: 52px; background: var(--desk); box-shadow: 0 1px 0 var(--rule); opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
+.pg-shade[data-on] { opacity: 1; }
+@media (min-width: 760px) {
+  .pg-bar { z-index: 1; pointer-events: none; }
+  .pg-bar > * { pointer-events: auto; }
+}
+.pg-space { position: relative; overflow: clip; }
+.pg-desk { position: absolute; inset: 0; }
+
+.pg-paper { position: absolute; background: white; box-shadow: var(--paper); }
+.pg-paper canvas { position: absolute; inset: 0; width: 100%; height: 100%; transition: opacity 240ms ease; }
+.pg-desk[data-empty] canvas { opacity: 0; }
+.pg-number {
+  position: absolute; inset: auto 0 -28px; text-align: center; font-size: 12px; line-height: 16px; color: var(--ink-2);
+  font-variant-numeric: tabular-nums; white-space: nowrap; user-select: none;
+}
+
+.pg-empty {
+  position: absolute; inset: 40% 24px auto; display: grid; justify-items: center; gap: 14px; color-scheme: light; color: var(--ink);
+  transition: opacity 200ms ease;
+}
+.pg-empty > p { color: var(--ink-2); text-align: center; text-wrap: balance; }
+.pg-empty > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+@starting-style { .pg-empty { opacity: 0; } }
+
+/* Blue pencil. The paper is white in the dark too, so its marks keep the light colours. */
+.pg-pencil { position: absolute; inset: 0; pointer-events: none; color-scheme: light; }
+.pg-pencil i { position: absolute; }
+/* What changed since the last key: there at once, and gone in a moment. */
+.pg-fresh { margin: -1px -3px; border-radius: 3px; background: var(--blue); opacity: 0; transition: opacity 900ms cubic-bezier(0.4, 0, 0.7, 1); }
+@starting-style { .pg-fresh { opacity: 0.26; } }
+.pg-hover { outline: 1px solid var(--blue); outline-offset: 3px; }
+.pg-also { background: color-mix(in oklab, var(--blue), transparent 91%); outline: 2px solid color-mix(in oklab, var(--blue), transparent 72%); }
+.pg-pick { container-type: size; background: color-mix(in oklab, var(--blue), transparent 91%); outline: 3px solid color-mix(in oklab, var(--blue), transparent 91%); }
+/* Lines that cross at the corners, as on a drawing board. */
+.pg-pick::before, .pg-pick::after { content: ""; position: absolute; border: 0 solid var(--blue); }
+.pg-pick::before { inset: -4px -10px; border-width: 1px 0; }
+.pg-pick::after { inset: -10px -4px; border-width: 0 1px; }
+/* One line of words has others close above and below it. */
+@container (max-height: 16px) { .pg-pick::after { inset-block: -7px; } }
+/* The lines around a cell run along the rules of its table. */
+.pg-pencil [data-cell] { margin-block: 3.5px; }
+/* On a dark picture the blue lines need a light edge. White paper hides it. */
+.pg-hover, .pg-pick::before, .pg-pick::after { filter: drop-shadow(0 0 0.5px white); }
+
+/* A proofreader's note at the edge of the page */
+.pg-note {
+  position: absolute; left: 100%; width: 24px; height: 24px; margin: -12px 0 0 8px; padding: 4px; border: 0; border-radius: var(--r-s); background: none;
+  color: var(--amber); cursor: default; touch-action: manipulation; transition: transform 140ms var(--ease-out), background-color 120ms ease;
+}
+.pg-note[data-level="error"] { color: var(--blood); }
+.pg-note::before { content: ""; position: absolute; right: 100%; top: 50%; width: 8px; height: 1px; background: currentColor; }
+.pg-note::after { content: ""; position: absolute; inset: -9px; }
+.pg-note:active { transform: scale(0.97); }
+@media (hover: hover) and (pointer: fine) {
+  .pg-note:hover { background: var(--amber-tint); }
+  .pg-note[data-level="error"]:hover { background: var(--blood-tint); }
+}
+
+/* The actions of the selected element */
+.pg-tools {
+  position: absolute; z-index: 1; display: flex; flex-wrap: wrap; width: max-content; max-width: 300px; padding: 3px; border-radius: var(--r-m);
+  background: var(--float); box-shadow: var(--lift);
+  transform-origin: 50% 100%; transition: opacity 125ms ease, transform 125ms var(--ease-out);
+}
+.pg-tools[data-side="below"] { transform-origin: 50% 0; }
+.pg-tools:is([data-side="beside"], [data-side="edge"]) { flex-direction: column; transform-origin: 0 50%; }
+.pg-tools[data-side="beside"] .bm-btn { justify-content: flex-start; }
+@starting-style { .pg-tools:not([data-instant]) { opacity: 0; transform: scale(0.97); } }
+.pg-tools p { flex-basis: 100%; padding: 7px 9px; font-size: 12px; line-height: 16px; }
+.pg-tools[data-side="edge"] p, .pg-tools[data-side="edge"] .bm-btn-label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* What floats over the foot of the pages: a message under the middle of the paper, and the size at the right. The desk begins 12px further left, so the margins differ by that. */
+.pg-float { grid-area: stage; align-self: end; z-index: 1; margin: 0 10px 10px -2px; display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; align-items: end; gap: 12px; pointer-events: none; }
+.pg-float > * { pointer-events: auto; }
+.pg-zoom { grid-column: 3; justify-self: end; display: flex; align-items: center; padding: 2px; border-radius: var(--r-m); background: var(--float); box-shadow: var(--lift); font-variant-numeric: tabular-nums; }
+.pg-percent { min-width: 34px; text-align: center; }
+/* A long list of pages scrolls, instead of filling the window. */
+.pg-zoom .bm-menu { max-height: min(400px, 60dvh); }
+.pg-notice, .pg-hint { grid-column: 2; display: flex; align-items: center; gap: 9px; min-height: calc(var(--h-s) + 4px); border-radius: var(--r-m); background: var(--float); box-shadow: var(--lift); }
+.pg-notice { padding: 2px 2px 2px 10px; }
+.pg-notice svg { color: var(--blood); }
+.pg-notice .bm-btn { box-shadow: -1px 0 var(--rule); border-radius: 0 var(--r-s) var(--r-s) 0; }
+.pg-hint { padding: 0 11px; color: var(--ink-2); pointer-events: none; transition: opacity 200ms ease, visibility 0s 200ms; }
+.pg-hint[data-gone] { opacity: 0; visibility: hidden; }
+@starting-style { .pg-notice { opacity: 0; } }
+.pg-notice { transition: opacity 160ms ease; }
+
+@media (max-width: 759.98px) {
+  .pg-shade { display: none; }
+  .pg-scroll { inset: 0; scrollbar-gutter: auto; scrollbar-width: none; }
+  /* Small enough for the narrow desk beside the paper */
+  .pg-paper .bm-crop { inset: -13px; }
+  .pg-paper .bm-crop i { width: 13px; height: 13px; }
+  .pg-paper .bm-crop i::before { width: 8px; }
+  .pg-paper .bm-crop i::after { height: 8px; }
+  /* The lines of the print are closer together too. */
+  .pg-pick { outline-width: 1px; }
+  .pg-pick::before { inset: -2px -8px; }
+  .pg-pick::after { inset: -8px -2px; }
+  @container (max-height: 16px) { .pg-pick::after { inset-block: -5px; } }
+  .pg-pencil [data-cell] { margin-block: 1.5px; }
+  /* The desk beside the paper is too narrow for a note, so it sits on the edge. */
+  .pg-note { margin-left: -12px; border-radius: 50%; background: white; box-shadow: var(--lift); color-scheme: light; }
+  .pg-note::before { content: none; }
+  /* With the keyboard open little of the page is left, and the actions would cover it. */
+  .pg[data-typing] .pg-tools { display: none; }
+
+  /* It rides on the sheet. An open sheet leaves little of the page, so the size goes away, and fully open the notice does too. */
+  .pg-float { position: absolute; inset: auto 10px calc(100% + 10px); margin: 0; }
+  .pg-notice { transition: opacity 160ms ease, visibility 0s; }
+  /* The page and the size show while the pages move, and a moment longer. Then the paper is free. The focus in an open menu does not count as "within". */
+  .pg-zoom { opacity: 0; visibility: hidden; transition: opacity 240ms ease 1500ms, visibility 0s 1740ms; }
+  .pg-zoom:is([data-moving], :focus-within, :has([aria-expanded="true"])) { opacity: 1; visibility: visible; transition: opacity 120ms ease, visibility 0s; }
+  .pg-sheet:not([data-stop="low"]) .pg-zoom, .pg-sheet[data-stop="full"] .pg-notice { opacity: 0; visibility: hidden; transition-delay: 0s, 160ms; }
+}

@@ -1,138 +1,156 @@
 import type { z } from "zod";
 
-export interface FriendlyError {
-  /** Dotted/bracketed path, e.g. `pages[0].elements[2].fill`. */
+/** The same shape as the problems of the engine. */
+export interface Problem {
+  /** An error stops the PDF, a warning does not. */
+  level: "error" | "warning";
+  code: "bad_version" | "wrong_kind" | "bad_type" | "missing_key" | "unknown_key" | "bad_value";
+  in: "template";
+  /** Like `pages[0].elements[2].fill`. Empty for the whole file. */
   path: string;
   message: string;
 }
 
-type RawIssue = z.core.$ZodIssue;
+type Issue = z.core.$ZodIssue;
+type Path = readonly PropertyKey[];
 
-/** Turn a Zod issue path into a readable string. */
-export function formatPath(path: readonly PropertyKey[]): string {
-  let out = "";
-  for (const segment of path) {
-    if (typeof segment === "number") {
-      out += `[${segment}]`;
-    } else {
-      const key = String(segment);
-      out += out.length > 0 ? `.${key}` : key;
+const TYPES: Record<string, string> = {
+  number: "a number",
+  int: "a whole number",
+  string: "a text",
+  boolean: "true or false",
+  array: "a list",
+  tuple: "a list",
+  object: "an object",
+  record: "an object",
+};
+
+/** What would be right in this place, in words. */
+function fits(issue: Issue): string[] {
+  switch (issue.code) {
+    case "invalid_type":
+      // Texts with a form of their own bring their own words.
+      return [
+        issue.message.startsWith("Invalid")
+          ? (TYPES[issue.expected] ?? issue.expected)
+          : issue.message,
+      ];
+    case "invalid_value":
+      return issue.values.map((value) => JSON.stringify(value));
+    case "invalid_union":
+      // Only the unions that look at `type` or `kind` have options.
+      return ("options" in issue ? (issue.options ?? []) : [])
+        .filter(Boolean)
+        .map((name) => JSON.stringify(name));
+    case "too_small":
+    case "too_big": {
+      const size = issue.code === "too_small" ? issue.minimum : issue.maximum;
+      const least = issue.code === "too_small" ? "at least" : "at most";
+      if (issue.origin === "string") return ["a text that is not empty"];
+      if (issue.origin === "number")
+        return [`a number ${issue.inclusive ? `of ${least}` : "above"} ${size}`];
+      return [
+        size === 1
+          ? "a list that is not empty"
+          : `a list with ${issue.exact ? "exactly" : least} ${size} entries`,
+      ];
     }
+    case "invalid_key":
+      return issue.issues.flatMap(fits);
+    default:
+      return [issue.message];
   }
-  return out.length > 0 ? out : "(root)";
 }
 
-function describeInput(input: unknown): string | undefined {
-  if (input === undefined) return undefined;
-  if (
-    input === null ||
-    typeof input === "string" ||
-    typeof input === "number" ||
-    typeof input === "boolean"
-  ) {
-    return JSON.stringify(input);
-  }
-  return `a ${typeof input}`;
-}
+/** What each choice of a union says against a value. Empty for any other finding. */
+const choicesOf = (issue: Issue): Issue[][] => (issue.code === "invalid_union" ? issue.errors : []);
 
-function isRootTypeMismatch(issue: RawIssue): boolean {
-  return issue.code === "invalid_type" && issue.path.length === 0;
-}
+const leavesOf = (issue: Issue): Issue[] => {
+  const inner = choicesOf(issue).flat();
+  return inner.length ? inner.flatMap(leavesOf) : [issue];
+};
 
-function valueAtPath(root: unknown, path: readonly PropertyKey[]): unknown {
-  let current: unknown = root;
-  for (const segment of path) {
-    if (current === null || typeof current !== "object") return undefined;
-    current = (current as Record<PropertyKey, unknown>)[segment];
-  }
-  return current;
-}
+/** True when a text stands where a number belongs, and so on. */
+const isOfAnotherKind = (issue: Issue, value: unknown): boolean =>
+  issue.code === "invalid_type" ||
+  issue.message.includes("{{") ||
+  (issue.code === "invalid_union" && typeof value !== "string") ||
+  (issue.code === "invalid_value" && typeof value !== typeof issue.values[0]);
 
-function collect(
-  issue: RawIssue,
-  prefix: readonly PropertyKey[],
-  out: FriendlyError[],
-  rootInput: unknown,
-): void {
-  const path = [...prefix, ...issue.path];
+/** True when the value has the right form and only something inside it is wrong. */
+const isInside = (issue: Issue): boolean =>
+  issue.path.length > 0 ||
+  issue.code === "unrecognized_keys" ||
+  choicesOf(issue).flat().some(isInside);
 
-  if (issue.code === "invalid_union") {
-    if (issue.discriminator !== undefined) {
-      const options =
-        "options" in issue && Array.isArray(issue.options)
-          ? issue.options
-          : [];
-      const receivedValue =
-        issue.input !== undefined ? issue.input : valueAtPath(rootInput, path);
-      const received = describeInput(receivedValue);
-      const suffix = received ? ` (received ${received})` : "";
-      const expected = options.length > 0 ? options.join(", ") : "a valid value";
-      out.push({
-        path: formatPath(path),
-        message: `Invalid value for "${issue.discriminator}": expected one of ${expected}${suffix}`,
-      });
-      return;
-    }
+/** The types that only a template has, because filling takes them out. */
+const isFilled = (type: unknown): boolean => type === "repeat" || type === "if";
 
-    const branches = (issue.errors ?? []).filter(
-      (branch) => branch.length > 0,
+function read(issue: Issue, parent: Path, input: unknown): Problem[] {
+  const path = [...parent, ...issue.path];
+  const problem = (
+    level: Problem["level"],
+    code: Problem["code"],
+    at: Path,
+    message: string,
+  ): Problem => ({
+    level,
+    code,
+    in: "template",
+    path: at
+      .map((part) => (typeof part === "number" ? `[${part}]` : `.${String(part)}`))
+      .join("")
+      .replace(/^\./, ""),
+    message,
+  });
+  const value = path.reduce<unknown>(
+    (here, part) => (here as Record<PropertyKey, unknown> | null)?.[part],
+    input,
+  );
+  const wrongKind = (type: unknown, at: Path) =>
+    problem("error", "wrong_kind", at, `A document cannot hold a "${type}".`);
+  if (issue.code === "unrecognized_keys") {
+    const { type } = value as { type?: unknown };
+    // Only a page of a document has no `type` at all.
+    if (issue.keys.includes("type") && isFilled(type)) return [wrongKind(type, [...path, "type"])];
+    return issue.keys.map((key) =>
+      problem("warning", "unknown_key", [...path, key], `The key "${key}" does nothing here.`),
     );
-    if (branches.length === 0) {
-      out.push({
-        path: formatPath(path),
-        message: issue.message || "Invalid input",
-      });
-      return;
-    }
-
-    // Prefer branches that matched the input's shape and failed on a real
-    // constraint (e.g. a negative number) over branches that merely rejected
-    // the input's top-level type (e.g. the string branch of a number prop).
-    const meaningful = branches.filter((branch) =>
-      branch.some((child) => !isRootTypeMismatch(child)),
-    );
-    const chosen = meaningful.length > 0 ? meaningful : branches;
-    for (const branch of chosen) {
-      for (const child of branch) collect(child, path, out, rootInput);
-    }
-    return;
   }
-
-  out.push({ path: formatPath(path), message: issue.message });
+  const near = choicesOf(issue).filter((choice) => choice.some(isInside));
+  if (near.length) return near.flat().flatMap((inner) => read(inner, path, input));
+  const key = path.at(-1);
+  if (value === undefined) {
+    return [
+      problem("error", "missing_key", path.slice(0, -1), `The key "${String(key)}" is missing.`),
+    ];
+  }
+  if (key === "type" && isFilled(value)) return [wrongKind(value, path)];
+  const leaves = leavesOf(issue);
+  const words = [...new Set(leaves.flatMap(fits))];
+  const code =
+    path[0] === "version"
+      ? "bad_version"
+      : path[0] === "kind"
+        ? "wrong_kind"
+        : leaves.every((leaf) => isOfAnotherKind(leaf, value))
+          ? "bad_type"
+          : "bad_value";
+  return [
+    problem(
+      "error",
+      code,
+      path,
+      `This must be ${words.join(", ").replace(/, (?=[^,]*$)/, " or ")}.`,
+    ),
+  ];
 }
 
-/** Convert raw Zod issues into friendly `{ path, message }` pairs. */
-export function issuesToFriendlyErrors(
-  issues: readonly RawIssue[],
-  rootInput?: unknown,
-): FriendlyError[] {
-  const raw: FriendlyError[] = [];
-  for (const issue of issues) collect(issue, [], raw, rootInput);
-
-  // Collapse duplicate paths so one field produces one friendly error.
-  const byPath = new Map<string, string[]>();
-  for (const error of raw) {
-    const messages = byPath.get(error.path) ?? [];
-    if (!messages.includes(error.message)) messages.push(error.message);
-    byPath.set(error.path, messages);
-  }
-  return [...byPath.entries()].map(([path, messages]) => ({
-    path,
-    message: messages.join("; "),
-  }));
-}
-
-/** Render friendly errors as a multi-line string. */
-export function formatErrors(errors: readonly FriendlyError[]): string {
-  return errors.map((error) => `${error.path}: ${error.message}`).join("\n");
-}
-
-export class DocumentValidationError extends Error {
-  readonly errors: FriendlyError[];
-
-  constructor(errors: FriendlyError[]) {
-    super(`Invalid document:\n${formatErrors(errors)}`);
-    this.name = "DocumentValidationError";
-    this.errors = errors;
-  }
+/** Turns what Zod found into problems. */
+export function problemsOf(issues: readonly Issue[], input: unknown): Problem[] {
+  const problems = issues.flatMap((issue) => read(issue, [], input));
+  // Two choices can say the same thing.
+  return [
+    ...new Map(problems.map((problem) => [problem.path + problem.message, problem])).values(),
+  ];
 }

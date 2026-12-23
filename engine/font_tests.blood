@@ -1,0 +1,124 @@
+namespace bloodmark
+
+test "Helvetica space and A match AFM widths" {
+    assert winansi_width(.Helvetica, ' ') == 278
+    assert winansi_width(.Helvetica, 'A') == 667
+    assert winansi_width(.HelveticaBold, 'A') == 722
+    assert winansi_width(.TimesRoman, ' ') == 250
+    assert winansi_width(.Courier, 'A') == 600
+}
+
+test "measure Helvetica 12pt Hello" {
+    // H=722 e=556 l=222 l=222 o=556 = 2278 units; 2278 * 12 / 1000 = 27.336
+    let w = measure_text(.Helvetica, 12.0, "Hello")
+    assert w > 27.33 && w < 27.34
+}
+
+test "Courier is fixed pitch" {
+    let a = measure_text(.Courier, 10.0, "iiii")
+    let b = measure_text(.Courier, 10.0, "WWWW")
+    assert a == b
+    assert a == 24.0
+}
+
+test "wrap splits on spaces" {
+    let lines = wrap_text(.Helvetica, 12.0, "Hello wrapping world", 50.0, true)
+    assert lines.len() >= 2
+    let joined_ok = lines[0].text.len() > 0
+    assert joined_ok
+}
+
+test "wrap respects explicit newlines" {
+    let lines = wrap_text(.Helvetica, 12.0, "one\ntwo", 400.0, true)
+    assert lines.len() == 2
+    assert lines[0].text == "one"
+    assert lines[1].text == "two"
+}
+
+test "no wrap keeps a long line" {
+    let lines = wrap_text(.Helvetica, 12.0, "Hello wrapping world", 20.0, false)
+    assert lines.len() == 1
+}
+
+test "parse color forms" {
+    let c = parse_color("#0a7") catch { _ => Color.black() }
+    assert c.r == 0 && c.g == 170 && c.b == 119
+    let d = parse_color("#112233") catch { _ => Color.black() }
+    assert d.r == 17 && d.g == 34 && d.b == 51
+}
+
+/// A font of the examples. The tests also run from the folder of the `expr` package.
+fn example_font(name: str) -> Vec<u8> needs { std.sys.Fs } {
+    std.sys.Fs.read("../examples/fonts/$name") catch { std.sys.IoError { .. } => std.sys.Fs.read("../../examples/fonts/$name") catch { std.sys.IoError { .. } => [] } }
+}
+
+test "letter pairs are as close as the font says" {
+    provide { std.sys.Host } {
+        let font = parse_ttf(example_font("Inter-Regular.ttf"))?
+        // Measured with CoreText at 100 pt.
+        let known: Vec<(str, f64)> = [("W,", 117.725), ("7A", 114.795), ("Wp", 156.348), ("To", 116.699), ("kW, three phase", 760.889), ("₹1,71,000.00", 584.912), ("->", 95.41), ("12:30", 255.322)]
+        for (text, want) in known { let got = shape_width(shape_text(font, text, 100.0)); assert got > want - 0.1 && got < want + 0.1 }
+        let hindi = parse_ttf(example_font("NotoSansDevanagari-Regular.ttf"))?
+        let joined: Vec<(str, f64)> = [("नमस्ते", 211.2), ("क्षत्रिय", 210.8), ("हिन्दी", 188.9), ("विद्या", 170.4)]
+        for (text, want) in joined { let got = shape_width(shape_text(hindi, text, 100.0)); assert got > want - 0.1 && got < want + 0.1 }
+    }
+}
+
+test "Hindi signs stand where a reader expects them, and no letter is from another language" {
+    provide { std.sys.Host } {
+        let hindi = parse_ttf(example_font("NotoSansDevanagari-Regular.ttf"))?
+        // The glyphs that CoreText prints. 545 and 591 are "ि", 506 and 785 the hook of "र्", 103 is the "्" of a last letter.
+        let known: Vec<(str, Vec<u32>)> = [("रवि", [82, 545, 84]), ("शर्मा", [85, 80, 31, 506]), ("कर्मि", [56, 591, 80, 785]), ("अर्थात्", [5, 72, 31, 506, 71, 103]), ("हिन्दी में", [544, 88, 245, 73, 33, 3, 80, 512])]
+        for (text, want) in known {
+            let got: Vec<u32> = shape_text(hindi, text, 10.0).map({ g => g.gid })
+            assert got == want
+        }
+        let inter = parse_ttf(example_font("Inter-Regular.ttf"))?
+        assert shape_text(inter, "ş", 10.0)[0].gid == glyph_index(inter, 0x15F)
+    }
+}
+
+test "Inter shapes a space so words stay apart" {
+    provide { std.sys.Host } {
+        let bytes = example_font("Inter-Regular.ttf")
+        assert bytes.len() > 1000
+        let parsed = try parse_ttf(move bytes)
+        assert parsed is .Ok(_)
+        if parsed is .Ok(font) {
+            let spaced = shape_width(shape_text(font, "A A", 16.0))
+            let tight = shape_width(shape_text(font, "AA", 16.0))
+            assert spaced > tight + 2.0
+            let path = glyph_path(font, glyph_index(font, 65), 0.0, 0.0, 16.0)
+            assert path.len() > 2
+            let phrase = shape_text(font, "TrueType text", 13.0)
+            let space = glyph_index(font, 32)
+            let saw = false
+            for g in phrase {
+                if g.gid == space { saw = true }
+            }
+            assert saw
+            assert shape_width(phrase) > shape_width(shape_text(font, "TrueTypetext", 13.0)) + 1.0
+        }
+    }
+}
+
+test "Devanagari pre-base matra reorders before the consonant" {
+    provide { std.sys.Host } {
+        let bytes = example_font("NotoSansDevanagari-Regular.ttf")
+        assert bytes.len() > 1000
+        let parsed = try parse_ttf(move bytes)
+        assert parsed is .Ok(_)
+        if parsed is .Ok(font) {
+            let shaped = shape_text(font, "कि", 24.0)
+            assert shaped.len() >= 2
+            let ka = glyph_index(font, 0x0915)
+            assert shaped[0].gid != ka
+        }
+    }
+}
+
+test "parse minimal document" {
+    let p = prepared("{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"text\",\"x\":36,\"y\":36,\"text\":\"Hi\",\"font_size\":12}]}]}", "")
+    assert p.report.problems.is_empty()
+    assert p.doc.pages[0].elements.len() == 1
+}

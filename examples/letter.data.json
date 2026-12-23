@@ -1,0 +1,12 @@
+{
+  "sender": {
+    "name": "Harbour Office",
+    "address": "Pier 4, below the lighthouse",
+    "radio": "Radio channel 12"
+  },
+  "to": { "name": "José Fernandes", "address": "Flat 402, Sunrise House\nBeach Road\nPune 411045" },
+  "date": "23 December 2026",
+  "berth": { "number": "C 14", "from": "1 May", "until": "30 September", "answer": "1 April" },
+  "letter": "Your boat has a place with us for the summer. **Berth C 14** is free for you from 1 May to 30 September. It has water, power and a light at night.\n\n## Before you come\nPlease send us three things:\n\n- the length of the boat, *with the anchor*\n- a copy of the insurance\n- the name of someone we can call\n\nYou find the way in on [our map](https://example.org/map). Call us on the radio when you see the lighthouse. The keeper helps with the ropes when the wind is strong.\n\nIf your plans change, tell us before **1 April**. Somebody else is waiting for a place.",
+  "signed": { "name": "Meera Iyer", "role": "Harbour master" }
+}

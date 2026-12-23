@@ -1,0 +1,331 @@
+{
+  "version": 1,
+  "kind": "template",
+  "font_files": [{ "name": "Inter", "src": "fonts/Inter-Regular.ttf" }],
+  "every_page": {
+    "elements": [
+      {
+        "type": "text",
+        "font": "Inter",
+        "color": "#062f36",
+        "font_size": 8.5,
+        "id": "foot",
+        "x": 96,
+        "y": 384,
+        "max_width": 124,
+        "text": "{{page}}   {{title}}"
+      }
+    ]
+  },
+  "pages": [
+    {
+      "id": "cover",
+      "size": "A5",
+      "landscape": true,
+      "fill": "#00a99d",
+      "plain": true,
+      "margins": 33,
+      "elements": [
+        {
+          "type": "path",
+          "d": "M33 147.5H216C270 147.5 282 64 336 64C395.6 64 444 112.4 444 172S395.6 280 336 280C282 280 270 196.5 216 196.5H-6",
+          "stroke": "#ffffff",
+          "stroke_width": 42
+        },
+        { "type": "rect", "x": 42, "y": 125, "w": 7, "h": 45, "radius": 1, "fill": "#f0342c" },
+        {
+          "type": "path",
+          "d": "M520 147.5H336C282 147.5 270 64 216 64C156.4 64 108 112.4 108 172S156.4 280 216 280C270 280 282 196.5 336 196.5H495.3C520.7 196.5 541.3 217.1 541.3 242.5V425.5",
+          "stroke": "#00a99d",
+          "stroke_width": 56
+        },
+        {
+          "type": "path",
+          "d": "M520 147.5H336C282 147.5 270 64 216 64C156.4 64 108 112.4 108 172S156.4 280 216 280C270 280 282 196.5 336 196.5H495.3C520.7 196.5 541.3 217.1 541.3 242.5V425.5",
+          "stroke": "#f0342c",
+          "stroke_width": 42
+        },
+        { "type": "rect", "x": 504, "y": 125, "w": 7, "h": 45, "radius": 1, "fill": "#ffffff" },
+        {
+          "type": "path",
+          "d": "M216 147.5C270 147.5 282 64 336 64M216 196.5C270 196.5 282 280 336 280",
+          "stroke": "#00a99d",
+          "stroke_width": 56
+        },
+        {
+          "type": "path",
+          "d": "M214 147.5h2C270 147.5 282 64 336 64h2M214 196.5h2C270 196.5 282 280 336 280h2",
+          "stroke": "#ffffff",
+          "stroke_width": 42
+        },
+        {
+          "type": "text",
+          "font": "Inter",
+          "color": "#ffffff",
+          "font_size": 11,
+          "id": "school",
+          "x": 33,
+          "y": 27,
+          "text": "{{school}}"
+        },
+        {
+          "type": "text",
+          "font": "Inter",
+          "color": "#ffffff",
+          "font_size": 11,
+          "id": "dates",
+          "x": 362.28,
+          "y": 27,
+          "max_width": 200,
+          "align": "right",
+          "text": "{{dates}}"
+        },
+        {
+          "type": "text",
+          "font": "Inter",
+          "color": "#ffffff",
+          "font_size": "{{min(69, 460 / (0.445 * len(title)))}}",
+          "id": "title",
+          "x": 27.5,
+          "y": "{{381 - 0.969 * min(69, 460 / (0.445 * len(title)))}}",
+          "text": "{{title}}",
+          "letter_spacing": "{{-0.045 * min(69, 460 / (0.445 * len(title)))}}"
+        }
+      ]
+    },
+    {
+      "id": "week",
+      "size": "A5",
+      "landscape": true,
+      "margins": { "top": 90, "right": 33, "bottom": 45, "left": 33 },
+      "elements": [
+        {
+          "type": "path",
+          "d": "M541.3 -6V66C541.3 91.4 520.7 112 495.3 112H100C74.6 112 54 132.6 54 158V425.5",
+          "stroke": "#f0342c",
+          "stroke_width": 42
+        },
+        {
+          "type": "text",
+          "font": "Inter",
+          "color": "#062f36",
+          "font_size": 46,
+          "x": 93,
+          "y": 21.5,
+          "text": "The week",
+          "letter_spacing": -2
+        },
+        {
+          "type": "table",
+          "id": "days",
+          "x": 33,
+          "y": 91,
+          "w": 529.28,
+          "rows": "{{week}}",
+          "border": false,
+          "header_height": 42,
+          "row_height": "{{min(45, 220 / max(1, count(week)))}}",
+          "font": "Inter",
+          "bold_font": "Inter",
+          "font_size": 11,
+          "color": "#062f36",
+          "header_color": "#ffffff",
+          "header_fill": "none",
+          "rule_color": "none",
+          "cell_padding": 6,
+          "columns": [
+            { "key": "day", "label": "", "width": 42, "align": "center", "color": "#ffffff" },
+            { "label": "", "value": "''", "width": 15 },
+            { "key": "morning", "label": "Morning", "width": 172 },
+            { "key": "afternoon", "label": "Afternoon", "width": 158 },
+            { "key": "knot", "label": "Knot of the day" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bag",
+      "size": "A5",
+      "landscape": true,
+      "margins": 33,
+      "elements": [
+        {
+          "type": "text",
+          "font": "Inter",
+          "color": "#062f36",
+          "font_size": 46,
+          "x": 93,
+          "y": 21.5,
+          "text": "The bag",
+          "letter_spacing": -2
+        },
+        {
+          "type": "path",
+          "d": "M334 118C322 84 300 68 288 48C308 56 320 42 338 48C356 54 370 42 388 48C406 54 418 42 436 48C424 68 402 84 390 118C396 148 500 158 500 236V354C500 376 486 390 464 390H260C238 390 224 376 224 354V236C224 158 328 148 334 118Z",
+          "fill": "#00a99d"
+        },
+        {
+          "type": "path",
+          "d": "M54 -6V66C54 91.4 74.6 112 100 112H495.3C520.7 112 541.3 132.6 541.3 158V425.5",
+          "stroke": "#f0342c",
+          "stroke_width": 42
+        },
+        {
+          "type": "repeat",
+          "each": "bag",
+          "as": "thing",
+          "elements": [
+            {
+              "type": "group",
+              "id": "thing",
+              "transform": { "translate": [250, "{{192 + index * min(25, 190 / count(bag))}}"] },
+              "elements": [
+                {
+                  "type": "rect",
+                  "x": 0.6,
+                  "y": 0.6,
+                  "w": 10.4,
+                  "h": 10.4,
+                  "stroke": "#ffffff",
+                  "stroke_width": 1.2
+                },
+                {
+                  "type": "text",
+                  "font": "Inter",
+                  "color": "#ffffff",
+                  "font_size": "{{min(12.5, 140 / count(bag))}}",
+                  "x": 22,
+                  "y": -2.2,
+                  "max_width": 212,
+                  "text": "{{thing}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "font": "Inter",
+          "color": "#062f36",
+          "font_size": 11,
+          "id": "lend",
+          "x": 96,
+          "y": 296,
+          "max_width": 104,
+          "text": "{{we_lend}}",
+          "line_height": 1.45
+        }
+      ]
+    },
+    {
+      "id": "way",
+      "size": "A5",
+      "landscape": true,
+      "margins": 33,
+      "elements": [
+        { "type": "path", "d": "M0 0H412V262A24 24 0 0 1 388 286H333V170H267V286H0Z", "fill": "#00a99d" },
+        {
+          "type": "path",
+          "d": "M541.3 -6V286C541.3 311.4 520.7 332 495.3 332H346C320.6 332 300 311.4 300 286V196",
+          "stroke": "#f0342c",
+          "stroke_width": 42
+        },
+        { "type": "rect", "x": 277.5, "y": 205, "w": 45, "h": 7, "radius": 1, "fill": "#ffffff" },
+        {
+          "type": "path",
+          "d": "M0 -7H18.7C27.2 -7 34 -2 34 0C34 2 27.2 7 18.7 7H0Z",
+          "fill": "#ffffff",
+          "transform": { "translate": [340, 196], "rotate": 0 }
+        },
+        {
+          "type": "path",
+          "d": "M0 -7H18.7C27.2 -7 34 -2 34 0C34 2 27.2 7 18.7 7H0Z",
+          "fill": "#ffffff",
+          "transform": { "translate": [340, 220], "rotate": 0 }
+        },
+        {
+          "type": "path",
+          "d": "M0 -7H18.7C27.2 -7 34 -2 34 0C34 2 27.2 7 18.7 7H0Z",
+          "fill": "#ffffff",
+          "transform": { "translate": [340, 244], "rotate": 0 }
+        },
+        {
+          "type": "path",
+          "d": "M0 -7H18.7C27.2 -7 34 -2 34 0C34 2 27.2 7 18.7 7H0Z",
+          "fill": "#ffffff",
+          "transform": { "translate": [260, 208], "rotate": 180 }
+        },
+        {
+          "type": "path",
+          "d": "M0 -7H18.7C27.2 -7 34 -2 34 0C34 2 27.2 7 18.7 7H0Z",
+          "fill": "#ffffff",
+          "transform": { "translate": [260, 232], "rotate": 180 }
+        },
+        {
+          "type": "path",
+          "d": "M0 -7H18.7C27.2 -7 34 -2 34 0C34 2 27.2 7 18.7 7H0Z",
+          "fill": "#ffffff",
+          "transform": { "translate": [168, 178], "rotate": 205 }
+        },
+        {
+          "type": "text",
+          "font": "Inter",
+          "color": "#ffffff",
+          "font_size": 46,
+          "x": 93,
+          "y": 21.5,
+          "text": "The way",
+          "letter_spacing": -2
+        },
+        {
+          "type": "text",
+          "font": "Inter",
+          "color": "#062f36",
+          "font_size": 11,
+          "id": "from",
+          "x": 418,
+          "y": 27,
+          "max_width": 90,
+          "align": "right",
+          "text": "{{way.from}}"
+        },
+        {
+          "type": "text",
+          "font": "Inter",
+          "color": "#062f36",
+          "font_size": 11,
+          "id": "past",
+          "x": 380,
+          "y": 362,
+          "max_width": 182.28,
+          "align": "right",
+          "text": "{{way.past}}"
+        },
+        {
+          "type": "text",
+          "font": "Inter",
+          "color": "#ffffff",
+          "font_size": 11,
+          "id": "walk",
+          "x": 346,
+          "y": 324.5,
+          "max_width": 149.27999999999997,
+          "align": "center",
+          "text": "{{way.walk}}"
+        },
+        {
+          "type": "text",
+          "font": "Inter",
+          "color": "#062f36",
+          "font_size": 11,
+          "id": "door",
+          "x": 96,
+          "y": 308.4,
+          "max_width": 150,
+          "text": "{{way.door}}",
+          "line_height": 17
+        }
+      ]
+    }
+  ]
+}

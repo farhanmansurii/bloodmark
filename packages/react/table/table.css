@@ -1,0 +1,80 @@
+/* The cells of a table. All of it lies over the table, and nothing of it prints. */
+
+/* With a cell chosen, the frame of the table steps back. */
+.ed-frame[data-quiet] { outline: 1px solid color-mix(in oklab, var(--blue), transparent 55%); }
+
+.ed-table > * { position: absolute; }
+.ed-cells { background: color-mix(in oklab, var(--blue), transparent 90%); outline: 1px solid var(--blue); outline-offset: -0.5px; }
+.ed-cell { outline: 2px solid var(--blue); outline-offset: -1px; }
+
+/* The field fills the cell, so a click beside the words stays in it. */
+.ed-cell-type > .ed-field { box-sizing: border-box; height: 100%; }
+
+/* The handles around the table: bars above the columns and beside the rows. A cell that is chosen shows on them too. */
+.ed-cols, .ed-rows { inset: 0; transition: opacity 120ms ease; }
+@starting-style { .ed-cols, .ed-rows { opacity: 0; } }
+.ed-cols > div, .ed-rows > div { position: absolute; pointer-events: auto; }
+.ed-cols > div { inset: -18px 0 auto; height: 16px; }
+.ed-rows > div { inset: 0 auto 0 -36px; width: 34px; }
+.ed-table [data-grip] { position: absolute; pointer-events: auto; touch-action: none; }
+.ed-cols > div > b { top: 0; bottom: 0; padding: 4px 1px 6px; }
+.ed-rows > div > b { right: 0; width: 16px; padding: 1px 6px 1px 4px; }
+.ed-table [data-grip^="bar"] { box-sizing: border-box; cursor: grab; }
+.ed-table [data-grip^="bar"]::after { content: ""; display: block; height: 100%; border-radius: 3px; background: color-mix(in oklab, var(--blue), white 62%); transition: background-color 120ms ease; }
+.ed-table [data-grip^="bar"][data-on="some"]::after { background: color-mix(in oklab, var(--blue), white 30%); }
+.ed-table [data-grip^="bar"][data-on="all"] { z-index: 1; }
+.ed-table [data-grip^="bar"][data-on="all"]::after { background: var(--blue); }
+.ed-table [data-grip^="bar"]:active { cursor: grabbing; }
+.ed-table [data-ends] { transition: transform 160ms var(--ease-out); }
+
+/* All cells, and the whole table on its way to another place */
+.ed-whole { left: -18px; top: -18px; width: 16px; height: 16px; cursor: move; }
+.ed-whole::after { content: ""; position: absolute; inset: 4px 6px 6px 4px; border-radius: 3px; background: color-mix(in oklab, var(--blue), white 62%); }
+
+/* A new row or column comes where the line goes through the table. */
+.ed-plus { position: absolute; }
+.ed-cols > .ed-plus { top: 0; bottom: 0; }
+.ed-rows > .ed-plus { left: 0; right: 0; }
+.ed-plus > b { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: white; box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--blue), white 40%); color: var(--blue); cursor: pointer; }
+.ed-cols > .ed-plus > b { left: -8px; top: -19px; }
+.ed-rows > .ed-plus > b { left: -36px; top: -8px; }
+.ed-cols > .ed-plus:last-child:not([data-near]) > b { left: 5px; }
+.ed-plus > b::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
+.ed-plus::after { content: ""; position: absolute; border-radius: 1px; background: var(--blue); opacity: 0; }
+.ed-cols > .ed-plus::after { inset: -4px -1px 0; }
+.ed-rows > .ed-plus::after { inset: -1px 0 -1px -18px; }
+.ed-plus:has(> b:active) > b { transform: scale(0.94); }
+
+/* The line between two columns */
+.ed-between-cols { top: 0; bottom: 0; width: 9px; margin-left: -4.5px; cursor: col-resize; }
+.ed-between-cols::after { content: ""; position: absolute; inset: 0 3.5px; border-radius: 1px; background: var(--blue); opacity: 0; }
+.ed-between-cols:active::after { opacity: 1; }
+
+/* The lower edge, to pull at for more rows */
+.ed-longer { left: 0; right: 0; bottom: -10px; height: 16px; cursor: ns-resize; }
+.ed-longer::after { content: ""; position: absolute; left: 50%; top: 3px; box-sizing: border-box; width: 19px; height: 9px; margin-left: -9.5px; border: 1.5px solid var(--blue); border-radius: 4.5px; background: white; }
+
+@media (hover: hover) and (pointer: fine) {
+  .ed-table [data-grip^="bar"]:hover:not([data-on="all"])::after, .ed-whole:hover::after { background: color-mix(in oklab, var(--blue), white 30%); }
+  .ed-plus > b:hover { background: var(--blue); box-shadow: none; color: white; }
+  .ed-plus:has(> b:hover)::after, .ed-between-cols:hover::after { opacity: 1; }
+}
+/* A finger needs more room than there is beside a row. It adds rows at the lower edge, or in the menu of a long press. */
+@media (pointer: coarse) {
+  .ed-cols > div { inset: -34px 0 auto; height: 34px; }
+  .ed-cols > div > b { padding: 20px 1px 8px; }
+  .ed-rows > div > b { width: 32px; padding: 1px 8px 1px 18px; }
+  .ed-rows > .ed-plus { display: none; }
+  .ed-plus > b::before { inset: -14px; }
+  .ed-longer { bottom: -34px; height: 40px; }
+  .ed-longer::after { top: 1.5px; }
+  /* The lines are easy to miss inside of the table, so they can be pulled above it too. */
+  .ed-between-cols::before { content: ""; position: absolute; left: -10px; right: -10px; top: -34px; height: 34px; }
+}
+/* During a drag only the bars stay. */
+[data-quiet] > .ed-plus { visibility: hidden; }
+
+/* What people carry, and the free place where it will stand */
+.ed-lifted { box-shadow: var(--lift); border-radius: 3px; outline: 1.5px solid var(--blue); cursor: grabbing; }
+.ed-cells[data-free] { background: color-mix(in oklab, var(--blue), white 90%); outline: 0; }
+@media (prefers-reduced-motion: reduce) { .ed-table [data-ends] { transition: none; } }

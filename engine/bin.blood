@@ -1,0 +1,71 @@
+namespace bloodmark
+
+// DLB1: a document with all its files inside, so that it draws without its folder. Numbers are u32, little endian.
+//   "DLB1", version 3, length of the JSON, number of files, then the JSON.
+//   Then for each file: length of its name, length of its data, the name, the data.
+
+priv const BIN_VERSION: u32 = 3
+priv const BIN_HEADER: u64 = 16
+
+pub fn is_binary(bytes: [u8]) -> bool {
+    bytes.len() >= 4 && bytes[0] == 'D' && bytes[1] == 'L' && bytes[2] == 'B' && bytes[3] == '1'
+}
+
+/// The parts of a compiled document.
+pub struct Packed {
+    pub json: Vec<u8>
+    pub files: FileTable
+}
+
+/// Puts a document and the files that it names into one file.
+pub fn pack_document(p: Prepared) -> Vec<u8> needs { Files } fails { Error } {
+    let files = FileTable { names: [], blobs: [] }
+    let wanted = p.doc.files.names.clone()
+    for font in j_items(p.root, "font_files") ?? [] { wanted.push(j_text(font, "src")) }
+    for name in wanted {
+        if name.is_empty() || name.starts_with("data:") || asset_data(name, p.root) is .Some(_) || files.names.contains(name) { continue }
+        files.blobs.push(load_file(name, "", p.root)?)
+        files.names.push(name.clone())
+    }
+    let json = document_json(p, false)
+    let out = std.bytes.Bytes.new()
+    out.push_str("DLB1")
+    out.push_u32_le(BIN_VERSION)
+    out.push_u32_le(json.len().to_u32())
+    out.push_u32_le(files.names.len().to_u32())
+    out.push_bytes(json)
+    for i in 0..files.names.len() {
+        out.push_u32_le(files.names[i].len().to_u32())
+        out.push_u32_le(files.blobs[i].len().to_u32())
+        out.push_str(files.names[i])
+        out.push_bytes(files.blobs[i])
+    }
+    out.into_vec()
+}
+
+/// The next `n` bytes, or a failure when the file is cut off.
+priv fn take_bytes(bytes: [u8], mut at: u64, n: u64) -> [u8] fails { Error } {
+    if n > bytes.len() - at { fail .Json }
+    at += n
+    bytes[at - n..at]
+}
+
+priv fn take_u32(bytes: [u8], mut at: u64) -> u64 fails { Error } {
+    read_u32(take_bytes(bytes, mut at, 4)?, 0).to_u64()
+}
+
+pub fn unpack_document(bytes: [u8]) -> Packed fails { Error } {
+    let at: u64 = 4
+    if take_u32(bytes, mut at)? != BIN_VERSION.to_u64() { fail .Version }
+    let length = take_u32(bytes, mut at)?
+    let count = take_u32(bytes, mut at)?
+    let json = take_bytes(bytes, mut at, length)?.to_vec()
+    let files = FileTable { names: [], blobs: [] }
+    for _ in 0..count {
+        let name = take_u32(bytes, mut at)?
+        let size = take_u32(bytes, mut at)?
+        files.names.push(std.text.from_utf8_lossy(take_bytes(bytes, mut at, name)?))
+        files.blobs.push(take_bytes(bytes, mut at, size)?.to_vec())
+    }
+    Packed { json, files }
+}

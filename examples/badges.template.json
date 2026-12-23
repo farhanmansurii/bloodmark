@@ -1,0 +1,213 @@
+{
+  "version": 1,
+  "kind": "template",
+  "styles": { "field": { "font": "Helvetica", "color": "{{who.role == 'Guest' ? ink.black : ink.white}}" } },
+  "pages": [
+    {
+      "size": "A4",
+      "margins": 34,
+      "elements": [
+        {
+          "type": "repeat",
+          "each": [{ "white": "#ffffff", "blue": "#0b45b4", "red": "#e42313", "yellow": "#ffcc00", "black": "#000000" }],
+          "as": "ink",
+          "elements": [
+            {
+              "type": "repeat",
+              "each": "people",
+              "as": "who",
+              "elements": [
+                {
+                  "type": "if",
+                  "when": "index < 8",
+                  "elements": [
+                    {
+                      "id": "badge",
+                      "type": "group",
+                      "transform": { "translate": ["{{36.64 + index % 2 * 267}}", "{{34.94 + floor(index / 2) * 196}}"] },
+                      "elements": [
+                        {
+                          "id": "cut",
+                          "type": "path",
+                          "d": "M-9 0h6m0 184h-6m267 0h6m0 -184h-6m-3 -9v6m-255 0v-6m0 196v6m255 0v-6",
+                          "stroke": "{{ink.black}}",
+                          "stroke_width": 0.35
+                        },
+                        {
+                          "id": "field",
+                          "type": "rect",
+                          "x": 0,
+                          "y": 0,
+                          "w": 255,
+                          "h": 184,
+                          "fill": "{{who.role == 'Crew' ? ink.blue : who.role == 'Skipper' ? ink.red : who.role == 'Guest' ? ink.yellow : ink.black}}"
+                        },
+                        {
+                          "type": "repeat",
+                          "each": "[min(90, 227 / (0.55 + 0.605 * len(who.name)))]",
+                          "as": "size",
+                          "elements": [
+                            {
+                              "id": "name",
+                              "type": "text",
+                              "style": "field",
+                              "x": "{{14 - size * 0.045}}",
+                              "y": 18,
+                              "text": "{{who.name}}",
+                              "font": "Helvetica-Bold",
+                              "font_size": "{{size}}",
+                              "letter_spacing": "{{size * -0.03}}"
+                            }
+                          ]
+                        },
+                        {
+                          "id": "family_name",
+                          "type": "text",
+                          "style": "field",
+                          "x": 13,
+                          "y": 106,
+                          "text": "{{who.family_name}}",
+                          "font_size": "{{min(18, 124 / (0.5 + 0.52 * len(who.family_name)))}}"
+                        },
+                        {
+                          "id": "from",
+                          "type": "text",
+                          "style": "field",
+                          "x": 14,
+                          "y": 127,
+                          "max_width": 124,
+                          "text": "{{who.from}}",
+                          "font_size": 9.5,
+                          "line_height": 1.25
+                        },
+                        {
+                          "id": "role",
+                          "type": "text",
+                          "style": "field",
+                          "x": 14,
+                          "y": 161.38,
+                          "text": "{{who.role}}",
+                          "font": "Helvetica-Bold",
+                          "font_size": 12
+                        },
+                        {
+                          "type": "repeat",
+                          "each": [
+                            { "letter": "A", "word": "Alfa", "ground": "white", "blue": "M45 0H90L68 30L90 60H45Z" },
+                            { "letter": "B", "word": "Bravo", "ground": "white", "red": "M0 0H90L68 30L90 60H0Z" },
+                            { "letter": "C", "word": "Charlie", "ground": "blue", "white": "M-1 12H91V48H-1Z", "red": "M0 24H90V36H0Z" },
+                            { "letter": "D", "word": "Delta", "ground": "yellow", "blue": "M0 15H90V45H0Z" },
+                            { "letter": "E", "word": "Echo", "ground": "blue", "red": "M0 30H90V60H0Z" },
+                            { "letter": "F", "word": "Foxtrot", "ground": "white", "red": "M45 0L90 30L45 60L0 30Z" },
+                            { "letter": "G", "word": "Golf", "ground": "yellow", "blue": "M15 0H30V60H15ZM45 0H60V60H45ZM75 0H90V60H75Z" },
+                            { "letter": "H", "word": "Hotel", "ground": "white", "red": "M45 0H90V60H45Z" },
+                            { "letter": "I", "word": "India", "ground": "yellow", "black": "M29 30A16 16 0 0 1 61 30A16 16 0 0 1 29 30Z" },
+                            { "letter": "J", "word": "Juliett", "ground": "blue", "white": "M-1 20H91V40H-1Z" },
+                            { "letter": "K", "word": "Kilo", "ground": "yellow", "blue": "M45 0H90V60H45Z" },
+                            { "letter": "L", "word": "Lima", "ground": "yellow", "black": "M45 0H90V30H0V60H45Z" },
+                            {
+                              "letter": "M",
+                              "word": "Mike",
+                              "ground": "blue",
+                              "white": "M-1.5 -1H7.5L45 24L82.5 -1H91.5V5L54 30L91.5 55V61H82.5L45 36L7.5 61H-1.5V55L36 30L-1.5 5Z"
+                            },
+                            { "letter": "N", "word": "November", "ground": "white", "blue": "M0 0H22.5V60H45V0H67.5V60H90V45H0V30H90V15H0Z" },
+                            { "letter": "O", "word": "Oscar", "ground": "yellow", "red": "M0 0H90V60Z" },
+                            { "letter": "P", "word": "Papa", "ground": "blue", "white": "M30 20H60V40H30Z" },
+                            { "letter": "Q", "word": "Quebec", "ground": "yellow" },
+                            { "letter": "R", "word": "Romeo", "ground": "red", "yellow": "M0 24H39V0H51V24H90V36H51V60H39V36H0Z" },
+                            { "letter": "S", "word": "Sierra", "ground": "white", "blue": "M30 20H60V40H30Z" },
+                            { "letter": "T", "word": "Tango", "ground": "white", "red": "M0 0H30V60H0Z", "blue": "M60 0H90V60H60Z" },
+                            { "letter": "U", "word": "Uniform", "ground": "white", "red": "M0 0H45V60H90V30H0Z" },
+                            {
+                              "letter": "V",
+                              "word": "Victor",
+                              "ground": "white",
+                              "red": "M0 0H9L45 24L81 0H90V6L54 30L90 54V60H81L45 36L9 60H0V54L36 30L0 6Z"
+                            },
+                            { "letter": "W", "word": "Whiskey", "ground": "blue", "white": "M15 10H75V50H15Z", "red": "M30 20H60V40H30Z" },
+                            { "letter": "X", "word": "X-ray", "ground": "white", "blue": "M0 24H39V0H51V24H90V36H51V60H39V36H0Z" },
+                            {
+                              "letter": "Y",
+                              "word": "Yankee",
+                              "ground": "yellow",
+                              "red": "M18 0H36L0 24V12ZM54 0H72L0 48V36ZM90 0V12L18 60H0ZM90 24V36L54 60H36ZM90 48V60H72Z"
+                            },
+                            {
+                              "letter": "Z",
+                              "word": "Zulu",
+                              "ground": "yellow",
+                              "blue": "M90 0V60L45 30Z",
+                              "red": "M0 60L45 30L90 60Z",
+                              "black": "M0 0L45 30L0 60Z"
+                            }
+                          ],
+                          "as": "flag",
+                          "elements": [
+                            {
+                              "type": "if",
+                              "when": "upper(who.name) >= flag.letter && upper(who.name) < flag.letter + 'Ω'",
+                              "elements": [
+                                {
+                                  "id": "word",
+                                  "type": "text",
+                                  "style": "field",
+                                  "x": 14,
+                                  "y": 163.18,
+                                  "max_width": 124,
+                                  "align": "right",
+                                  "text": "{{flag.letter}} as in {{flag.word}}",
+                                  "font_size": 9.5
+                                },
+                                {
+                                  "id": "flag",
+                                  "type": "group",
+                                  "transform": { "translate": [149, 108] },
+                                  "elements": [
+                                    { "type": "rect", "x": -2, "y": -2, "w": 94, "h": 64, "fill": "{{ink.white}}" },
+                                    {
+                                      "type": "rect",
+                                      "x": 0,
+                                      "y": 0,
+                                      "w": 90,
+                                      "h": 60,
+                                      "fill": "{{flag.ground == 'blue' ? ink.blue : flag.ground == 'red' ? ink.red : flag.ground == 'yellow' ? ink.yellow : ink.white}}"
+                                    },
+                                    { "type": "path", "d": "{{flag.white ?? ''}}", "fill": "{{ink.white}}" },
+                                    { "type": "path", "d": "{{flag.blue ?? ''}}", "fill": "{{ink.blue}}" },
+                                    { "type": "path", "d": "{{flag.red ?? ''}}", "fill": "{{ink.red}}" },
+                                    { "type": "path", "d": "{{flag.yellow ?? ''}}", "fill": "{{ink.yellow}}" },
+                                    { "type": "path", "d": "{{flag.black ?? ''}}", "fill": "{{ink.black}}" }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "if",
+          "when": "count(people) > 8",
+          "elements": [
+            {
+              "id": "more",
+              "type": "text",
+              "x": 36.64,
+              "y": 820.89,
+              "text": "{{count(people) - 8}} more in the list. One sheet has room for 8 badges.",
+              "font": "Helvetica",
+              "font_size": 7.5
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

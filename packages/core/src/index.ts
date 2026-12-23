@@ -1,58 +1,186 @@
-/** WASM core: layout, PDF, hit testing, and PDF-to-JSON. */
+/** The engine for the browser and Node: check, fill, draw, export. */
 
-export { pdfToJson, pdfToJsonBestEffort } from "./pdf.js";
+import { lineAt, mapJson } from "./json.ts";
 
-export type Engine = {
-  memory: WebAssembly.Memory;
-  blood_alloc: (n: number, align: number) => number;
-  blood_free: (ptr: number, n: number) => void;
-  engine_render: (inp: number, ilen: number, out: number, olen: number) => number;
-  engine_packed_len: (inp: number, ilen: number) => number;
-  engine_pdf: (inp: number, ilen: number, out: number, olen: number) => number;
-  engine_pdf_len: (inp: number, ilen: number) => number;
-  engine_pdf_to_json: (inp: number, ilen: number, out: number, olen: number) => number;
-  engine_pdf_to_json_len: (inp: number, ilen: number) => number;
-  engine_bounds: (inp: number, ilen: number, page: number, out: number, olen: number) => number;
-  engine_bounds_len: (inp: number, ilen: number, page: number) => number;
-  __wasm_call_ctors?: () => void;
+export { pdfToJson, pdfToJsonBestEffort } from "./pdf.ts";
+export { formatJson, lineAt, mapJson, pathAt, type Spot } from "./json.ts";
+export { paintPage, readPicture, type Picture } from "./paint.ts";
+
+export type Problem = {
+  level: "error" | "warning";
+  code: string;
+  in: "template" | "data";
+  path: string;
+  line?: number;
+  column?: number;
+  message: string;
+  hint?: string;
 };
+export type CheckReport = { ok: boolean; kind: "template" | "document"; pages: number; problems: Problem[] };
+export type FillReport =
+  | { ok: true; document: Record<string, unknown>; problems: Problem[] }
+  | { ok: false; problems: Problem[] };
+export type Box = { id: string; x: number; y: number; w: number; h: number };
+export type Caret = { x: number; y: number; h: number; index: number; len: number; text: string };
+/**
+ * Where the lines of a table stand, in its own points: left and right of each column, and above and below each printed row.
+ * `amount` is the left end of the amount in each footer line without cells. `fit` is how wide each column must be so that nothing breaks.
+ */
+export type TableParts = { x: number[]; y: number[]; amount: (number | null)[]; fit: number[] };
+/** File name, as used in `src`, to a `data:` URI. */
+export type Files = Record<string, string>;
+type Json = string | object;
 
-export async function loadEngine(bytes: BufferSource): Promise<Engine> {
-  const { instance } = await WebAssembly.instantiate(bytes, {});
-  const engine = instance.exports as unknown as Engine;
-  engine.__wasm_call_ctors?.();
-  return engine;
+type Call = (...args: number[]) => number;
+type Exports = { memory: WebAssembly.Memory; blood_alloc: Call; blood_free: Call; __wasm_call_ctors?: () => void } & Record<string, Call>;
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const TOO_SMALL = -2;
+const PHOTO_CACHE = 48 * 1024 * 1024;
+
+const text = (json: Json) => (typeof json === "string" ? json : JSON.stringify(json));
+
+/** Puts files where the engine looks for them. Text that is not JSON passes through, so the engine can report it. */
+function withFiles(json: Json, files?: Files): string {
+  if (!files || !Object.keys(files).length) return text(json);
+  let root: { assets?: Record<string, unknown> };
+  try {
+    root = typeof json === "string" ? JSON.parse(json) : json;
+  } catch {
+    return text(json);
+  }
+  if (!root || typeof root !== "object" || Array.isArray(root)) return text(json);
+  const assets = Object.fromEntries(Object.entries(files).map(([name, data]) => [name, { data }]));
+  return JSON.stringify({ ...root, assets: { ...assets, ...root.assets } });
 }
 
-function put(engine: Engine, bytes: Uint8Array): number {
-  const ptr = engine.blood_alloc(bytes.length, 16);
-  if (!ptr) throw new Error("alloc");
-  new Uint8Array(engine.memory.buffer, ptr, bytes.length).set(bytes);
-  return ptr;
+export class Engine {
+  #module: WebAssembly.Module;
+  #live?: Exports;
+  #photos = 0;
+  /** How much each export wrote last time, so that the next answer fits at the first try. */
+  #wrote = new Map<string, number>();
+
+  constructor(module: WebAssembly.Module, instance: WebAssembly.Instance) {
+    this.#module = module;
+    this.#start(instance);
+  }
+
+  #start(instance: WebAssembly.Instance): Exports {
+    const live = instance.exports as unknown as Exports;
+    live.__wasm_call_ctors?.();
+    this.#photos = live.blood_alloc(PHOTO_CACHE, 16);
+    new Uint8Array(live.memory.buffer, this.#photos, PHOTO_CACHE).fill(0);
+    this.#live = live;
+    return live;
+  }
+
+  /** Runs one export. `args` gives the numbers between the inputs and the output buffer. */
+  #run(name: string, inputs: string[] | Uint8Array[], args: number[] = [], tail: number[] = []): Uint8Array | null {
+    const live = this.#live ?? this.#start(new WebAssembly.Instance(this.#module, {}));
+    const given = inputs.map((input) => {
+      const bytes = typeof input === "string" ? encoder.encode(input) : input;
+      const at = live.blood_alloc(Math.max(bytes.length, 1), 16);
+      new Uint8Array(live.memory.buffer, at, bytes.length).set(bytes);
+      return { at, length: bytes.length };
+    });
+    const input = [...given.flatMap((g) => [g.at, g.length]), ...args];
+    try {
+      let room = 256 * 1024 + Math.ceil(Math.max(...given.map((g) => g.length), (this.#wrote.get(name) ?? 0) * 1.25));
+      for (;;) {
+        const out = live.blood_alloc(room, 16);
+        const wrote = live[name](...input, out, room, ...tail);
+        const bytes = wrote >= 0 ? new Uint8Array(live.memory.buffer, out, wrote).slice() : null;
+        live.blood_free(out, room);
+        if (wrote !== TOO_SMALL) {
+          this.#wrote.set(name, Math.max(wrote, 0));
+          return bytes;
+        }
+        const need = live[LENGTH[name] ?? `${name}_len`](...input, ...tail);
+        if (need <= room) return null;
+        room = need;
+      }
+    } catch (cause) {
+      this.#live = undefined;
+      throw new Error("The engine stopped while it read this file. That is a bug in bloodmark.", { cause });
+    } finally {
+      if (this.#live) for (const g of given) live.blood_free(g.at, Math.max(g.length, 1));
+    }
+  }
+
+  #json<T>(name: string, inputs: string[], args: number[] = []): T | null {
+    const bytes = this.#run(name, inputs, args);
+    return bytes?.length ? (JSON.parse(decoder.decode(bytes)) as T) : null;
+  }
+
+  /** Lists everything that is wrong or looks wrong. Makes no PDF. */
+  check(template: Json, data: Json = "{}", files?: Files): CheckReport {
+    const report = this.#json<CheckReport>("engine_check", [withFiles(template, files), text(data)])!;
+    return { ...report, problems: placed(report.problems, template, files) };
+  }
+
+  /** Fills a template with data. The result is a document. */
+  fill(template: Json, data: Json = "{}", files?: Files): FillReport {
+    const report = this.#json<FillReport>("engine_fill", [withFiles(template, files), text(data)])!;
+    if (report.ok && files) {
+      const assets = { ...(report.document.assets as object | undefined) } as Record<string, unknown>;
+      for (const name of Object.keys(files)) delete assets[name];
+      const { assets: _, ...rest } = report.document;
+      report.document = Object.keys(assets).length ? { ...rest, assets } : rest;
+    }
+    return { ...report, problems: placed(report.problems, template, files) };
+  }
+
+  /** Draws a document. Read the result with `readPicture`. */
+  render(document: Json, files?: Files): Uint8Array {
+    const packed = this.#run("engine_render_cached", [withFiles(document, files)], [this.#photos, PHOTO_CACHE]);
+    if (!packed) throw new Error("This document cannot be drawn. Run a check to see why.");
+    return packed;
+  }
+
+  pdf(document: Json, options: { embedSource?: boolean; files?: Files } = {}): Uint8Array {
+    const pdf = this.#run("engine_pdf", [withFiles(document, options.files)], [], [options.embedSource ? 1 : 0]);
+    if (!pdf) throw new Error("This document cannot be exported. Run a check to see why.");
+    return pdf;
+  }
+
+  /** The id of the top element at a point, in points from the top left. Empty when there is none. */
+  hit(document: Json, page: number, x: number, y: number, files?: Files): string {
+    const id = this.#run("engine_hit", [withFiles(document, files)], [page, Math.round(x * 1000), Math.round(y * 1000)]);
+    return id ? decoder.decode(id) : "";
+  }
+
+  /** The printed box of every element on a page. */
+  bounds(document: Json, page: number, files?: Files): Box[] {
+    return this.#json<Box[]>("engine_bounds", [withFiles(document, files)], [page]) ?? [];
+  }
+
+  /** Null when the document has no table with this id. */
+  parts(document: Json, id: string, files?: Files): TableParts | null {
+    return this.#json<TableParts>("engine_parts", [withFiles(document, files), id]);
+  }
+
+  caret(document: Json, id: string, index: number, files?: Files): Caret | null {
+    return this.#json<Caret>("engine_caret", [withFiles(document, files), id], [index]);
+  }
 }
 
-export function renderPdf(engine: Engine, json: string): Uint8Array {
-  const input = new TextEncoder().encode(json);
-  const inPtr = put(engine, input);
-  const need = engine.engine_pdf_len(inPtr, input.length);
-  if (need < 0) throw new Error("pdf layout failed");
-  const outPtr = engine.blood_alloc(need, 16);
-  const wrote = engine.engine_pdf(inPtr, input.length, outPtr, need);
-  if (wrote < 0) throw new Error("pdf failed");
-  const pdf = new Uint8Array(engine.memory.buffer, outPtr, wrote).slice();
-  engine.blood_free(inPtr, input.length);
-  engine.blood_free(outPtr, need);
-  return pdf;
+const LENGTH: Record<string, string> = { engine_render_cached: "engine_packed_len_cached" };
+
+/** The engine saw the text with the files added, so look the places up again in the text people see. */
+function placed(problems: Problem[], template: Json, files?: Files): Problem[] {
+  if (typeof template !== "string" || !files || !Object.keys(files).length) return problems;
+  const spots = mapJson(template);
+  return problems.map((problem) => {
+    const spot = problem.in === "template" ? spots.get(problem.path) : undefined;
+    return spot ? { ...problem, ...lineAt(template, spot.start) } : problem;
+  });
 }
 
-export function extractEmbeddedJson(engine: Engine, pdf: Uint8Array): unknown {
-  const inPtr = put(engine, pdf);
-  const need = engine.engine_pdf_to_json_len(inPtr, pdf.length);
-  if (need < 0) throw new Error("pdf has no embedded document json");
-  const outPtr = engine.blood_alloc(need, 16);
-  const wrote = engine.engine_pdf_to_json(inPtr, pdf.length, outPtr, need);
-  const text = new TextDecoder().decode(new Uint8Array(engine.memory.buffer, outPtr, wrote));
-  engine.blood_free(inPtr, pdf.length);
-  engine.blood_free(outPtr, need);
-  return JSON.parse(text);
+/** Loads the engine from a URL or from the bytes of `engine.wasm`. */
+export async function loadEngine(source: string | URL | BufferSource): Promise<Engine> {
+  const bytes = typeof source === "string" || source instanceof URL ? await (await fetch(source)).arrayBuffer() : source;
+  const module = await WebAssembly.compile(bytes);
+  return new Engine(module, await WebAssembly.instantiate(module, {}));
 }

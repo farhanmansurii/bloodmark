@@ -1,0 +1,122 @@
+/* Pages, files and versions. The tokens are in ui.css. */
+
+/* The pages as pictures, in a column or in rows */
+.ed-pages { display: flex; flex-direction: column; min-height: 100%; }
+.ed-pages > footer { position: sticky; z-index: 2; bottom: 0; display: flex; gap: 6px; margin-top: auto; padding: 10px; background: var(--sheet); box-shadow: 0 -1px 0 var(--rule); }
+.ed-side[popover] .ed-pages > footer { background: var(--float); }
+.ed-pages > footer > :first-child { flex: 1; }
+.ed-thumbs { position: relative; display: grid; gap: 4px; padding: 10px; user-select: none; -webkit-touch-callout: none; }
+.bm .ed-thumbs:focus { outline: none; }
+.ed-thumbs > [data-id] { position: relative; display: grid; justify-items: center; gap: 6px; padding: 12px 8px 8px; border-radius: 10px; scroll-margin: 8px 8px 66px; }
+.ed-thumbs > [aria-selected="true"] { background: var(--blue-tint); }
+.ed-thumbs:focus-visible > [aria-selected="true"] { box-shadow: inset 0 0 0 1.5px var(--blue); }
+.ed-thumb { position: relative; transition: transform 140ms var(--ease-out); }
+.ed-thumb > canvas, .ed-pulled canvas { display: block; background: white; box-shadow: 0 0 0 1px var(--rule), 0 1px 3px oklch(0 0 0 / 0.14); }
+.ed-thumbs:not([data-pulling]) > li:active:not(:has(button:active)) > .ed-thumb { transform: scale(0.985); }
+.ed-thumbs > [data-pulled] > * { opacity: 0.35; }
+.ed-thumb-name { display: flex; align-items: center; justify-content: center; gap: 5px; max-width: 100%; min-width: 32px; font-size: 12px; line-height: 16px; color: var(--ink-2); }
+.ed-thumb-name > b { font-weight: 500; font-variant-numeric: tabular-nums; }
+.ed-thumb-name > i { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; }
+.ed-thumbs > [data-front] > .ed-thumb-name { color: var(--ink); }
+.ed-thumbs > [data-front] > .ed-thumb-name > b { font-weight: 600; }
+.ed-thumbs > li > .bm-field { height: var(--h-s); margin: -6px 0; text-align: center; }
+.bm .ed-thumb-more { position: absolute; right: 6px; top: 6px; opacity: 0; background: var(--float); box-shadow: var(--lift); }
+/* The place between two pages */
+.ed-between { position: absolute; z-index: 1; left: 0; right: 0; top: calc(100% + 2px); height: 22px; margin-top: -11px; display: grid; place-items: center; opacity: 0; transition: opacity 100ms ease; }
+.ed-between:first-child { top: -2px; }
+.ed-between::before { content: ""; position: absolute; left: 4px; right: 4px; top: 10px; height: 2px; border-radius: 1px; background: var(--blue); }
+.ed-between > span { position: relative; display: flex; border-radius: 13px; background: var(--float); box-shadow: 0 0 0 2px var(--blue); overflow: hidden; }
+.ed-between button { display: grid; place-items: center; width: 34px; height: 24px; padding: 0; border: 0; background: none; color: var(--blue); cursor: default; }
+.ed-thumbs[data-pulling] .ed-between, .ed-thumbs[data-pulling] .ed-thumb-more { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .ed-thumbs > li:hover:not(:has(.ed-between:hover)) .ed-thumb-more, .ed-thumb-more:focus-visible { opacity: 1; }
+  .ed-between:hover { opacity: 1; transition-delay: 60ms; }
+  .ed-between button:hover { background: var(--blue-tint); }
+}
+@media not ((hover: hover) and (pointer: fine)) {
+  .ed-between { display: none; }
+  .ed-thumbs > [aria-selected="true"] .ed-thumb-more { opacity: 1; }
+}
+/* All pages at a glance. They lie in rows on the desk, and the desk itself waits below. */
+.ed-spread { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; padding: 60px 20px 76px; background: var(--desk); }
+.ed[data-spread] .ed-scroll { visibility: hidden; }
+.ed[data-spread] .ed-tools, .ed[data-spread] .ed-zoom::before { display: none; }
+.ed[data-spread] .ed-strip::before { opacity: 0; }
+.ed:has(> .ed-stage > .ed-spread[data-under]) .ed-strip::before { opacity: 1; }
+.ed-thumbs[data-kind="rows"] { grid-template-columns: repeat(auto-fit, var(--wide)); align-content: safe center; justify-content: safe center; align-items: stretch; gap: 0; min-height: 100%; padding: 0; }
+.ed-thumbs[data-kind="rows"] > [data-id] { align-content: end; padding: 14px 14px 10px; }
+.ed-thumbs[data-kind="rows"] .ed-thumb > canvas { box-shadow: 0 0 0 1px var(--rule), 0 1px 2px oklch(0 0 0 / 0.1), 0 10px 24px -12px oklch(0 0 0 / 0.3); }
+.ed-thumbs[data-kind="rows"] .ed-between { top: 0; bottom: 0; left: 100%; right: auto; width: 24px; height: auto; margin: 0 0 0 -12px; }
+.ed-thumbs[data-kind="rows"] .ed-between:first-child { left: 0; }
+.ed-thumbs[data-kind="rows"] .ed-between::before { left: 11px; right: auto; top: 14px; bottom: 34px; width: 2px; height: auto; }
+.ed-thumbs[data-kind="rows"] .ed-between > span { flex-direction: column; }
+.ed-thumbs[data-kind="rows"] .ed-between button { width: 26px; height: 32px; }
+.ed-drop[data-across] { right: auto; width: 2px; margin: 0 0 0 -1px; }
+.ed-drop[data-across]::before { left: -2px; top: -4px; }
+
+/* What hangs on the pointer */
+.bm .ed-pulled[popover] { position: fixed; margin: 0; overflow: visible; pointer-events: none; }
+.ed-pulled > div { position: relative; transform: scale(0.7); transition: transform 140ms var(--ease-out); }
+@starting-style { .ed-pulled > div { transform: none; } }
+.ed-pulled canvas { position: relative; box-shadow: var(--lift); }
+.ed-pulled [data-count]::before { content: ""; position: absolute; inset: 0; background: white; box-shadow: var(--lift); transform: translate(8px, 8px); }
+.ed-pulled [data-count]::after {
+  content: attr(data-count); position: absolute; right: -14px; top: -14px; min-width: 32px; padding: 0 9px; border-radius: 16px; background: var(--blue); color: white;
+  font: 600 17px/32px var(--sans); text-align: center; font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) { .ed-pulled > div { transition: none; } }
+
+/* One button with the last choice, and the others behind the small one beside it */
+.ed-export { display: flex; gap: 1px; }
+.ed-export > .bm-btn:first-child { border-radius: var(--r-s) 0 0 var(--r-s); }
+.ed-export > .bm-btn[data-square] { width: 26px; border-radius: 0 var(--r-s) var(--r-s) 0; }
+.ed-export-ways { display: grid; gap: 10px; width: 260px; }
+.ed-export-ways .bm-seg { display: flex; }
+.ed-export-ways .bm-seg-row { flex: 1; display: flex; }
+.ed-export-ways .bm-seg-item { flex: 1; justify-content: center; padding: 0 6px; }
+.ed-export-ways small { display: block; padding-top: 4px; font-size: 12px; line-height: 16px; color: var(--ink-2); }
+.ed-export-ways small[data-wrong] { color: var(--blood); }
+.ed-export-size { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ed-export-size > .bm-seg { flex: 0 1 128px; }
+.ed-export-ways > .bm-switch { padding: 3px 0; }
+.ed-export-ways > ul { margin: 2px -7px -7px; padding: 5px 0 0; box-shadow: 0 -1px 0 var(--rule); }
+
+/* The versions stand in place of the right panel, as wide as that one, so the pages do not move. */
+.ed-versions { width: 276px; grid-column: 3; }
+.ed-versions:focus-visible { outline: none; }
+.ed-versions > .ed-top { justify-content: space-between; padding-left: 16px; box-shadow: 0 1px 0 var(--rule); }
+.ed-versions h2 { font-size: 15px; line-height: 20px; letter-spacing: -0.01em; }
+.ed-versions > .ed-body { padding: 12px 8px; }
+.ed-versions > .ed-body > .bm-btn { width: calc(100% - 8px); margin: 0 4px 8px; }
+.ed-versions h3 { margin: 14px 8px 4px; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--ink-2); }
+.ed-versions li { position: relative; border-radius: 10px; scroll-margin: 8px; }
+.ed-versions li[data-shown] { background: var(--hover); }
+.ed-versions li[data-chosen] { background: var(--blue-tint); }
+.ed-version { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px; border: 0; border-radius: inherit; background: none; text-align: left; cursor: default; touch-action: manipulation; }
+.ed-version:focus-visible { outline-offset: -2px; }
+.ed-version > :last-child { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.ed-version b { font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ed-version small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-size: 12px; line-height: 16px; color: var(--ink-2); overflow-wrap: anywhere; }
+.ed-shot { flex: none; display: grid; place-items: center; width: 56px; height: 72px; }
+.ed-shot > * { display: block; max-width: 100%; max-height: 100%; background: white; box-shadow: 0 0 0 1px var(--rule), 0 1px 3px oklch(0 0 0 / 0.14); }
+.ed-version-acts { display: flex; gap: 6px; padding: 2px 8px 10px 76px; }
+.ed-versions li > .bm-field { position: absolute; left: 72px; top: 8px; width: calc(100% - 80px); }
+.ed-versions li:has(> .bm-field) .ed-version > :last-child { padding-top: 38px; align-self: start; }
+.ed-versions > footer { flex: none; padding: 10px 16px 12px; box-shadow: 0 -1px 0 var(--rule); font-size: 12px; line-height: 16px; color: var(--ink-2); }
+.ed-versions > footer[data-full] { color: var(--blood); }
+.ed-versions > footer button { padding: 0; border: 0; background: none; color: var(--ink); text-decoration: underline; text-decoration-color: var(--ink-3); text-underline-offset: 2px; cursor: default; }
+.ed-title[data-past] { padding: 0 10px; background: var(--blue-tint); color: var(--ink); cursor: default; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ed-title[data-past]::before { content: ""; flex: none; width: 6px; height: 6px; margin-right: 8px; border-radius: 50%; background: var(--blue); }
+/* Nobody draws on a page that was. */
+.ed[data-past] .ed-tools, .ed[data-past] .ed-zoom::before { display: none; }
+
+@media (max-width: 759.98px) {
+  .ed-spread { padding: 56px 8px 72px; }
+  /* The dock has nothing else then, and here is the way back. */
+  .ed[data-spread] .ed-zoom { display: flex; }
+  .ed-roomy { display: none; }
+  .ed-versions { grid-column: 1; width: auto; max-height: 46dvh; margin: 0 8px 8px; }
+}
+
+/* What stands on every page has a thin dashed frame, on all of them. */
+.ed-marks [data-every] { outline-width: 1px; outline-style: dashed; }

@@ -1,0 +1,247 @@
+/* The panel: what goes into the pages. All text starts on one edge, `--side` from the sheet. Everything in the form ends as far from the scrollbar, where the buttons of a row have their place. */
+.pg-panel { container: panel / inline-size; position: relative; --side: 18px; }
+.pg-view { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--sheet); }
+
+/* The data is a job ticket: a label, a value and a hairline. A row goes from edge to edge, so its band does too. */
+.pg-form {
+  --label: clamp(82px, 24cqi, 132px); --row: 34px; --line: 18px; --pad: calc((var(--row) - var(--line)) / 2);
+  position: relative; isolation: isolate; flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; overscroll-behavior: contain; padding-bottom: 28px; scroll-padding: 48px 0 28px;
+}
+.pg-group, .pg-rich:has(> .pg-remove) { --in: calc(min(var(--depth, 0), 3) * min(12px, 3cqi)); }
+.pg-group:not(:has(> .pg-group-head)) { padding-top: 8px; }
+:is(.pg-group, .pg-rich) + .pg-group:not(:has(> .pg-group-head)) { padding-top: 18px; }
+.pg-group-head { --above: 18px; position: relative; padding: var(--above) var(--side) 5px calc(var(--side) + var(--in)); }
+/* A title right under a title belongs to it. */
+.pg-group-head + .pg-group > .pg-group-head { --above: 4px; }
+/* The base has no rule for h4 to h6. */
+.pg-group-head > :first-child { margin: 0; font-size: inherit; font-weight: 600; overflow-wrap: anywhere; }
+.pg-group-head > .pg-remove { top: calc(var(--above) + 9px - var(--row) / 2); }
+.pg-count { margin-left: 6px; font-weight: 400; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
+.pg-row, .pg-line { position: relative; cursor: text; }
+.pg-row { display: grid; grid-template-columns: max(82px, var(--label) - var(--in, 0px)) minmax(0, 1fr); padding: 0 var(--side) 0 calc(var(--side) + var(--in, 0px)); overflow-x: clip; }
+.pg-row::after, .pg-line::after { content: ""; position: absolute; inset: auto var(--side) 0 calc(var(--side) + var(--in, 0px)); height: 1px; background: var(--rule); pointer-events: none; }
+.pg-row > label[for] { padding: calc((var(--row) - 18px) / 2) 10px calc((var(--row) - 18px) / 2) 0; color: var(--ink-2); overflow-wrap: anywhere; hyphens: auto; cursor: inherit; }
+/* A switch is a label too. Its text stands with the other labels. */
+.pg-row > .bm-switch { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; gap: 0; align-items: center; min-height: var(--row); }
+.pg-row > .bm-switch > span { order: -1; padding-right: 10px; color: var(--ink-2); }
+.pg-row .bm-switch input:focus-visible + i { outline: none; }
+.pg-row:has(> .bm-switch) { cursor: default; }
+
+/* A text with bold words, links and lists: its name and its buttons are a part of its band. The field goes from edge to edge, so a click in the margin works too. */
+.pg-rich { --above: 13px; --from: calc(var(--side) + var(--in, 0px)); display: block; padding: var(--above) 0 0; }
+/* The band begins in the room under the title, so the address of a link does not touch its edge. */
+.pg-group-head + .pg-rich { --above: 4px; margin-top: -4px; }
+.pg-rich > .pg-remove { top: calc(var(--above) + (var(--h-s) - var(--row)) / 2); }
+/* A selector with `:has()` ends in a class. With `> *` or `:first-child` at its end the browser checks every node again after each change. */
+.pg-rich:has(> .pg-remove) .bm-format { margin-right: 6px; }
+.pg-rich:has(> .pg-remove) .pg-rich-name { padding-block: calc((var(--h-s) - 18px) / 2); }
+/* Next to a long name there may be no room for the buttons. */
+.pg-rich .bm-rich-head { flex-wrap: wrap; margin-block: -4px; padding: 4px var(--side) 4px var(--from); }
+/* The buttons stay in view while someone writes at the end of a long text. */
+.pg-rich:focus-within .bm-rich-head { position: sticky; top: 0; z-index: 1; background: linear-gradient(var(--band) 0 0), var(--sheet); }
+.pg-rich .bm-format { margin-left: auto; }
+.pg-rich .pg-rich-name { min-width: 0; margin: 0; font-size: inherit; font-weight: 600; overflow-wrap: anywhere; }
+.bm-rich-head:has(> [data-asks]) .pg-rich-name { max-width: 40%; }
+.pg-rich .bm-rich-field { padding: 3px max(var(--side), 100% - var(--from) - 640px) 14px var(--from); }
+.pg-rich .bm-rich-field[data-empty]::before { left: var(--from); }
+.pg-rich > .pg-wrong { padding: 0 var(--side) 9px var(--from); }
+
+/* The row that the pointer is on, here or on the page. Then the row in use, and the row with a mistake. */
+:is(.pg-row, .pg-line, .pg-grid .pg-cell)[data-over] { background: var(--hover); }
+@media (hover: hover) and (pointer: fine) {
+  /* The weakest rule, so the row in use keeps its colour under the pointer. */
+  :where(.pg-row, .pg-list:not(.pg-grid) .pg-line:not(.pg-line-head), .pg-grid .pg-cell):hover { background: var(--hover); }
+}
+.pg-form :is(.pg-row, .pg-line):is(:focus-within, [data-wrong]) { --mark: var(--blue); --band: var(--blue-tint); background: var(--band); }
+.pg-form :is(.pg-row, .pg-line)[data-wrong] { --mark: var(--blood); --band: var(--blood-tint); }
+:is(.pg-row, .pg-line):is(:focus-within, [data-wrong])::after { inset-inline: 0; background: var(--mark); }
+:is(.pg-row, .pg-line):is(:focus-within, [data-wrong])::before { content: ""; position: absolute; inset: -1px 0 auto; height: 1px; background: var(--mark); pointer-events: none; }
+/* The names of the columns lie over the line above the first row. */
+.pg-line-head + .pg-line-rows > .pg-line:first-child::before { top: 0; }
+
+/* A value */
+.pg-value { display: flex; flex-wrap: wrap; align-items: flex-start; min-width: 0; }
+.pg-field { display: block; width: 100%; min-width: 0; height: var(--row); padding: var(--pad) 0; border: 0; border-radius: 0; background: none; font-weight: 500; line-height: var(--line); resize: none; overflow-wrap: anywhere; }
+textarea.pg-field { height: auto; min-height: var(--row); field-sizing: content; }
+.pg-form .pg-field:focus { outline: none; }
+.pg-field::selection { background: color-mix(in oklab, var(--blue), transparent 72%); }
+.pg-field::placeholder { color: var(--ink-3); font-weight: 400; opacity: 1; }
+.pg-value > :is(.pg-field, .pg-date) { flex: 1 1 0; max-width: 560px; }
+.pg-field[data-number], .pg-date { font-variant-numeric: tabular-nums; }
+/* The unit stands right at the number, so the field is only as wide as its text. */
+.pg-value > .pg-field[data-number] { flex: 0 1 auto; width: auto; field-sizing: content; }
+.pg-unit { padding-block: var(--pad); line-height: var(--line); color: var(--ink-2); white-space: pre; }
+
+/* A day stands there in words. The field of the browser shows when someone is in it. */
+.pg-date { position: relative; display: block; min-width: 0; }
+.pg-date > input:not(:focus) { color: transparent; }
+.pg-date > input:focus + span { visibility: hidden; }
+.pg-date > span { position: absolute; inset: 0 auto auto 0; max-width: 100%; padding-block: var(--pad); font-weight: 500; line-height: var(--line); white-space: nowrap; pointer-events: none; }
+.pg-date > span[data-empty] { font-weight: 400; color: var(--ink-3); }
+.pg-date ::-webkit-datetime-edit, .pg-date ::-webkit-datetime-edit-fields-wrapper { padding: 0; }
+.pg-date ::-webkit-calendar-picker-indicator {
+  width: 16px; height: 16px; margin: 0; padding: 0; background: var(--ink-2); opacity: 0;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 3.75h8a1.5 1.5 0 0 1 1.5 1.5v6.5a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5v-6.5A1.5 1.5 0 0 1 4 3.75zM2.5 7h11M5.5 2.25v2.5M10.5 2.25v2.5'/%3E%3C/svg%3E") center / 16px no-repeat;
+}
+:is(.pg-row, .pg-cell):is(:hover, :focus-within) ::-webkit-calendar-picker-indicator { opacity: 1; }
+
+/* The small picture or the colour in front of a value */
+.pg-lead, .pg-swatch { flex: none; width: 20px; height: 20px; margin: calc((var(--row) - 20px) / 2) 8px 0 0; border-radius: var(--r-s); box-shadow: 0 0 0 1px var(--rule-2); overflow: hidden; }
+.pg-lead { object-fit: contain; }
+span.pg-lead { display: grid; place-items: center; box-shadow: none; color: var(--ink-2); }
+.pg-swatch { appearance: none; padding: 0; border: 0; background: none; }
+.pg-swatch::-webkit-color-swatch-wrapper { padding: 0; }
+.pg-swatch::-webkit-color-swatch { border: 0; border-radius: 0; }
+.pg-swatch::-moz-color-swatch { border: 0; }
+.pg-value > .bm-btn { margin: calc((var(--row) - var(--h-s)) / 2) -9px 0 auto; color: var(--ink-2); }
+
+/* What someone needs only in the row in use */
+.pg-late { opacity: 0; transition: opacity 120ms ease, transform 140ms var(--ease-out), background-color 120ms ease; }
+/* In a list the buttons would stand there once for every entry. */
+.pg-rich[data-late]:not(:focus-within) .bm-format { transition: opacity 120ms ease; }
+.pg-rich[data-late]:not(:hover, :focus-within) .bm-format { opacity: 0; }
+.pg-late:focus-visible, :is(.pg-row, .pg-line):focus-within .pg-late, .pg-group:focus-within > .pg-group-head > .pg-late { opacity: 1; transition-property: transform, background-color; }
+@media (hover: hover) and (pointer: fine) {
+  :is(.pg-row, .pg-line):hover .pg-late, .pg-group:hover > .pg-group-head > .pg-late { opacity: 1; }
+}
+
+.pg-wrong { flex: 1 0 100%; margin-top: -4px; padding-bottom: 9px; font-size: 12px; line-height: 16px; color: var(--blood); overflow-wrap: anywhere; }
+.pg-none { padding: var(--pad) var(--side) var(--pad) calc(var(--side) + var(--in, 0px)); color: var(--ink-2); }
+.pg-link { padding: 0; border: 0; background: none; color: var(--blue); text-decoration: underline; text-underline-offset: 2px; cursor: default; }
+.pg-missing { position: relative; padding: 18px var(--side) 20px var(--side); box-shadow: 0 1px 0 var(--rule); }
+.pg-missing p { max-width: 56ch; margin: 3px 0 12px; color: var(--ink-2); }
+/* Lies over the end of the form, so nothing moves when it comes. */
+.pg-fixed:not(:empty) {
+  position: absolute; inset: auto 10px 10px; z-index: 3; display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 14px;
+  border-radius: var(--r-m); background: var(--float); box-shadow: var(--lift); transition: opacity 125ms ease;
+}
+@starting-style { .pg-fixed:not(:empty) { opacity: 0; } }
+.pg-fixed > p { flex: 1; }
+.pg-fixed > .bm-btn { flex: none; }
+.pg-stop { padding: 24px var(--side); }
+.pg-stop h3 { font-size: 15px; line-height: 20px; }
+.pg-stop p { max-width: 52ch; margin: 6px 0 16px; color: var(--ink-2); }
+
+/* A list as a table: the names of the columns on a hairline, then rows like the others */
+.pg-line { --start: calc(var(--side) + var(--in, 0px)); padding: 0 var(--side) 0 var(--start); }
+.pg-cells { display: grid; grid-template-columns: var(--grid, minmax(0, 1fr)); column-gap: 10px; }
+.pg-cell { position: relative; min-width: 0; }
+.pg-cell[data-kind="number"] { text-align: right; }
+.pg-cell .pg-field { text-align: inherit; text-overflow: ellipsis; }
+.pg-cell .bm-switch { min-height: var(--row); align-items: center; }
+.pg-cell:is(:focus-within, [data-wrong])::after { content: ""; position: absolute; inset: auto 0 0; z-index: 1; height: 2px; background: var(--mark); pointer-events: none; }
+/* The text of a mistake stands below the row, so there the mark stays close to its value. */
+.pg-line[data-wrong] .pg-cells { align-items: start; }
+.pg-line[data-wrong] .pg-cell::after { bottom: 5px; }
+.pg-line-head { position: sticky; top: 0; z-index: 2; margin-top: -5px; background: var(--sheet); cursor: default; }
+.pg-line-head .pg-cell { align-self: end; padding: 6px 0 8px; font-size: 12px; line-height: 16px; color: var(--ink-2); overflow-wrap: anywhere; }
+/* No room for all columns next to the text: they stand on a second line below it. */
+.pg-lines[data-folded] .pg-cell[data-wide] { grid-column: 1 / -1; }
+.pg-lines[data-folded] .pg-line-head .pg-cell[data-wide] { padding-bottom: 0; }
+.pg-lines[data-folded] [data-wide] .pg-field { min-height: 0; padding-bottom: 2px; }
+.pg-lines[data-folded] .pg-cell:not([data-wide]) :is(.pg-field, .pg-date > span) { height: auto; min-height: 0; padding-top: 2px; font-weight: 400; }
+
+/* The number of a row, or of the first number in a line */
+:is(.pg-cells, .pg-cell) > i { padding-block: calc((var(--row) - 16px) / 2); font-size: 12px; line-height: 16px; font-style: normal; text-align: left; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.pg-cell:has(> i) { display: grid; grid-template-columns: 22px minmax(0, 1fr); }
+
+.pg-grip, .pg-remove { position: absolute; top: 0; display: grid; place-items: center; width: 18px; height: var(--row); padding: 0; border: 0; border-radius: var(--r-s); background: none; color: var(--ink-3); touch-action: manipulation; }
+.pg-grip { left: calc(var(--start) - 18px); cursor: grab; touch-action: none; }
+.pg-remove { right: 0; cursor: default; }
+.pg-remove:active { transform: scale(0.97); }
+.pg-form :is(.pg-grip, .pg-remove):focus-visible { outline-offset: -3px; }
+@media (hover: hover) and (pointer: fine) { :is(.pg-grip, .pg-remove):hover { color: var(--ink); } }
+
+[data-sorting] > .pg-line { transition: transform 160ms var(--ease-out); }
+.pg-form [data-sorting] > .pg-line { background: none; }
+.pg-form [data-sorting] > .pg-line[data-drag] { z-index: 3; background: var(--float); box-shadow: var(--lift); transition: none; }
+[data-sorting] > .pg-line[data-drag]::before, [data-sorting] > .pg-line[data-drag]::after { display: none; }
+.pg-line[data-drag] .pg-grip { opacity: 1; cursor: grabbing; }
+
+/* Plain numbers, such as one for each day: a grid with a hairline under each line */
+.pg-grid .pg-cells { grid-template-columns: var(--lead) repeat(var(--per), minmax(0, 1fr)); column-gap: 0; }
+.pg-grid .pg-cell { padding-left: 16px; }
+/* Only the number in use shows its button. A button that nobody sees must not take a click. */
+.pg-grid .pg-remove { left: 0; right: auto; width: 16px; visibility: hidden; }
+.pg-grid .pg-cell:focus-within > .pg-remove { visibility: visible; }
+
+.pg-add {
+  position: relative; display: flex; align-items: center; gap: 6px; width: 100%; min-height: var(--row); padding: 0 var(--side) 0 calc(var(--side) + var(--in, 0px) - 2px); border: 0; background: none;
+  color: var(--ink-2); font-weight: 500; text-align: left; cursor: default; user-select: none; touch-action: manipulation;
+}
+.pg-add:active { color: var(--ink); background: var(--press); }
+.pg-form .pg-add:focus-visible { outline: none; color: var(--ink); background: var(--blue-tint); box-shadow: 0 -1px 0 var(--blue), 0 1px 0 var(--blue); }
+@media (hover: hover) and (pointer: fine) { .pg-add:hover:not(:active) { color: var(--ink); background: var(--hover); } }
+
+@media (pointer: coarse) {
+  .pg-form { --row: 44px; --line: 22px; }
+  .pg-unit, .pg-date > span { font-size: 16px; }
+  /* A finger cannot point, so what a row can do is always there. */
+  .pg-late, .pg-rich[data-late]:not(:hover, :focus-within) .bm-format { opacity: 1; }
+  .pg-list:not(.pg-grid) .pg-line { --start: calc(var(--side) + var(--in, 0px) + 26px); padding-right: calc(var(--side) + 26px); }
+  .pg-list:not(.pg-grid) .pg-grip { left: calc(var(--start) - 36px); width: 36px; }
+  :not(.pg-cell) > .pg-remove { width: 42px; }
+  .pg-group-head:has(> .pg-remove), .pg-rich:has(> .pg-remove) .bm-rich-head { padding-right: calc(var(--side) + 26px); }
+  .pg-rich:has(> .pg-remove) .bm-format { margin-right: 0; }
+}
+@media (forced-colors: active) { .pg-form .pg-field:focus { outline: 2px solid Highlight; } }
+
+/* The problems, at the foot */
+.pg-status {
+  position: relative; flex: none; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 0 var(--side); border: 0; background: none;
+  box-shadow: 0 -1px 0 var(--rule); color: var(--ink-2); text-align: left; cursor: default; touch-action: manipulation;
+}
+.pg-status svg { margin-inline: -2px; }
+.pg-pages { margin-left: auto; font-variant-numeric: tabular-nums; }
+.pg-status b { flex: none; font-weight: 500; color: var(--ink); }
+.pg-status[data-level] { --mark: var(--amber); background: var(--amber-tint); box-shadow: 0 -1px 0 var(--mark); }
+.pg-status[data-level="error"] { --mark: var(--blood); background: var(--blood-tint); }
+.pg-status[data-level] > svg:first-child { color: var(--mark); }
+.pg-status[data-level] > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-status > svg:last-child:not(:first-child) { transform: rotate(180deg); transition: transform 160ms var(--ease-out); }
+.pg-status[aria-expanded="true"] > svg:last-child { transform: none; }
+.pg-status:focus-visible { outline-offset: -4px; border-radius: 0 0 var(--r-l) var(--r-l); }
+.pg-problems { position: relative; flex: none; display: flex; flex-direction: column; max-height: 40%; box-shadow: 0 -1px 0 var(--rule); }
+/* On a narrow panel the button goes below the sentence. */
+.pg-problems-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; padding: 6px calc(var(--side) - 9px) 6px var(--side); color: var(--ink-2); }
+.pg-problems-head > p { flex: 1 0 auto; max-width: 100%; padding-block: 5px; }
+.pg-problems-head > .bm-btn { margin-left: -9px; }
+.pg-problems ul { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.pg-problems li { position: relative; display: flex; align-items: flex-start; gap: 10px; padding-right: var(--side); }
+.pg-problems li::before { content: ""; position: absolute; inset: 0 var(--side) auto; height: 1px; background: var(--rule); }
+.pg-problems li > .bm-btn { margin-top: 5px; }
+.pg-problem { flex: 1; min-width: 0; display: flex; gap: 8px; padding: 9px 0 9px var(--side); border: 0; background: none; text-align: left; cursor: default; touch-action: manipulation; }
+.pg-problem > svg { margin: 1px -2px 0; color: var(--amber); }
+.pg-problem[data-level="error"] > svg { color: var(--blood); }
+.pg-problem > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pg-problem small { font-size: 12px; line-height: 16px; color: var(--ink-2); }
+.pg-problem > span > small { display: block; margin-top: 2px; }
+.pg-problem > small { flex: none; max-width: 40%; line-height: 18px; text-align: right; font-variant-numeric: tabular-nums; }
+.pg-problem:focus-visible { outline: none; }
+.pg-problems li:has(> .pg-problem:focus-visible) { background: var(--blue-tint); }
+.pg-problems li:has(> .pg-problem:active) { background: var(--press); }
+@media (hover: hover) and (pointer: fine) {
+  .pg-problems li:not(:has(> .pg-problem:focus-visible)):hover { background: var(--hover); }
+}
+@container panel (max-width: 380px) {
+  .pg-problem { flex-wrap: wrap; }
+  .pg-problem > span { flex-basis: calc(100% - 40px); }
+  .pg-problem > small { max-width: none; margin-left: 20px; line-height: 16px; text-align: left; }
+}
+
+/* Insert, then the images and fonts of the template */
+.pg-files { position: relative; z-index: 1; flex: none; display: flex; align-items: center; gap: 2px; padding: 6px calc(var(--side) - 9px); overflow: auto hidden; scrollbar-width: none; box-shadow: 0 1px 0 var(--rule); }
+.pg-files .bm-btn { flex: none; }
+.pg-thumb { width: 18px; height: 18px; border-radius: var(--r-s); object-fit: cover; box-shadow: 0 0 0 1px var(--rule); }
+i.pg-thumb { display: grid; place-items: center; font-size: 12px; line-height: 18px; font-style: normal; font-weight: 400; background: var(--well); }
+.pg-file-name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+
+/* Where a dragged file goes */
+.pg-drop { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 40px; border-radius: inherit; background: var(--sheet); pointer-events: none; transition: opacity 125ms ease; }
+@starting-style { .pg-drop { opacity: 0; } }
+.pg-drop > div { position: relative; display: grid; justify-items: center; gap: 4px; max-width: 300px; padding: 34px 26px; background: var(--blue-tint); text-align: center; }
+.pg-drop svg { margin-bottom: 6px; color: var(--blue); }
+.pg-drop h3 { font-size: 15px; line-height: 20px; }
+.pg-drop p { color: var(--ink-2); }
+.pg-drop .bm-crop i::before, .pg-drop .bm-crop i::after { background: var(--blue); opacity: 1; }
