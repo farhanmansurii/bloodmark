@@ -4,14 +4,12 @@ The first job is a correct document of any kind ([decision](docs/adr/0004-correc
 
 ## Next
 
-- **What comes after a long table.** It has a fixed place today, so a template keeps room for it in the bottom margin. It should move down with the table.
-- **Page numbers**, and a header or footer that repeats on every page.
+- **`stack` and `row` in the packages.** The engine has them, but `@bloodmark/schema` does not know them yet.
+- **SVG pictures.** Many print wrong today: colour names, `style`, gradients, text and some transforms. Use a PNG for those.
 - **A second font** for the letters that the first one does not have.
-- **Page sizes** other than A4.
 
 ## Later
 
-- Merged cells in a table.
 - Devanagari: exact places for marks above and below, and text that copies out of the PDF in the right order. OTF fonts.
 - Shapes and pictures from a PDF that Bloodmark did not make. Today only its text can be read.
 

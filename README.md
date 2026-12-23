@@ -7,10 +7,21 @@ A template and data go in, a correct PDF comes out: a report, a list, a certific
 - **The same page everywhere.** The browser, Node and the command line use one engine, so the preview is the PDF.
 - **No browser on the server.** It is one small program.
 
+## What it can do
+
+- **Text** with Markdown, mixed looks, and your own TrueType fonts.
+- **Tables** with totals, striped rows, cells with their own look, and a header on every page.
+- **Graphs**, QR codes, bar codes, pictures and shapes.
+- **Stacks and rows** that place their elements, so what comes after a long table moves down with it.
+- **Pages** of any size, with page numbers, a part that repeats on every page, and one page for each item of a list.
+
 ## Try it
+
+You need Node 22 and [Blood 0.0.19 with its build tools](CONTRIBUTING.md#set-up), because the built engine is not in the repository.
 
 ```sh
 npm install
+npm run build:engine
 npm run dev
 ```
 
@@ -18,20 +29,29 @@ Open the address that it prints. The left side holds the data, the right side sh
 
 ## Edit by hand
 
-Press **Edit by hand** in the playground, or open `/editor.html`. There you make or change any document on the page itself: text, tables, graphs, pictures and shapes. It works without an account and without a server, and versions stay in your browser.
+Press **Edit by hand** in the playground, or open `/editor.html`. There you make or change any document on the page itself: text, tables, graphs, pictures and shapes. It works without an account and without a server, and versions stay in your browser. Press Cmd K to search for any command.
 
 ## Make a PDF
+
+Build the command once:
+
+```sh
+cd engine && blood build bloodmark.main --release -o .blood/bloodmark && cd ..
+alias bloodmark="$PWD/engine/.blood/bloodmark"
+```
+
+Then check a template and print it:
 
 ```sh
 bloodmark check  examples/report.template.json --data examples/report.data.json
 bloodmark render examples/report.template.json --data examples/report.data.json -o report.pdf
 ```
 
-`check` lists every problem and changes nothing. `render` writes the PDF. The folder [examples](examples) has templates to start from.
+`check` lists every problem and changes nothing. `render` writes the PDF. The folder [examples](examples) has eleven templates to start from, such as a report, a certificate, a poster, a menu and name badges.
 
 ## With an AI agent
 
-Give your agent [docs/agent-guide.md](docs/agent-guide.md). It is one page, and `bloodmark guide` prints the same text. The playground has it at `/llms.txt`, and an agent in the browser can drive the page with `window.bloodmark`.
+Give your agent [docs/agent-guide.md](docs/agent-guide.md). It is one page. The playground has the same text at `/llms.txt`, and an agent in the browser can drive the page with `window.bloodmark`.
 
 ## In your app
 
