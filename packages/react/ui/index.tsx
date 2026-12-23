@@ -253,13 +253,15 @@ export function Tooltips() {
   return <div ref={ref} popover="manual" className="bm-tip" role="presentation" />;
 }
 
-/** The registration mark. `off` slides the red plate out of place: something is wrong. */
+/** The logo: a paragraph mark that lets a drop fall, the same as `docs/logo.json`. `off` slides a red print of it out of place: something is wrong. */
 export function Mark({ off = false, size = 20 }: { off?: boolean; size?: number }) {
-  const plate = <><circle cx="10" cy="10" r="5" /><path d="M10 1.5v17M1.5 10h17" /></>;
+  const sign = <path d="M82 14H184V36H170V126H148V36H128V186H106V110H82A48 48 0 0 1 82 14Z" />;
+  const drop = <path d="M159 134C159 134 141 156 141 170A18 18 0 0 0 177 170C177 156 159 134 159 134Z" />;
   return (
-    <svg className="bm-mark" data-off={off || undefined} width={size} height={size} viewBox="0 0 20 20" aria-hidden="true">
-      <g>{plate}</g>
-      <g>{plate}</g>
+    <svg className="bm-mark" data-off={off || undefined} width={size} height={size} viewBox="19 11 180 180" aria-hidden="true">
+      <g>{sign}</g>
+      {sign}
+      <g>{drop}</g>
     </svg>
   );
 }

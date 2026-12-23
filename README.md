@@ -1,3 +1,5 @@
+<img src="demo/public/mark.svg" width="72" alt="">
+
 # Bloodmark
 
 A template and data go in, a correct PDF comes out: a report, a list, a certificate, a letter, any document. It is made for people and for AI agents.

@@ -307,10 +307,11 @@ textarea.bm-field { height: auto; padding: 7px 9px; line-height: 18px; resize: n
 /* The words that wait for the address of their link */
 ::highlight(bm-linked) { background-color: color-mix(in oklab, oklch(0.55 0.125 238), transparent 72%); }
 
-/* The registration mark. The red plate slides out of register when something is wrong. */
-.bm-mark { overflow: visible; fill: none; stroke: var(--ink); stroke-width: 1.4; }
-.bm-mark g:first-child { stroke: var(--blood); opacity: 0; transition: transform 260ms var(--ease-out), opacity 160ms ease; }
-.bm-mark[data-off] g:first-child { opacity: 1; transform: translate(2px, 1.5px); }
+/* The logo. A red print of it slides out of place when something is wrong. */
+.bm-mark { overflow: visible; fill: var(--ink); }
+.bm-mark g { fill: var(--blood); }
+.bm-mark g:first-child { opacity: 0; transition: transform 260ms var(--ease-out), opacity 160ms ease; }
+.bm-mark[data-off] g:first-child { opacity: 1; transform: translate(18px, 13px); }
 
 /* Crop marks around a sheet of paper */
 .bm-crop { position: absolute; inset: -22px; pointer-events: none; }

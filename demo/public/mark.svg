@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke-width="1.6">
-  <style>g { stroke: #1c1f26 } @media (prefers-color-scheme: dark) { g { stroke: #eceef0 } } g:first-child { stroke: #b3151f }</style>
-  <g transform="translate(1.6 1.2)"><circle cx="10" cy="10" r="5"/><path d="M10 1.5v17M1.5 10h17"/></g>
-  <g><circle cx="10" cy="10" r="5"/><path d="M10 1.5v17M1.5 10h17"/></g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="19 11 180 180">
+  <style>.ink { fill: #1c1f26 } .drop { fill: #d5202c } @media (prefers-color-scheme: dark) { .ink { fill: #eceef0 } .drop { fill: #f0565c } }</style>
+  <path class="ink" d="M82 14H184V36H170V126H148V36H128V186H106V110H82A48 48 0 0 1 82 14Z"/>
+  <path class="drop" d="M159 134C159 134 141 156 141 170A18 18 0 0 0 177 170C177 156 159 134 159 134Z"/>
 </svg>
