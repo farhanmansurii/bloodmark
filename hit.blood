@@ -1,0 +1,648 @@
+namespace engine
+
+pub fn Matrix.invert(m: Matrix) -> Matrix {
+    let det = m.a * m.d - m.b * m.c
+    if det > -0.0000001 && det < 0.0000001 { return Matrix.identity() }
+    let ia = m.d / det
+    let ib = (0.0 - m.b) / det
+    let ic = (0.0 - m.c) / det
+    let id = m.a / det
+    Matrix {
+        a: ia,
+        b: ib,
+        c: ic,
+        d: id,
+        e: 0.0 - (ia * m.e + ic * m.f),
+        f: 0.0 - (ib * m.e + id * m.f),
+    }
+}
+
+priv fn num_field(el: JVal, key: str, fallback: f64) -> f64 {
+    let got = j_get(el, key)
+    if got is .Some(v) { j_num(v, fallback) } else { fallback }
+}
+
+priv fn element_matrix(el: JVal) -> Matrix {
+    let m = Matrix.identity()
+    let tr = j_get(el.clone(), "transform")
+    if tr is .Some(t) {
+        match t {
+            .Arr(vals) => {
+                if vals.len() == 6 {
+                    m = Matrix {
+                        a: j_num(vals[0].clone(), 1.0),
+                        b: j_num(vals[1].clone(), 0.0),
+                        c: j_num(vals[2].clone(), 0.0),
+                        d: j_num(vals[3].clone(), 1.0),
+                        e: j_num(vals[4].clone(), 0.0),
+                        f: j_num(vals[5].clone(), 0.0),
+                    }
+                }
+            },
+            .Obj(_) => {
+                let tx = num_field(t.clone(), "translate_x", 0.0)
+                let ty = num_field(t.clone(), "translate_y", 0.0)
+                let sx = num_field(t.clone(), "scale", 1.0)
+                let sy = num_field(t.clone(), "scale_y", sx)
+                let rot = num_field(t.clone(), "rotate", 0.0)
+                let ox = num_field(t.clone(), "origin_x", num_field(el.clone(), "x", num_field(el.clone(), "cx", 0.0)))
+                let oy = num_field(t.clone(), "origin_y", num_field(el.clone(), "y", num_field(el.clone(), "cy", 0.0)))
+                m = Matrix.mul(Matrix.translate(ox, oy), Matrix.mul(Matrix.rotate_deg(rot), Matrix.mul(Matrix.scale(sx, sy), Matrix.translate(0.0 - ox, 0.0 - oy))))
+                m = Matrix.mul(Matrix.translate(tx, ty), m)
+            },
+            _ => (),
+        }
+    }
+    let mat = j_get(el, "matrix")
+    if mat is .Some(.Arr(vals)) && vals.len() == 6 {
+        let n = Matrix {
+            a: j_num(vals[0].clone(), 1.0),
+            b: j_num(vals[1].clone(), 0.0),
+            c: j_num(vals[2].clone(), 0.0),
+            d: j_num(vals[3].clone(), 1.0),
+            e: j_num(vals[4].clone(), 0.0),
+            f: j_num(vals[5].clone(), 0.0),
+        }
+        m = Matrix.mul(m, n)
+    }
+    m
+}
+
+priv fn local_box(el: JVal) -> (f64, f64, f64, f64) {
+    let ty = j_str(j_get(el.clone(), "type") ?? .Str(""))
+    if ty == "line" {
+        let x1 = num_field(el.clone(), "x1", num_field(el.clone(), "x", 0.0))
+        let y1 = num_field(el.clone(), "y1", num_field(el.clone(), "y", 0.0))
+        let x2 = num_field(el.clone(), "x2", x1)
+        let y2 = num_field(el.clone(), "y2", y1)
+        let x = std.f64.min(x1, x2)
+        let y = std.f64.min(y1, y2)
+        return (x, y, std.f64.max(x1, x2) - x, std.f64.max(y1, y2) - y)
+    }
+    if ty == "star" {
+        let cx = num_field(el.clone(), "cx", 0.0)
+        let cy = num_field(el.clone(), "cy", 0.0)
+        let r = num_field(el.clone(), "r", 0.0)
+        return (cx - r, cy - r, r * 2.0, r * 2.0)
+    }
+    if ty == "table" {
+        let x = num_field(el.clone(), "x", 0.0)
+        let y = num_field(el.clone(), "y", 0.0)
+        let w = num_field(el.clone(), "w", num_field(el.clone(), "width", 0.0))
+        let h = num_field(el.clone(), "h", num_field(el.clone(), "height", 0.0))
+        if h <= 0.0 {
+            let row_h = num_field(el.clone(), "row_height", 18.0)
+            let header_h = num_field(el.clone(), "header_height", 22.0)
+            let rows = match j_get(el.clone(), "computed_rows") ?? j_get(el.clone(), "rows") ?? .Arr([]) {
+                .Arr(items) => items.len().to_f64(),
+                _ => 0.0,
+            }
+            let feet = match j_get(el, "computed_footer") ?? .Arr([]) {
+                .Arr(items) => items.len().to_f64(),
+                _ => 0.0,
+            }
+            h = header_h + rows * row_h + feet * row_h
+        }
+        return (x, y, w, h)
+    }
+    if ty == "text" {
+        let x = num_field(el.clone(), "x", 0.0)
+        let y = num_field(el.clone(), "y", 0.0)
+        let measured = text_box(el)
+        return (x, y, measured.0, measured.1)
+    }
+    if ty == "path" || ty == "polygon" {
+        return (0.0, 0.0, 0.0, 0.0)
+    }
+    let x = num_field(el.clone(), "x", 0.0)
+    let y = num_field(el.clone(), "y", 0.0)
+    let w = num_field(el.clone(), "w", num_field(el.clone(), "width", 0.0))
+    let h = num_field(el.clone(), "h", num_field(el.clone(), "height", 0.0))
+    (x, y, w, h)
+}
+
+priv fn font_from_name(name: str) -> FontId {
+    if name == "Helvetica-Bold" || name == "HelveticaBold" || name == "helvetica-bold" { return .HelveticaBold }
+    if name == "Times-Roman" || name == "TimesRoman" || name == "Times" || name == "times-roman" { return .TimesRoman }
+    if name == "Courier" || name == "courier" { return .Courier }
+    .Helvetica
+}
+
+priv fn bool_field(el: JVal, key: str, fallback: bool) -> bool {
+    match j_get(el, key) {
+        .Some(.Bool(b)) => b,
+        _ => fallback,
+    }
+}
+
+priv fn run_label(run: JVal) -> str {
+    let kind = j_str(j_get(run.clone(), "type") ?? .Str(""))
+    if kind == "mention" {
+        let label = j_str(j_get(run.clone(), "label") ?? .Str(""))
+        if label.len() > 0 { return label }
+    }
+    let text = j_str(j_get(run, "text") ?? .Str(""))
+    text
+}
+
+priv fn measure_label(font: FontId, size: f64, face: str, label: str) -> f64 {
+    if face.len() > 0 && face != "Helvetica" && face != "Helvetica-Bold" && face != "Times-Roman" && face != "Courier" {
+        return label.len().to_f64() * size * 0.52
+    }
+    measure_text(font, size, label)
+}
+
+priv fn run_box_width(run: JVal, fallback_font: FontId, fallback_size: f64, fallback_face: str) -> f64 {
+    let label = run_label(run.clone())
+    let size = num_field(run.clone(), "size", num_field(run.clone(), "font_size", fallback_size))
+    let font_name = j_str(j_get(run.clone(), "font") ?? .Str(""))
+    let font = if font_name.len() == 0 { fallback_font } else { font_from_name(font_name.clone()) }
+    let face = if font_name.len() == 0 { fallback_face } else { font_name }
+    let bold = bool_field(run.clone(), "bold", false)
+    let use_font = if bold && font is .Helvetica { FontId.HelveticaBold } else { font }
+    let mention = j_str(j_get(run, "type") ?? .Str("")) == "mention"
+    let pad = if mention { size * 0.7 } else { 0.0 }
+    measure_label(use_font, size, face, label) + pad
+}
+
+/// Measured text box: run widths plus mention chip padding, wrapped when the element wraps.
+priv fn text_box(el: JVal) -> (f64, f64) {
+    let size = num_field(el.clone(), "font_size", num_field(el.clone(), "size", 12.0))
+    let line_height = num_field(el.clone(), "line_height", size * 1.3)
+    let font = font_from_name(j_str(j_get(el.clone(), "font") ?? .Str("Helvetica")))
+    let face = j_str(j_get(el.clone(), "font") ?? .Str(""))
+    let wrap = bool_field(el.clone(), "wrap", false) && !bool_field(el.clone(), "auto_grow", false)
+    let max_width = num_field(el.clone(), "max_width", num_field(el.clone(), "width", 0.0))
+    let limit = if wrap && max_width > 0.0 { max_width } else { 100000.0 }
+    let width: f64 = 0.0
+    let lines: f64 = 0.0
+    let paras = j_get(el.clone(), "paragraphs")
+    if paras is .Some(.Arr(items)) && items.len() > 0 {
+        for para in items {
+            let indent = if j_str(j_get(para.clone(), "list") ?? .Str("")) == "" { 0.0 } else { size * 1.2 }
+            let runs = match j_get(para, "runs") {
+                .Some(.Arr(rs)) => rs,
+                _ => [],
+            }
+            let line_w: f64 = indent
+            let para_lines: f64 = 1.0
+            if runs.len() == 0 { lines += 1.0 }
+            for run in runs {
+                let rw = run_box_width(run, font, size, face.clone())
+                if line_w + rw > limit && line_w > indent {
+                    if line_w > width { width = line_w }
+                    para_lines += 1.0
+                    line_w = indent
+                }
+                line_w += rw
+            }
+            if line_w > width { width = line_w }
+            lines += para_lines
+        }
+    } else {
+        let text = j_str(j_get(el.clone(), "text") ?? j_get(el, "string") ?? .Str(""))
+        let parts = text.split("\n")
+        for part in parts {
+            let measured = measure_label(font, size, face.clone(), part)
+            if wrap && max_width > 0.0 && measured > max_width {
+                let wrapped = wrap_text(font, size, part, max_width, true)
+                for line in wrapped {
+                    if line.width > width { width = line.width }
+                    lines += 1.0
+                }
+            } else {
+                if measured > width { width = measured }
+                lines += 1.0
+            }
+        }
+    }
+    if lines < 1.0 { lines = 1.0 }
+    if width < size * 0.5 { width = size * 0.5 }
+    (width, lines * line_height)
+}
+
+priv fn path_box(el: JVal) -> (f64, f64, f64, f64) {
+    let ty = j_str(j_get(el.clone(), "type") ?? .Str(""))
+    if ty == "polygon" {
+        let pts = j_get(el, "points")
+        match pts {
+            .Some(.Arr(items)) => {
+                let minx = 100000.0
+                let miny = 100000.0
+                let maxx = 0.0 - 100000.0
+                let maxy = 0.0 - 100000.0
+                for p in items {
+                    match p {
+                        .Arr(xy) => {
+                            if xy.len() >= 2 {
+                                let x = j_num(xy[0].clone(), 0.0)
+                                let y = j_num(xy[1].clone(), 0.0)
+                                if x < minx { minx = x }
+                                if y < miny { miny = y }
+                                if x > maxx { maxx = x }
+                                if y > maxy { maxy = y }
+                            }
+                        },
+                        _ => (),
+                    }
+                }
+                return (minx, miny, maxx - minx, maxy - miny)
+            },
+            _ => return (0.0, 0.0, 0.0, 0.0),
+        }
+    }
+    // Path data: scan numbers in order as x,y pairs. Good enough for hit bounds.
+    let d = j_str(j_get(el, "d") ?? .Str(""))
+    let minx = 100000.0
+    let miny = 100000.0
+    let maxx = 0.0 - 100000.0
+    let maxy = 0.0 - 100000.0
+    let nums: Vec<f64> = []
+    let i: u64 = 0
+    while i < d.len() {
+        let b = d.byte(i)
+        if (b >= '0' && b <= '9') || b == '-' || b == '.' {
+            let start = i
+            i += 1
+            while i < d.len() {
+                let c = d.byte(i)
+                if (c >= '0' && c <= '9') || c == '.' { i += 1 } else { break }
+            }
+            let piece = ""
+            for k in start..i { piece.push_byte(d.byte(k)) }
+            nums.push(std.num.parse_f64(piece) ?? 0.0)
+        } else {
+            i += 1
+        }
+    }
+    let n: u64 = 0
+    while n + 1 < nums.len() {
+        let x = nums[n]
+        let y = nums[n + 1]
+        if x < minx { minx = x }
+        if y < miny { miny = y }
+        if x > maxx { maxx = x }
+        if y > maxy { maxy = y }
+        n += 2
+    }
+    if nums.len() < 2 { return (0.0, 0.0, 0.0, 0.0) }
+    (minx, miny, maxx - minx, maxy - miny)
+}
+
+priv fn box_of(el: JVal) -> (f64, f64, f64, f64) {
+    let ty = j_str(j_get(el.clone(), "type") ?? .Str(""))
+    if ty == "path" || ty == "polygon" { path_box(el) } else { local_box(el) }
+}
+
+priv fn contains_local(el: JVal, x: f64, y: f64) -> bool {
+    let ty = j_str(j_get(el.clone(), "type") ?? .Str(""))
+    if ty == "line" {
+        let x1 = num_field(el.clone(), "x1", num_field(el.clone(), "x", 0.0))
+        let y1 = num_field(el.clone(), "y1", num_field(el.clone(), "y", 0.0))
+        let x2 = num_field(el.clone(), "x2", x1)
+        let y2 = num_field(el.clone(), "y2", y1)
+        let dx = x2 - x1
+        let dy = y2 - y1
+        let len2 = dx * dx + dy * dy
+        let t = if len2 <= 0.0 { 0.0 } else { ((x - x1) * dx + (y - y1) * dy) / len2 }
+        let tt = if t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t }
+        let px = x1 + tt * dx
+        let py = y1 + tt * dy
+        let dist = std.f64.sqrt((x - px) * (x - px) + (y - py) * (y - py))
+        let sw = num_field(el, "stroke_width", 1.0)
+        return dist <= std.f64.max(4.0, sw)
+    }
+    if ty == "ellipse" || ty == "circle" {
+        return ellipse_hit(el, x, y)
+    }
+    if ty == "path" || ty == "polygon" || ty == "star" {
+        return path_hit(el, x, y)
+    }
+    let (bx, by, bw, bh) = box_of(el.clone())
+    let inside = x >= bx && y >= by && x <= bx + bw && y <= by + bh
+    if fill_on(el.clone()) && inside { return true }
+    if stroke_on(el.clone()) {
+        let sw = stroke_width(el)
+        return near_rect(x, y, bx, by, bw, bh, sw)
+    }
+    inside
+}
+
+priv fn fill_on(el: JVal) -> bool {
+    let fill = j_get(el, "fill")
+    match fill {
+        .None => true,
+        .Some(.Str(s)) => s != "none" && s.len() > 0,
+        .Some(.Null) => false,
+        .Some(_) => true,
+    }
+}
+
+priv fn stroke_on(el: JVal) -> bool {
+    let stroke = j_get(el, "stroke")
+    match stroke {
+        .Some(.Str(s)) => s != "none" && s.len() > 0,
+        .Some(_) => true,
+        .None => false,
+    }
+}
+
+priv fn stroke_width(el: JVal) -> f64 {
+    let w = num_field(el, "stroke_width", 1.0)
+    if w < 1.0 { 1.0 } else { w }
+}
+
+priv fn near_rect(x: f64, y: f64, bx: f64, by: f64, bw: f64, bh: f64, sw: f64) -> bool {
+    let pad = sw / 2.0 + 1.5
+    let outer = x >= bx - pad && y >= by - pad && x <= bx + bw + pad && y <= by + bh + pad
+    let inner = x >= bx + pad && y >= by + pad && x <= bx + bw - pad && y <= by + bh - pad
+    outer && !inner
+}
+
+priv fn ellipse_hit(el: JVal, x: f64, y: f64) -> bool {
+    let (bx, by, bw, bh) = local_box(el.clone())
+    if bw <= 0.0 || bh <= 0.0 { return false }
+    let rx = bw / 2.0
+    let ry = bh / 2.0
+    let nx = (x - (bx + rx)) / rx
+    let ny = (y - (by + ry)) / ry
+    let d = nx * nx + ny * ny
+    if fill_on(el.clone()) && d <= 1.0 { return true }
+    if stroke_on(el.clone()) {
+        let sw = stroke_width(el)
+        let outer_x = (rx + sw / 2.0 + 1.5) / rx
+        let inner_x = std.f64.max(0.0, rx - sw / 2.0 - 1.5) / rx
+        return d <= outer_x * outer_x && d >= inner_x * inner_x
+    }
+    d <= 1.0
+}
+
+priv fn flatten_cmds(cmds: Vec<PathCmd>) -> Vec<f64> {
+    let pts: Vec<f64> = []
+    let cx = 0.0
+    let cy = 0.0
+    let sx = 0.0
+    let sy = 0.0
+    for cmd in cmds {
+        match cmd {
+            .Move(x, y) => {
+                pts.push(x)
+                pts.push(y)
+                cx = x
+                cy = y
+                sx = x
+                sy = y
+            },
+            .Line(x, y) => {
+                pts.push(x)
+                pts.push(y)
+                cx = x
+                cy = y
+            },
+            .Cubic(x1, y1, x2, y2, x, y) => {
+                let step: u64 = 1
+                while step <= 8 {
+                    let t = step.to_f64() / 8.0
+                    let u = 1.0 - t
+                    let px = u * u * u * cx + 3.0 * u * u * t * x1 + 3.0 * u * t * t * x2 + t * t * t * x
+                    let py = u * u * u * cy + 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t * y
+                    pts.push(px)
+                    pts.push(py)
+                    step += 1
+                }
+                cx = x
+                cy = y
+            },
+            .Close => {
+                pts.push(sx)
+                pts.push(sy)
+                cx = sx
+                cy = sy
+            },
+        }
+    }
+    pts
+}
+
+priv fn point_in_poly(pts: Vec<f64>, x: f64, y: f64) -> bool {
+    let inside = false
+    let n = pts.len() / 2
+    if n < 3 { return false }
+    let j: u64 = n - 1
+    for i in 0..n {
+        let xi = pts[i * 2]
+        let yi = pts[i * 2 + 1]
+        let xj = pts[j * 2]
+        let yj = pts[j * 2 + 1]
+        let crosses = (yi > y) != (yj > y)
+        if crosses {
+            let at = (xj - xi) * (y - yi) / (yj - yi + 0.0) + xi
+            if x < at { inside = !inside }
+        }
+        j = i
+    }
+    inside
+}
+
+priv fn near_poly(pts: Vec<f64>, x: f64, y: f64, sw: f64) -> bool {
+    let n = pts.len() / 2
+    if n < 2 { return false }
+    let limit = sw / 2.0 + 2.0
+    for i in 1..n {
+        let x1 = pts[(i - 1) * 2]
+        let y1 = pts[(i - 1) * 2 + 1]
+        let x2 = pts[i * 2]
+        let y2 = pts[i * 2 + 1]
+        let dx = x2 - x1
+        let dy = y2 - y1
+        let len2 = dx * dx + dy * dy
+        let t = if len2 <= 0.0 { 0.0 } else { ((x - x1) * dx + (y - y1) * dy) / len2 }
+        let tt = if t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t }
+        let px = x1 + tt * dx
+        let py = y1 + tt * dy
+        let dist = std.f64.sqrt((x - px) * (x - px) + (y - py) * (y - py))
+        if dist <= limit { return true }
+    }
+    false
+}
+
+priv fn star_cmds(el: JVal) -> Vec<PathCmd> {
+    let cx = num_field(el.clone(), "cx", 0.0)
+    let cy = num_field(el.clone(), "cy", 0.0)
+    let r = num_field(el.clone(), "r", 20.0)
+    let r2 = num_field(el.clone(), "r2", r * 0.4)
+    let n = num_field(el, "points", 5.0).to_u64()
+    let cmds: Vec<PathCmd> = []
+    if n < 3 { return cmds }
+    let steps = n * 2
+    for i in 0..steps {
+        let ang = 0.0 - std.f64.PI / 2.0 + i.to_f64() * std.f64.PI / n.to_f64()
+        let rad = if i % 2 == 0 { r } else { r2 }
+        let x = cx + rad * std.f64.cos(ang)
+        let y = cy + rad * std.f64.sin(ang)
+        if i == 0 { cmds.push(.Move(x, y)) } else { cmds.push(.Line(x, y)) }
+    }
+    cmds.push(.Close)
+    cmds
+}
+
+priv fn element_cmds(el: JVal) -> Vec<PathCmd> {
+    let ty = j_str(j_get(el.clone(), "type") ?? .Str(""))
+    if ty == "path" {
+        let d = j_str(j_get(el, "d") ?? .Str(""))
+        return parse_path(d) catch {
+            Error.Element => [],
+            Error.Json => [],
+            _ => [],
+        }
+    }
+    if ty == "star" { return star_cmds(el) }
+    if ty == "polygon" {
+        let cmds: Vec<PathCmd> = []
+        let pts = j_get(el, "points")
+        match pts {
+            .Some(.Arr(items)) => {
+                let first = true
+                for p in items {
+                    match p {
+                        .Arr(xy) => {
+                            if xy.len() >= 2 {
+                                let x = j_num(xy[0].clone(), 0.0)
+                                let y = j_num(xy[1].clone(), 0.0)
+                                if first { cmds.push(.Move(x, y)); first = false }
+                                else { cmds.push(.Line(x, y)) }
+                            }
+                        },
+                        _ => (),
+                    }
+                }
+                cmds.push(.Close)
+            },
+            _ => (),
+        }
+        return cmds
+    }
+    []
+}
+
+priv fn path_hit(el: JVal, x: f64, y: f64) -> bool {
+    let cmds = element_cmds(el.clone())
+    let pts = flatten_cmds(cmds)
+    if fill_on(el.clone()) && point_in_poly(pts.clone(), x, y) { return true }
+    if stroke_on(el.clone()) && near_poly(pts.clone(), x, y, stroke_width(el.clone())) { return true }
+    if !fill_on(el.clone()) && !stroke_on(el) { return point_in_poly(pts, x, y) }
+    false
+}
+
+priv fn clip_allows(el: JVal, x: f64, y: f64) -> bool {
+    let clip = j_get(el, "clip")
+    let .Some(c) = clip else { return true }
+    match c {
+        .Obj(_) => contains_local(c, x, y) || {
+            // clip objects use the same x/y/w/h fields as shapes
+            let (bx, by, bw, bh) = local_box(c)
+            x >= bx && y >= by && x <= bx + bw && y <= by + bh
+        },
+        _ => true,
+    }
+}
+
+priv fn world_box(el: JVal, parent: Matrix) -> (f64, f64, f64, f64) {
+    let m = Matrix.mul(parent, element_matrix(el.clone()))
+    let (bx, by, bw, bh) = box_of(el)
+    let (x0, y0) = Matrix.apply(m, bx, by)
+    let (x1, y1) = Matrix.apply(m, bx + bw, by)
+    let (x2, y2) = Matrix.apply(m, bx, by + bh)
+    let (x3, y3) = Matrix.apply(m, bx + bw, by + bh)
+    let minx = std.f64.min(std.f64.min(x0, x1), std.f64.min(x2, x3))
+    let miny = std.f64.min(std.f64.min(y0, y1), std.f64.min(y2, y3))
+    let maxx = std.f64.max(std.f64.max(x0, x1), std.f64.max(x2, x3))
+    let maxy = std.f64.max(std.f64.max(y0, y1), std.f64.max(y2, y3))
+    (minx, miny, maxx - minx, maxy - miny)
+}
+
+priv fn elem_id(el: JVal, fallback: str) -> str {
+    let got = j_get(el, "id")
+    if got is .Some(.Str(s)) && s.len() > 0 { s } else { fallback }
+}
+
+priv fn hit_elements(items: Vec<JVal>, parent: Matrix, x: f64, y: f64, prefix: str) -> str {
+    let i = items.len()
+    while i > 0 {
+        i -= 1
+        let el = items[i].clone()
+        let id = elem_id(el.clone(), "$prefix.$i")
+        let ty = j_str(j_get(el.clone(), "type") ?? .Str(""))
+        let m = Matrix.mul(parent, element_matrix(el.clone()))
+        let inv = Matrix.invert(m)
+        let (lx, ly) = Matrix.apply(inv, x, y)
+        if ty == "group" || ty == "g" {
+            if !clip_allows(el.clone(), lx, ly) { continue }
+            let kids = match j_get(el, "elements") {
+                .Some(.Arr(ch)) => ch,
+                _ => [],
+            }
+            let hit = hit_elements(kids, m, x, y, id)
+            if hit.len() > 0 { return hit }
+            continue
+        }
+        if clip_allows(el.clone(), lx, ly) && contains_local(el, lx, ly) { return id }
+    }
+    ""
+}
+
+/// Hit-test a resolved document. `x` and `y` are page points, top-left origin.
+/// Returns the topmost element id, or an empty string.
+pub fn hit_test(doc: [u8], page: u64, x: f64, y: f64) -> str fails { Error } {
+    let root = load_json_tree(doc)?
+    let pages = match j_get(root, "pages") {
+        .Some(.Arr(items)) => items,
+        _ => fail .Json,
+    }
+    if page >= pages.len() { return "" }
+    let els = match j_get(pages[page].clone(), "elements") {
+        .Some(.Arr(items)) => items,
+        _ => [],
+    }
+    hit_elements(els, Matrix.identity(), x, y, "p$page")
+}
+
+priv fn collect_bounds(items: Vec<JVal>, parent: Matrix, prefix: str, mut out: Vec<JVal>) {
+    for i in 0..items.len() {
+        let el = items[i].clone()
+        let id = elem_id(el.clone(), "$prefix.$i")
+        let ty = j_str(j_get(el.clone(), "type") ?? .Str(""))
+        let m = Matrix.mul(parent, element_matrix(el.clone()))
+        if ty == "group" || ty == "g" {
+            let kids = match j_get(el.clone(), "elements") {
+                .Some(.Arr(ch)) => ch,
+                _ => [],
+            }
+            collect_bounds(kids, m, id.clone(), mut out)
+        }
+        let (bx, by, bw, bh) = world_box(el, parent)
+        out.push(.Obj([
+            JField { key: "id", val: .Str(id) },
+            JField { key: "x", val: .Num(bx) },
+            JField { key: "y", val: .Num(by) },
+            JField { key: "w", val: .Num(bw) },
+            JField { key: "h", val: .Num(bh) },
+        ]))
+    }
+}
+
+pub fn element_bounds(doc: [u8], page: u64) -> str fails { Error } {
+    let root = load_json_tree(doc)?
+    let pages = match j_get(root, "pages") {
+        .Some(.Arr(items)) => items,
+        _ => fail .Json,
+    }
+    if page >= pages.len() { return "[]" }
+    let els = match j_get(pages[page].clone(), "elements") {
+        .Some(.Arr(items)) => items,
+        _ => [],
+    }
+    let out: Vec<JVal> = []
+    collect_bounds(els, Matrix.identity(), "p$page", mut out)
+    dump_json(.Arr(out))
+}

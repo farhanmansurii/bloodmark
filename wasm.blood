@@ -1,0 +1,400 @@
+namespace engine
+
+priv fn put_u32_at(mut out: [u8], at: u64, v: u32) -> u64 {
+    out[at] = (v & 255).to_u8()
+    out[at + 1] = ((v >> 8) & 255).to_u8()
+    out[at + 2] = ((v >> 16) & 255).to_u8()
+    out[at + 3] = ((v >> 24) & 255).to_u8()
+    at + 4
+}
+
+priv fn put_f32_at(mut out: [u8], at: u64, v: f64) -> u64 {
+    put_u32_at(mut out, at, v.to_f32().to_bits())
+}
+
+priv fn put_color_at(mut out: [u8], at: u64, c: Color) -> u64 {
+    put_u32_at(mut out, at, pack_color(c))
+}
+
+priv fn kind_code(k: OpKind) -> u8 {
+    match k {
+        .FillRect => 1,
+        .StrokeRect => 2,
+        .FillRoundRect => 3,
+        .StrokeRoundRect => 4,
+        .FillEllipse => 5,
+        .StrokeEllipse => 6,
+        .Line => 7,
+        .Image => 8,
+        .Text => 9,
+        .Save => 10,
+        .Restore => 11,
+        .Clip => 12,
+        .FillPath => 13,
+        .StrokePath => 14,
+        .Glyph => 15,
+    }
+}
+
+priv fn rule_code(r: FillRule) -> u8 {
+    if r is .EvenOdd { 1 } else { 0 }
+}
+
+priv fn cap_code(c: LineCap) -> u8 {
+    match c { .Butt => 0, .Round => 1, .Square => 2 }
+}
+
+priv fn join_code(j: LineJoin) -> u8 {
+    match j { .Miter => 0, .Round => 1, .Bevel => 2 }
+}
+
+priv fn path_bytes(path: Vec<PathCmd>) -> u64 {
+    let n: u64 = 4
+    for cmd in path {
+        match cmd {
+            .Move(_, _) => n += 1 + 8,
+            .Line(_, _) => n += 1 + 8,
+            .Cubic(_, _, _, _, _, _) => n += 1 + 24,
+            .Close => n += 1,
+        }
+    }
+    n
+}
+
+priv fn put_path(mut out: [u8], at: u64, path: Vec<PathCmd>) -> u64 {
+    let mut_at = put_u32_at(mut out, at, path.len().to_u32())
+    for cmd in path {
+        match cmd {
+            .Move(x, y) => {
+                out[mut_at] = 1
+                mut_at += 1
+                mut_at = put_f32_at(mut out, mut_at, x)
+                mut_at = put_f32_at(mut out, mut_at, y)
+            },
+            .Line(x, y) => {
+                out[mut_at] = 2
+                mut_at += 1
+                mut_at = put_f32_at(mut out, mut_at, x)
+                mut_at = put_f32_at(mut out, mut_at, y)
+            },
+            .Cubic(x1, y1, x2, y2, x, y) => {
+                out[mut_at] = 3
+                mut_at += 1
+                mut_at = put_f32_at(mut out, mut_at, x1)
+                mut_at = put_f32_at(mut out, mut_at, y1)
+                mut_at = put_f32_at(mut out, mut_at, x2)
+                mut_at = put_f32_at(mut out, mut_at, y2)
+                mut_at = put_f32_at(mut out, mut_at, x)
+                mut_at = put_f32_at(mut out, mut_at, y)
+            },
+            .Close => {
+                out[mut_at] = 4
+                mut_at += 1
+            },
+        }
+    }
+    mut_at
+}
+
+/// Pack a display list for the canvas backend. Coordinates stay in PDF user space.
+/// Version 2 carries paths, clips, gradients, opacity, stroke style, and image matrices.
+pub fn pack_display(dl: DisplayList, mut out: [u8]) -> u64 fails { Error } {
+    let dl = flatten_glyphs(dl)
+    let need = packed_len(dl)
+    if out.len() < need { fail .Wasm }
+    out[0] = 'D'
+    out[1] = 'L'
+    out[2] = 'S'
+    out[3] = 'T'
+    let at = put_u32_at(mut out, 4, 2)
+    at = put_u32_at(mut out, at, dl.pages.len().to_u32())
+    at = put_u32_at(mut out, at, dl.images.items.len().to_u32())
+    at = put_u32_at(mut out, at, dl.grads.len().to_u32())
+    for i in 0..dl.images.items.len() {
+        let im = dl.images.items[i]
+        let rgba = dl.images.rgba[i]
+        at = put_u32_at(mut out, at, im.w)
+        at = put_u32_at(mut out, at, im.h)
+        at = put_u32_at(mut out, at, rgba.len().to_u32())
+        for b in 0..rgba.len() {
+            out[at] = rgba[b]
+            at += 1
+        }
+    }
+    for gi in 0..dl.grads.len() {
+        let g = dl.grads[gi]
+        out[at] = if g.radial { 1 } else { 0 }
+        at += 1
+        at = put_f32_at(mut out, at, g.x1)
+        at = put_f32_at(mut out, at, g.y1)
+        at = put_f32_at(mut out, at, g.x2)
+        at = put_f32_at(mut out, at, g.y2)
+        at = put_f32_at(mut out, at, g.r)
+        at = put_u32_at(mut out, at, g.stops.len().to_u32())
+        for si in 0..g.stops.len() {
+            let stop = g.stops[si]
+            at = put_f32_at(mut out, at, stop.offset)
+            at = put_color_at(mut out, at, stop.color)
+        }
+    }
+    for pi in 0..dl.pages.len() {
+        let page = dl.pages[pi]
+        at = put_f32_at(mut out, at, page.width)
+        at = put_f32_at(mut out, at, page.height)
+        at = put_u32_at(mut out, at, page.op_count.to_u32())
+        for oi in 0..page.op_count {
+            let op = dl.ops[page.op_start + oi]
+            out[at] = kind_code(op.kind)
+            at += 1
+            out[at] = rule_code(op.rule)
+            at += 1
+            out[at] = cap_code(op.cap)
+            at += 1
+            out[at] = join_code(op.join)
+            at += 1
+            out[at] = font_code(op.font)
+            at += 1
+            at = put_f32_at(mut out, at, op.opacity)
+            at = put_f32_at(mut out, at, op.x)
+            at = put_f32_at(mut out, at, op.y)
+            at = put_f32_at(mut out, at, op.w)
+            at = put_f32_at(mut out, at, op.h)
+            at = put_f32_at(mut out, at, op.x2)
+            at = put_f32_at(mut out, at, op.y2)
+            at = put_f32_at(mut out, at, op.radius)
+            at = put_f32_at(mut out, at, op.stroke_width)
+            at = put_f32_at(mut out, at, op.font_size)
+            at = put_f32_at(mut out, at, op.dash_offset)
+            at = put_color_at(mut out, at, op.color)
+            at = put_u32_at(mut out, at, op.image.to_u32())
+            at = put_u32_at(mut out, at, op.grad.to_u32())
+            at = put_f32_at(mut out, at, op.m0)
+            at = put_f32_at(mut out, at, op.m1)
+            at = put_f32_at(mut out, at, op.m2)
+            at = put_f32_at(mut out, at, op.m3)
+            at = put_f32_at(mut out, at, op.m4)
+            at = put_f32_at(mut out, at, op.m5)
+            at = put_u32_at(mut out, at, op.dash.len().to_u32())
+            for di in 0..op.dash.len() {
+                at = put_f32_at(mut out, at, op.dash[di])
+            }
+            at = put_path(mut out, at, op.path)
+            at = put_u32_at(mut out, at, op.text.len().to_u32())
+            for b in 0..op.text.len() {
+                out[at] = op.text[b]
+                at += 1
+            }
+        }
+    }
+    at
+}
+
+priv fn packed_len(dl: DisplayList) -> u64 {
+    let dl = flatten_glyphs(dl)
+    let n: u64 = 20
+    for i in 0..dl.images.items.len() {
+        n += 12 + dl.images.rgba[i].len()
+    }
+    for gi in 0..dl.grads.len() {
+        n += 1 + 20 + 4 + dl.grads[gi].stops.len() * 8
+    }
+    for pi in 0..dl.pages.len() {
+        let page = dl.pages[pi]
+        n += 12
+        for oi in 0..page.op_count {
+            let op = dl.ops[page.op_start + oi]
+            // kind/rule/cap/join/font, 11 f32, color, image, grad, 6 matrix f32, dash count, text len
+            n += 93 + op.dash.len() * 4 + path_bytes(op.path) + op.text.len()
+        }
+    }
+    n
+}
+
+priv fn layout_input(input: [u8]) -> DisplayList fails { Error } {
+    layout_input_cached(input, ImageCache.new())?
+}
+
+priv fn layout_input_cached(input: [u8], move cache: ImageCache) -> DisplayList fails { Error } {
+    if is_binary(input) {
+        let loaded = load_bin(input)?
+        let doc = attach_blobs(move loaded)?
+        layout_resolved_cached(move doc, true, move cache)?
+    } else {
+        let doc = parse_json(input)?
+        layout_document_mem_cached(move doc, move cache)?
+    }
+}
+
+/// Render JSON or DLB1 bytes into a packed display list.
+/// Returns bytes written, or a negative code: -1 parse, -2 buffer, -3 image, -4 other.
+@export("engine_render")
+pub fn engine_render(input: [u8], mut out: [u8]) -> i32 {
+    let dl = layout_input(input) catch {
+        Error.Image => return -3,
+        Error.Json => return -1,
+        Error.Version => return -1,
+        Error.Element => return -1,
+        _ => return -4,
+    }
+    let n = pack_display(dl, mut out) catch {
+        Error.Wasm => return -2,
+        _ => return -4,
+    }
+    n.to_i32()
+}
+
+@export("engine_packed_len")
+pub fn engine_packed_len(input: [u8]) -> i32 {
+    let dl = layout_input(input) catch { _ => return -1 }
+    packed_len(dl).to_i32()
+}
+
+priv fn write_bytes(src: [u8], mut out: [u8]) -> i32 {
+    if src.len() > out.len() { return -2 }
+    for i in 0..src.len() { out[i] = src[i] }
+    src.len().to_i32()
+}
+
+priv fn pdf_bytes(input: [u8]) -> Vec<u8> fails { Error } {
+    let dl = if is_binary(input) {
+        let loaded = load_bin(input)?
+        layout_loaded_mem(move loaded)?
+    } else {
+        let doc = parse_json(input)?
+        layout_document_mem(move doc)?
+    }
+    if is_binary(input) { dl.source_json = bin_source_json(input) }
+    else { dl.source_json = clone_bytes(input) }
+    write_pdf(dl)
+}
+
+@export("engine_pdf_len")
+pub fn engine_pdf_len(input: [u8]) -> i32 {
+    let pdf = pdf_bytes(input) catch { _ => return -1 }
+    pdf.len().to_i32()
+}
+
+@export("engine_pdf")
+pub fn engine_pdf(input: [u8], mut out: [u8]) -> i32 {
+    let pdf = pdf_bytes(input) catch {
+        Error.Image => return -3,
+        Error.Json => return -1,
+        _ => return -4,
+    }
+    write_bytes(pdf, mut out)
+}
+
+@export("engine_validate_len")
+pub fn engine_validate_len(input: [u8]) -> i32 {
+    validate_document(input).len().to_i32()
+}
+
+@export("engine_validate")
+pub fn engine_validate(input: [u8], mut out: [u8]) -> i32 {
+    let text = validate_document(input)
+    write_bytes(bytes_of(text), mut out)
+}
+
+@export("engine_expand_len")
+pub fn engine_expand_len(template: [u8], data: [u8]) -> i32 {
+    expand_report(template, data).len().to_i32()
+}
+
+@export("engine_expand")
+pub fn engine_expand(template: [u8], data: [u8], mut out: [u8]) -> i32 {
+    write_bytes(bytes_of(expand_report(template, data)), mut out)
+}
+
+@export("engine_hit_len")
+pub fn engine_hit_len(doc: [u8], page: i32, x_milli: i32, y_milli: i32) -> i32 {
+    let id = hit_test(doc, page.to_u64(), x_milli.to_f64() / 1000.0, y_milli.to_f64() / 1000.0) catch { _ => return -1 }
+    id.len().to_i32()
+}
+
+@export("engine_hit")
+pub fn engine_hit(doc: [u8], page: i32, x_milli: i32, y_milli: i32, mut out: [u8]) -> i32 {
+    let id = hit_test(doc, page.to_u64(), x_milli.to_f64() / 1000.0, y_milli.to_f64() / 1000.0) catch { _ => return -1 }
+    write_bytes(bytes_of(id), mut out)
+}
+
+@export("engine_bounds_len")
+pub fn engine_bounds_len(doc: [u8], page: i32) -> i32 {
+    let text = element_bounds(doc, page.to_u64()) catch { _ => return -1 }
+    text.len().to_i32()
+}
+
+@export("engine_bounds")
+pub fn engine_bounds(doc: [u8], page: i32, mut out: [u8]) -> i32 {
+    let text = element_bounds(doc, page.to_u64()) catch { _ => return -1 }
+    write_bytes(bytes_of(text), mut out)
+}
+
+priv fn store_cache(cache: ImageCache, mut slot: [u8]) {
+    let encoded = cache_encode(cache)
+    if encoded.len() + 4 > slot.len() { return }
+    slot[0] = (encoded.len() & 255).to_u8()
+    slot[1] = ((encoded.len() >> 8) & 255).to_u8()
+    slot[2] = ((encoded.len() >> 16) & 255).to_u8()
+    slot[3] = ((encoded.len() >> 24) & 255).to_u8()
+    for i in 0..encoded.len() { slot[4 + i] = encoded[i] }
+}
+
+priv fn load_cache(slot: [u8]) -> ImageCache {
+    if slot.len() < 4 { return ImageCache.new() }
+    let n = slot[0].to_u64() | (slot[1].to_u64() << 8) | (slot[2].to_u64() << 16) | (slot[3].to_u64() << 24)
+    if n == 0 || 4 + n > slot.len() { return ImageCache.new() }
+    cache_decode(slot[4..4 + n])
+}
+
+@export("engine_packed_len_cached")
+pub fn engine_packed_len_cached(input: [u8], mut cache: [u8]) -> i32 {
+    let dl = layout_input_cached(input, load_cache(cache)) catch { _ => return -1 }
+    store_cache(dl.cache, mut cache)
+    packed_len(dl).to_i32()
+}
+
+@export("engine_render_cached")
+pub fn engine_render_cached(input: [u8], mut cache: [u8], mut out: [u8]) -> i32 {
+    let dl = layout_input_cached(input, load_cache(cache)) catch {
+        Error.Image => return -3,
+        Error.Json => return -1,
+        _ => return -4,
+    }
+    store_cache(dl.cache, mut cache)
+    let n = pack_display(dl, mut out) catch { _ => return -2 }
+    n.to_i32()
+}
+
+@export("engine_caret_len")
+pub fn engine_caret_len(doc: [u8], id: [u8], index: i32) -> i32 {
+    let name = std.text.from_utf8_lossy(id)
+    let text = caret_box(doc, name, index.to_u64()) catch { _ => return -1 }
+    text.len().to_i32()
+}
+
+@export("engine_caret")
+pub fn engine_caret(doc: [u8], id: [u8], index: i32, mut out: [u8]) -> i32 {
+    let name = std.text.from_utf8_lossy(id)
+    let text = caret_box(doc, name, index.to_u64()) catch { _ => return -1 }
+    write_bytes(bytes_of(text), mut out)
+}
+
+@export("engine_pdf_to_json_len")
+pub fn engine_pdf_to_json_len(pdf: [u8]) -> i32 {
+    let json = pdf_to_json(pdf) catch { _ => return -1 }
+    json.len().to_i32()
+}
+
+@export("engine_pdf_to_json")
+pub fn engine_pdf_to_json(pdf: [u8], mut out: [u8]) -> i32 {
+    let json = pdf_to_json(pdf) catch { _ => return -1 }
+    write_bytes(json, mut out)
+}
+
+@export("engine_cache_misses")
+pub fn engine_cache_misses(input: [u8], mut cache: [u8]) -> i32 {
+    let dl = layout_input_cached(input, load_cache(cache)) catch { _ => return -1 }
+    let misses = dl.cache.misses
+    store_cache(dl.cache, mut cache)
+    misses.to_i32()
+}

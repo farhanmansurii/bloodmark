@@ -1,0 +1,14 @@
+{
+  "name": "a4-page-engine",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "demo"
+  ],
+  "scripts": {
+    "test": "node --experimental-strip-types packages/editor/commands.test.mjs && node --experimental-strip-types packages/editor/richtext.test.mjs && node --experimental-strip-types packages/core/pdf.test.mjs && npm test --workspace=@render/schema",
+    "schema": "npm run generate --workspace=@render/schema",
+    "demo": "npm run build --workspace=page-editor-demo"
+  }
+}

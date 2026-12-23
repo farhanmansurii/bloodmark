@@ -1,0 +1,9 @@
+{
+  "customer": {
+    "name": "Ada Lovelace",
+    "address": "12 Analytical Engine Rd\nLondon"
+  },
+  "invoice": {
+    "total": "EUR 12,480.00"
+  }
+}

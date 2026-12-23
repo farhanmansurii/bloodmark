@@ -1,0 +1,351 @@
+namespace engine
+
+pub struct Scope {
+    pub name: str
+    pub val: JVal
+}
+
+priv fn path_parts(path: str) -> Vec<str> {
+    std.text.split(path, ".")
+}
+
+priv fn lookup_in(root: JVal, parts: Vec<str>, start: u64) -> Option<JVal> {
+    let cur = root.clone()
+    for i in start..parts.len() {
+        let key = parts[i]
+        match cur {
+            .Obj(_) => {
+                let got = j_get(cur, key)
+                let .Some(next) = got else { return .None }
+                cur = next
+            },
+            .Arr(items) => {
+                let idx = std.num.parse_u64(key) ?? 999999
+                if idx >= items.len() { return .None }
+                cur = items[idx].clone()
+            },
+            _ => return .None,
+        }
+    }
+    .Some(cur.clone())
+}
+
+pub fn lookup_path(data: JVal, scopes: Vec<Scope>, path: str) -> Option<JVal> {
+    let parts = path_parts(path)
+    if parts.len() == 0 { return .None }
+    let head = parts[0]
+    for i in 0..scopes.len() {
+        let s = scopes[scopes.len() - 1 - i]
+        if s.name == head {
+            if parts.len() == 1 { return .Some(s.val.clone()) }
+            return lookup_in(s.val.clone(), parts, 1)
+        }
+    }
+    lookup_in(data, parts, 0)
+}
+
+priv fn find_close(s: str, from: u64) -> Option<u64> {
+    let i = from
+    while i + 1 < s.len() {
+        if s.byte(i) == '}' && s.byte(i + 1) == '}' { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+priv fn slice_ascii(s: str, from: u64, to: u64) -> str {
+    let out = ""
+    let i = from
+    while i < to && i < s.len() {
+        let b = s.byte(i)
+        if b < 128 { out.push_byte(b) }
+        else {
+            let one: Vec<u8> = [b]
+            out.push_utf8(one) catch { std.Malformed { .. } => () }
+        }
+        i += 1
+    }
+    out
+}
+
+/// Replace `{{expression}}` with the expression engine. A string that is only
+/// one placeholder keeps the evaluated JSON value, so numbers stay numbers.
+pub fn subst_value(move v: JVal, data: JVal, scopes: Vec<Scope>) -> JVal fails { Error } {
+    match move v {
+        .Str(s) => subst_expr(s, data, scopes)?,
+        .Arr(items) => {
+            let next: Vec<JVal> = []
+            for item in items { next.push(subst_value(item.clone(), data.clone(), scopes.clone())?) }
+            .Arr(next)
+        },
+        .Obj(fields) => {
+            let next: Vec<JField> = []
+            for f in fields {
+                next.push(JField { key: f.key.clone(), val: subst_value(f.val.clone(), data.clone(), scopes.clone())? })
+            }
+            .Obj(next)
+        },
+        other => other,
+    }
+}
+
+priv fn subst_str(s: str, data: JVal, scopes: Vec<Scope>) -> JVal fails { Error } {
+    let start = std.text.find(s, "{{") catch { std.NotFound { .. } => return .Str(s.clone()) }
+    let close = find_close(s, start + 2)
+    let .Some(end) = close else { fail .Template }
+    if start == 0 && end + 2 == s.len() {
+        let path = std.text.trim(slice_ascii(s, 2, end))
+        let got = lookup_path(data, scopes, path)
+        let .Some(val) = got else { fail .Template }
+        return val
+    }
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        if i + 1 < s.len() && s.byte(i) == '{' && s.byte(i + 1) == '{' {
+            let c = find_close(s, i + 2)
+            let .Some(e) = c else { fail .Template }
+            let path = std.text.trim(slice_ascii(s, i + 2, e))
+            let got = lookup_path(data.clone(), scopes.clone(), path)
+            let .Some(val) = got else { fail .Template }
+            out.push(j_str(val))
+            i = e + 2
+        } else {
+            let b = s.byte(i)
+            if b < 128 { out.push_byte(b) }
+            else {
+                let one: Vec<u8> = [b]
+                out.push_utf8(one) catch { std.Malformed { .. } => () }
+            }
+            i += 1
+        }
+    }
+    .Str(out)
+}
+
+priv fn merge_style(move el: JVal, styles: JVal) -> JVal {
+    let style = j_get(el.clone(), "style")
+    let .Some(sv) = style else { return el }
+    match sv {
+        .Str(name) => {
+            let got = j_get(styles, name)
+            let .Some(def) = got else { return el }
+            match def {
+                .Obj(fields) => {
+                    let next = el
+                    for f in fields {
+                        if !j_has(next.clone(), f.key) {
+                            next = j_set(move next, f.key.clone(), f.val.clone())
+                        }
+                    }
+                    j_set(move next, "style", .Str(name))
+                },
+                _ => el,
+            }
+        },
+        _ => el,
+    }
+}
+
+priv fn apply_font(move el: JVal, fonts: JVal) -> JVal {
+    let got = j_get(el.clone(), "font")
+    let .Some(fv) = got else { return el }
+    match fv {
+        .Str(name) => {
+            let mapped = j_get(fonts, name)
+            if mapped is .Some(m) { j_set(move el, "font", .Str(j_str(m))) } else { el }
+        },
+        _ => el,
+    }
+}
+
+priv fn apply_asset(move el: JVal, assets: JVal) -> JVal {
+    let got = j_get(el.clone(), "asset")
+    let .Some(av) = got else { return el }
+    let name = j_str(av)
+    let asset = j_get(assets, name)
+    let .Some(def) = asset else { return el }
+    let next = el
+    let src = j_get(def.clone(), "src")
+    if src is .Some(s) && !j_has(next.clone(), "src") { next = j_set(move next, "src", s) }
+    let data = j_get(def.clone(), "data")
+    if data is .Some(d) && !j_has(next.clone(), "data") { next = j_set(move next, "data", d) }
+    next
+}
+
+priv fn resolve_mention_run(move run: JVal, data: JVal, scopes: Vec<Scope>) -> JVal {
+    if j_str(j_get(run.clone(), "type") ?? .Str("")) != "mention" { return run }
+    if j_str(j_get(run.clone(), "kind") ?? .Str("")) != "field" { return run }
+    let id = j_str(j_get(run.clone(), "id") ?? .Str(""))
+    let got = lookup_path(data, scopes, id)
+    let .Some(val) = got else { return run }
+    j_set(move run, "label", .Str(j_str(val)))
+}
+
+priv fn resolve_mentions(move el: JVal, data: JVal, scopes: Vec<Scope>) -> JVal {
+    let paras = j_get(el.clone(), "paragraphs")
+    let .Some(.Arr(items)) = paras else { return el }
+    let next: Vec<JVal> = []
+    for para in items {
+        let runs = j_get(para.clone(), "runs")
+        match runs {
+            .Some(.Arr(rs)) => {
+                let out: Vec<JVal> = []
+                for run in rs { out.push(resolve_mention_run(run.clone(), data.clone(), scopes.clone())) }
+                next.push(j_set(para.clone(), "runs", .Arr(out)))
+            },
+            _ => next.push(para.clone()),
+        }
+    }
+    j_set(move el, "paragraphs", .Arr(next))
+}
+
+priv fn expand_elements(items: Vec<JVal>, data: JVal, scopes: Vec<Scope>, styles: JVal, fonts: JVal, assets: JVal) -> Vec<JVal> fails { Error } {
+    let out: Vec<JVal> = []
+    for item in items {
+        let expanded = expand_element(item.clone(), data.clone(), scopes.clone(), styles.clone(), fonts.clone(), assets.clone())?
+        for el in expanded { out.push(el.clone()) }
+    }
+    out
+}
+
+priv fn expand_element(move el: JVal, data: JVal, scopes: Vec<Scope>, styles: JVal, fonts: JVal, assets: JVal) -> Vec<JVal> fails { Error } {
+    let ty = j_str(j_get(el.clone(), "type") ?? .Str(""))
+    if ty == "repeat" {
+        let each = j_str(j_get(el.clone(), "each") ?? .Str(""))
+        let alias = {
+            let got = j_get(el.clone(), "as")
+            if got is .Some(a) { j_str(a) } else { "item" }
+        }
+        let each_src = if std.text.contains(each, "{{") { each.clone() } else {
+            let wrapped = "{{"
+            wrapped.push(each)
+            wrapped.push("}}")
+            wrapped
+        }
+        let found = subst_expr(each_src, data.clone(), scopes.clone())?
+        let rows = match found {
+            .Arr(items) => items,
+            _ => fail .Template,
+        }
+        let kids = match j_get(el, "elements") ?? .Arr([]) {
+            .Arr(items) => items,
+            _ => fail .Template,
+        }
+        let out: Vec<JVal> = []
+        for i in 0..rows.len() {
+            let next_scopes = scopes.clone()
+            next_scopes.push(Scope { name: alias.clone(), val: rows[i].clone() })
+            next_scopes.push(Scope { name: "index", val: .Num(i.to_f64()) })
+            let piece = expand_elements(kids.clone(), data.clone(), next_scopes, styles.clone(), fonts.clone(), assets.clone())?
+            for p in piece { out.push(p.clone()) }
+        }
+        return out
+    }
+    if ty == "if" {
+        let when = j_get(el.clone(), "when") ?? .Bool(false)
+        let flag = match when {
+            .Str(path) => {
+                let src = if std.text.starts_with(path, "{{") { path.clone() } else {
+                    let wrapped = "{{"
+                    wrapped.push(path)
+                    wrapped.push("}}")
+                    wrapped
+                }
+                let got = subst_expr(src, data.clone(), scopes.clone())?
+                j_truthy(got)
+            },
+            other => j_truthy(other),
+        }
+        if !flag { return [] }
+        let kids = match j_get(el, "elements") ?? .Arr([]) {
+            .Arr(items) => items,
+            _ => fail .Template,
+        }
+        return expand_elements(kids, data, scopes, styles, fonts, assets)?
+    }
+    let styled = merge_style(move el, styles.clone())
+    let fonted = apply_font(move styled, fonts.clone())
+    let asseted = apply_asset(move fonted, assets.clone())
+    let substituted = resolve_mentions(subst_value(asseted, data.clone(), scopes.clone())?, data.clone(), scopes.clone())
+    let substituted = if j_str(j_get(substituted.clone(), "type") ?? .Str("")) == "table" {
+        compute_table_element(move substituted, data.clone(), scopes.clone())?
+    } else { substituted }
+    let with_kids = match j_get(substituted.clone(), "elements") {
+        .Some(.Arr(kids)) => {
+            let expanded = expand_elements(kids, data, scopes, styles, fonts, assets)?
+            j_set(move substituted, "elements", .Arr(expanded))
+        },
+        _ => substituted,
+    }
+    [with_kids]
+}
+
+priv fn bytes_contain(bytes: [u8], needle: str) -> bool {
+    if needle.len() == 0 || bytes.len() < needle.len() { return false }
+    for i in 0..bytes.len() - needle.len() + 1 {
+        let hit = true
+        for j in 0..needle.len() {
+            if bytes[i + j] != needle.byte(j) { hit = false; break }
+        }
+        if hit { return true }
+    }
+    false
+}
+
+pub fn needs_resolve(bytes: [u8]) -> bool {
+    bytes_contain(bytes, "{{")
+        || bytes_contain(bytes, "\"repeat\"")
+        || bytes_contain(bytes, "\"if\"")
+        || bytes_contain(bytes, "\"styles\"")
+        || bytes_contain(bytes, "\"assets\"")
+        || bytes_contain(bytes, "\"fonts\"")
+        || bytes_contain(bytes, "\"mention\"")
+        || bytes_contain(bytes, "\"table\"")
+}
+
+/// Expand a template against data and return resolved JSON bytes.
+/// Documents with no template features are returned unchanged.
+pub fn expand_template(template: [u8], data: [u8]) -> Vec<u8> fails { Error } {
+    if !needs_resolve(template) {
+        let copy: Vec<u8> = []
+        for b in template { copy.push(b) }
+        return copy
+    }
+    let root = load_json_tree(template)?
+    let data_v = if data.len() == 0 { JVal.Obj([]) } else { load_json_tree(data)? }
+    let styles = j_get(root.clone(), "styles") ?? .Obj([])
+    let fonts = j_get(root.clone(), "fonts") ?? .Obj([])
+    let assets = j_get(root.clone(), "assets") ?? .Obj([])
+    let pages_v = j_get(root.clone(), "pages") ?? .Arr([])
+    let pages = match pages_v {
+        .Arr(items) => items,
+        _ => fail .Json,
+    }
+    let next_pages: Vec<JVal> = []
+    for page in pages {
+        let els = match j_get(page.clone(), "elements") ?? .Arr([]) {
+            .Arr(items) => items,
+            _ => fail .Json,
+        }
+        let expanded = expand_elements(els, data_v.clone(), [], styles.clone(), fonts.clone(), assets.clone())?
+        let filled = j_set(page.clone(), "elements", .Arr(expanded))
+        let pieces = split_table_pages(filled)
+        for piece in pieces { next_pages.push(piece.clone()) }
+    }
+    let resolved = j_set(move root, "pages", .Arr(next_pages))
+    bytes_of(dump_json(resolved))
+}
+
+pub fn expand_report(template: [u8], data: [u8]) -> str {
+    let got = expand_template(template, data) catch {
+        Error.Template => return "{\"ok\":false,\"errors\":[{\"path\":\"$\",\"message\":\"template expansion failed: missing placeholder, repeat list, or if condition\"}]}",
+        Error.Json => return "{\"ok\":false,\"errors\":[{\"path\":\"$\",\"message\":\"invalid JSON\"}]}",
+        _ => return "{\"ok\":false,\"errors\":[{\"path\":\"$\",\"message\":\"template expansion failed\"}]}",
+    }
+    let text = std.text.from_utf8_lossy(got)
+    let out = "{\"ok\":true,\"document\":"
+    out.push(text)
+    out.push_byte('}')
+    out
+}

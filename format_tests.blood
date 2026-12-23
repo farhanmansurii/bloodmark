@@ -1,0 +1,135 @@
+namespace engine
+
+test "validator accepts the invoice example shape" {
+    let json = "{\"version\":1,\"pages\":[{\"size\":\"A4\",\"elements\":[{\"type\":\"rect\",\"x\":0,\"y\":0,\"w\":10,\"h\":10,\"fill\":\"#112233\"}]}]}"
+    let report = validate_document(json)
+    assert std.text.contains(report, "\"ok\":true")
+}
+
+test "validator reports a missing width with a path" {
+    let json = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"rect\",\"x\":1,\"y\":2,\"h\":4}]}]}"
+    let report = validate_document(json)
+    assert std.text.contains(report, "\"ok\":false")
+    assert std.text.contains(report, "pages[0].elements[0].w")
+    assert std.text.contains(report, "required width")
+}
+
+test "validator rejects an unclosed placeholder" {
+    let json = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"text\",\"x\":1,\"y\":2,\"text\":\"Hello {{name\"}]}]}"
+    let report = validate_document(json)
+    assert std.text.contains(report, "placeholder")
+}
+
+test "template expansion fills placeholders and repeat" {
+    let template = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"text\",\"x\":10,\"y\":10,\"text\":\"Hi {{customer.name}}\"},{\"type\":\"repeat\",\"each\":\"lines\",\"as\":\"line\",\"elements\":[{\"type\":\"text\",\"x\":10,\"y\":\"{{line.y}}\",\"text\":\"{{line.label}}\"}]}]}]}"
+    let data = "{\"customer\":{\"name\":\"Ada\"},\"lines\":[{\"y\":40,\"label\":\"One\"},{\"y\":60,\"label\":\"Two\"}]}"
+    let resolved = expand_template(template, data) catch { _ => [] }
+    let text = std.text.from_utf8_lossy(resolved)
+    assert std.text.contains(text, "Hi Ada")
+    assert std.text.contains(text, "One")
+    assert std.text.contains(text, "Two")
+    assert !std.text.contains(text, "repeat")
+    let doc = parse_json(resolved) catch { _ => Document { version: 0, dpi: 200.0, pages: [], font_files: [], faces: [] } }
+    assert doc.pages.len() == 1
+    assert doc.pages[0].elements.len() == 3
+}
+
+test "if drops children when the condition is false" {
+    let template = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"if\",\"when\":\"show\",\"elements\":[{\"type\":\"rect\",\"x\":0,\"y\":0,\"w\":4,\"h\":4,\"fill\":\"#000000\"}]},{\"type\":\"rect\",\"x\":8,\"y\":0,\"w\":4,\"h\":4,\"fill\":\"#ffffff\"}]}]}"
+    let resolved = expand_template(template, "{\"show\":false}") catch { _ => [] }
+    let doc = parse_json(resolved) catch { _ => Document { version: 0, dpi: 200.0, pages: [], font_files: [], faces: [] } }
+    assert doc.pages.len() == 1
+    assert doc.pages[0].elements.len() == 1
+}
+
+test "named styles and assets resolve before parse" {
+    let template = "{\"version\":1,\"styles\":{\"card\":{\"fill\":\"#abcdef\",\"w\":20,\"h\":10}},\"assets\":{\"logo\":{\"data\":\"AAAA\"}},\"pages\":[{\"elements\":[{\"type\":\"rect\",\"id\":\"r1\",\"style\":\"card\",\"x\":1,\"y\":2},{\"type\":\"image\",\"id\":\"i1\",\"asset\":\"logo\",\"x\":0,\"y\":0,\"w\":8,\"h\":8}]}]}"
+    let resolved = expand_template(template, "{}") catch { _ => [] }
+    let text = std.text.from_utf8_lossy(resolved)
+    assert std.text.contains(text, "#abcdef")
+    assert std.text.contains(text, "AAAA")
+}
+
+test "hit test respects paint order and ids" {
+    let json = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"rect\",\"id\":\"back\",\"x\":0,\"y\":0,\"w\":40,\"h\":40,\"fill\":\"#000000\"},{\"type\":\"rect\",\"id\":\"front\",\"x\":10,\"y\":10,\"w\":40,\"h\":40,\"fill\":\"#ffffff\"}]}]}"
+    let hit = hit_test(json, 0, 20.0, 20.0) catch { _ => "" }
+    assert hit == "front"
+    let miss = hit_test(json, 0, 80.0, 80.0) catch { _ => "x" }
+    assert miss == ""
+}
+
+test "hit test uses path fill and stroke outlines" {
+    let filled = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"path\",\"id\":\"tri\",\"d\":\"M 10 10 L 50 10 L 30 40 Z\",\"fill\":\"#000000\"}]}]}"
+    let inside = hit_test(filled, 0, 30.0, 20.0) catch { Error.Json => "", Error.Element => "", _ => "" }
+    assert inside == "tri"
+    let outside = hit_test(filled, 0, 12.0, 36.0) catch { Error.Json => "x", Error.Element => "x", _ => "x" }
+    assert outside == ""
+    let stroked = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"path\",\"id\":\"edge\",\"d\":\"M 10 10 L 80 10\",\"fill\":\"none\",\"stroke\":\"#000000\",\"stroke_width\":4}]}]}"
+    let on = hit_test(stroked, 0, 40.0, 11.0) catch { Error.Json => "", Error.Element => "", _ => "" }
+    assert on == "edge"
+    let off = hit_test(stroked, 0, 40.0, 30.0) catch { Error.Json => "x", Error.Element => "x", _ => "x" }
+    assert off == ""
+}
+
+test "hit test uses ellipse outline and stroke band" {
+    let json = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"ellipse\",\"id\":\"ring\",\"x\":20,\"y\":20,\"w\":40,\"h\":40,\"fill\":\"none\",\"stroke\":\"#000000\",\"stroke_width\":4}]}]}"
+    let rim = hit_test(json, 0, 40.0, 20.0) catch { Error.Json => "", Error.Element => "", _ => "" }
+    assert rim == "ring"
+    let hole = hit_test(json, 0, 40.0, 40.0) catch { Error.Json => "x", Error.Element => "x", _ => "x" }
+    assert hole == ""
+}
+
+test "hit test respects rotation" {
+    let json = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"rect\",\"id\":\"spin\",\"x\":100,\"y\":100,\"w\":40,\"h\":10,\"fill\":\"#000000\",\"transform\":{\"rotate\":90,\"origin_x\":120,\"origin_y\":105}}]}]}"
+    let hit = hit_test(json, 0, 120.0, 120.0) catch { _ => "" }
+    assert hit == "spin"
+    let miss = hit_test(json, 0, 150.0, 105.0) catch { _ => "x" }
+    assert miss == ""
+}
+
+test "plain documents skip template rewrite" {
+    let json = "{\"version\":1,\"pages\":[]}"
+    let out = expand_template(json, "{}") catch { _ => [] }
+    assert out.len() == json.len()
+}
+
+test "expressions evaluate inside placeholders" {
+    let template = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"text\",\"x\":10,\"y\":10,\"text\":\"{{qty * rate}}\"},{\"type\":\"text\",\"x\":10,\"y\":30,\"text\":\"Total {{qty * rate}}\"}]}]}"
+    let resolved = expand_template(template, "{\"qty\":3,\"rate\":12.5}") catch { _ => [] }
+    let text = std.text.from_utf8_lossy(resolved)
+    assert std.text.contains(text, "\"text\":37.5")
+    assert std.text.contains(text, "Total 37.5")
+}
+
+test "table columns formats and footer formulas resolve" {
+    let template = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"table\",\"x\":36,\"y\":40,\"w\":400,\"columns\":[{\"key\":\"item\",\"label\":\"Item\"},{\"key\":\"qty\",\"label\":\"Qty\",\"align\":\"right\"},{\"key\":\"rate\",\"label\":\"Rate\",\"align\":\"right\",\"format\":\"number\"},{\"label\":\"Amount\",\"value\":\"qty * rate\",\"align\":\"right\",\"format\":\"number\"}],\"rows\":\"{{lines}}\",\"footer\":[{\"label\":\"Subtotal\",\"value\":\"sum(Amount)\",\"format\":\"number\"},{\"label\":\"GST 18%\",\"value\":\"Subtotal * 0.18\",\"format\":\"number\"},{\"label\":\"Total\",\"value\":\"Subtotal + GST\",\"bold\":true,\"format\":\"number\"}]}]}]}"
+    let data = "{\"lines\":[{\"item\":\"Panel\",\"qty\":2,\"rate\":50},{\"item\":\"Mount\",\"qty\":1,\"rate\":20}]}"
+    let resolved = expand_template(template, data) catch { _ => [] }
+    let text = std.text.from_utf8_lossy(resolved)
+    assert std.text.contains(text, "100.00")
+    assert std.text.contains(text, "120.00")
+    assert std.text.contains(text, "21.60")
+    assert std.text.contains(text, "141.60")
+    let doc = parse_json(resolved) catch { _ => Document { version: 0, dpi: 200.0, pages: [], font_files: [], faces: [] } }
+    assert doc.pages.len() == 1
+    assert doc.pages[0].elements.len() == 1
+}
+
+test "missing table field fails with the column name" {
+    let template = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"table\",\"x\":10,\"y\":10,\"w\":200,\"columns\":[{\"key\":\"qty\",\"label\":\"Qty\"}],\"rows\":[{}]}]}]}"
+    let resolved: Vec<u8> = expand_template(template, "{}") catch { Error.Template => [], _ => [1] }
+    assert resolved.len() == 0
+}
+
+test "table header repeats on the next page" {
+    let template = "{\"version\":1,\"pages\":[{\"margins\":{\"top\":36,\"right\":36,\"bottom\":36,\"left\":36},\"elements\":[{\"type\":\"table\",\"x\":36,\"y\":760,\"w\":400,\"row_height\":18,\"columns\":[{\"key\":\"item\",\"label\":\"Item\"}],\"rows\":[{\"item\":\"A\"},{\"item\":\"B\"},{\"item\":\"C\"},{\"item\":\"D\"}]}]}]}"
+    let resolved = expand_template(template, "{}") catch { _ => [] }
+    let doc = parse_json(resolved) catch { _ => Document { version: 0, dpi: 200.0, pages: [], font_files: [], faces: [] } }
+    assert doc.pages.len() == 2
+    let again = expand_template(resolved, "{}") catch { _ => [] }
+    let doc2 = parse_json(again) catch { _ => Document { version: 0, dpi: 200.0, pages: [], font_files: [], faces: [] } }
+    assert doc2.pages.len() == 2
+    let text = std.text.from_utf8_lossy(again)
+    assert std.text.contains(text, "\"header\":true")
+    assert !std.text.contains(text, "\"item\":\"A\"") || std.text.contains(text, "\"item\":\"D\"")
+}

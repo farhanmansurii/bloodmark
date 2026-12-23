@@ -1,0 +1,232 @@
+namespace expr
+
+fn empty() -> Context fails { ExprError } { Context.new(std.json.Value.Null)? }
+fn result(src: str) -> str fails { ExprError } { eval_str(src, empty()?)?.display() }
+
+test "precedence associativity and decimal" {
+    assert result("2 + 3 * 4")? == "14"
+    assert result("(2 + 3) * 4")? == "20"
+    assert result("8 - 3 - 2")? == "3"
+    assert result("-2 * 3")? == "-6"
+    assert result("0.1 + 0.2 == 0.3")? == "true"
+    assert result("11 % 4")? == "3"
+}
+test "boolean comparisons ternary and short circuit" {
+    assert result("1 < 2 && 3 >= 3")? == "true"
+    assert result("1 != '1'")? == "true"
+    assert result("!false && (true ? 5 : 1/0)")? == "5"
+    assert result("0 || 7")? == "7"
+    assert result("false && missing")? == "false"
+    assert result("if(true, 3, missing)")? == "3"
+    assert try { result("1 < 'a'")?; false } catch { ExprError { .. } => true }
+}
+test "context path index and scope" {
+    let json = std.json.Value.parse(r#"{"customer":{"name":"Ana"},"items":[{"qty":3},{"qty":5}],"x":0.1,"i":1}"#)?
+    let ctx = Context.new(json)?
+    assert eval_str("customer.name", ctx)?.display() == "Ana"
+    assert eval_str("items[i].qty", ctx)?.display() == "5"
+    assert eval_str("x + 0.2", ctx)?.display() == "0.3"
+    let p = std.json.Value.parse(r#"{"watt":250}"#)?
+    ctx.bind_json("p", p)?
+    assert eval_str("p.watt", ctx)?.display() == "250"
+    assert eval_str("[1, 2, 3][1]", ctx)?.display() == "2"
+}
+test "aggregates and math functions" {
+    assert result("sum([1,2,3])")? == "6"
+    assert result("avg(1,2,3)")? == "2"
+    assert result("min(4,2,3)")? == "2"
+    assert result("max([4,2,3])")? == "4"
+    assert result("count([4,2,3])")? == "3"
+    assert result("round(1.255,2)")? == "1.26"
+    assert result("round(-1.255,2)")? == "-1.26"
+    assert result("floor(-1.2)")? == "-2"
+    assert result("ceil(1.2)")? == "2"
+    assert result("abs(-5)")? == "5"
+}
+test "text and format functions" {
+    assert result("concat('a', 2, null, true)")? == "a2nulltrue"
+    assert result("len('hello')")? == "5"
+    assert result("upper('Abc')")? == "ABC"
+    assert result("lower('AbC')")? == "abc"
+    assert result("inr(123456.5)")? == "₹1,23,456.50"
+    assert result("inr(1000)")? == "₹1,000.00"
+    assert result("inr(999)")? == "₹999.00"
+    assert result("inr(12345678)")? == "₹1,23,45,678.00"
+    assert result("inr(-10)")? == "-₹10.00"
+    assert result("number(1234567.5,2)")? == "1,234,567.50"
+    assert result("percent(0.18)")? == "18%"
+    assert result("percent(0.125,1)")? == "12.5%"
+}
+test "templates" {
+    let c = Context.new(std.json.Value.parse(r#"{"qty":3,"rate":2.5}"#)?)?
+    assert eval_template("Total {{qty * rate}} / {{'ok'}}", c)? == "Total 7.5 / ok"
+    assert try { eval_template("oops {{x", c)?; false } catch { ExprError { position, .. } => position == 5 }
+}
+fn sample_table() -> Table {
+    Table { columns: [
+        Column { key: "amount", label: "Amount", formula: .Some("qty * rate"), format: .Some("inr") },
+        Column { key: "qty", label: "Qty", formula: .None, format: .None },
+        Column { key: "rate", label: "Rate", formula: .None, format: .None },
+        Column { key: "tax", label: "Tax", formula: .Some("Amount * 0.18"), format: .None },
+    ], footers: [
+        Footer { label: "Subtotal", formula: "sum(Amount)", bold: false },
+        Footer { label: "GST", formula: "Subtotal * 0.18", bold: false },
+        Footer { label: "Total", formula: "Subtotal + GST", bold: true },
+    ] }
+}
+test "table dependencies and footer chains" {
+    let rows: Vec<std.json.Value> = [std.json.Value.parse(r#"{"qty":2,"rate":50}"#)?, std.json.Value.parse(r#"{"qty":1,"rate":100}"#)?]
+    let t = compute_table(sample_table(), rows, empty()?)?
+    assert t.rows[0][0].value.display() == "100"
+    assert t.rows[0][0].formatted is .Some("₹100.00")
+    assert t.rows[0][3].value.display() == "18"
+    assert t.footers[0].value.display() == "200"
+    assert t.footers[1].value.display() == "36"
+    assert t.footers[2].value.display() == "236"
+}
+test "cycles and unknown names" {
+    let t = Table { columns: [Column { key: "a", label: "A", formula: .Some("B + 1"), format: .None }, Column { key: "b", label: "B", formula: .Some("A + 1"), format: .None }], footers: [] }
+    let rows: Vec<std.json.Value> = [std.json.Value.parse("{}")?]
+    assert try { compute_table(t, rows, empty()?)?; false } catch { ExprError { message, .. } => message.contains("cycle") }
+    let t2 = Table { columns: [Column { key: "a", label: "Amount", formula: .Some("1 + missing"), format: .None }], footers: [] }
+    assert try { compute_table(t2, rows, empty()?)?; false } catch { ExprError { message, position } => position == 4 && message.contains("Amount") && message.contains("missing") }
+    let t3 = Table { columns: [], footers: [Footer { label: "A", formula: "B", bold: false }, Footer { label: "B", formula: "A", bold: false }] }
+    assert try { compute_table(t3, rows, empty()?)?; false } catch { ExprError { message, .. } => message.contains("cycle") }
+}
+test "errors and limits" {
+    assert try { result("1 / 0")?; false } catch { ExprError { position, .. } => position == 2 }
+    assert try { result("1 % 0")?; false } catch { ExprError { position, .. } => position == 2 }
+    assert try { parse("1 + )")?; false } catch { ExprError { position, .. } => position == 4 }
+    assert try { result("9223372036854 + 1")?; false } catch { ExprError { .. } => true }
+    let s = ""; for i in 0..4097 { s.push("1") }
+    assert try { parse(s)?; false } catch { ExprError { position, .. } => position == 4096 }
+    let deep = ""; for i in 0..66 { deep.push("(") }; deep.push("1"); for i in 0..66 { deep.push(")") }
+    assert try { parse(deep)?; false } catch { ExprError { .. } => true }
+    assert try { evaluate_with_budget(parse("1 + 2")?, empty(), 2)?; false } catch { ExprError { message, .. } => message.contains("budget") }
+}
+test "json exponents strings and scope shadowing" {
+    let root = std.json.Value.parse(r#"{"x":1e-1,"p":{"name":"old"}}"#)?
+    let ctx = Context.new(root)?
+    ctx.bind_json("p", std.json.Value.parse(r#"{"name":"new"}"#)?)?
+    assert eval_str("x + 0.2", ctx)?.display() == "0.3"
+    assert eval_str("p.name", ctx)?.display() == "new"
+    assert eval_template("{{ '}}' }}", ctx)? == "}}"
+    assert try { eval_str("x + .2", ctx)?; false } catch { ExprError { position, .. } => position == 4 }
+}
+test "large fixed point operations" {
+    assert result("12345678 * 1")? == "12345678"
+    assert result("12345678 / 1")? == "12345678"
+    assert result("1 / 3")? == "0.333333"
+    assert result("-1 / 3")? == "-0.333333"
+    assert result("0.999999 * 0.999999")? == "0.999998"
+    assert result("9223372036854.775807 * 1")? == "9223372036854.775807"
+    assert try { result("9223372036854.775807 * 2")?; false } catch { ExprError { message, .. } => message.contains("overflow") }
+}
+test "value types comparisons and indexes" {
+    assert result("'x' + 2")? == "x2"
+    assert result("'a' < 'b' && 2 <= 2 && 3 > 2 && 3 >= 3")? == "true"
+    assert result("null == null && true != false")? == "true"
+    assert result("[1, 2] == [1, 2]")? == "true"
+    assert result("len('é🙂')")? == "2"
+    assert result("len([1,2])")? == "2"
+    assert try { result("[1][2]")?; false } catch { ExprError { message, .. } => message.contains("bounds") }
+    assert try { result("[1][-1]")?; false } catch { ExprError { message, .. } => message.contains("index") }
+    assert try { result("unknown")?; false } catch { ExprError { message, position } => position == 0 && message.contains("unknown") }
+}
+test "operation and data bounds" {
+    let c = empty()?
+    assert try { evaluate_with_budget(parse("sum([1,2,3])")?, c, 4)?; false } catch { ExprError { message, .. } => message.contains("budget") }
+    assert result("1.0000001")? == "1"
+    assert result("1.0000005")? == "1.000001"
+    assert result("-1.0000005")? == "-1.000001"
+    let data = std.json.Value.parse("0e-100")?
+    assert from_json(data)?.display() == "0"
+    assert try { result("1 / 0")?; false } catch { ExprError { message, .. } => message.contains("zero") }
+}
+test "footer unknown name and reverse dependency" {
+    let table = Table { columns: [Column { key: "qty", label: "Qty", formula: .None, format: .None }], footers: [
+        Footer { label: "Total", formula: "Subtotal + 1", bold: true },
+        Footer { label: "Subtotal", formula: "sum(Qty)", bold: false },
+    ] }
+    let rows: Vec<std.json.Value> = [std.json.Value.parse(r#"{"qty":4}"#)?]
+    let got = compute_table(table, rows, empty()?)?
+    assert got.footers[0].value.display() == "5"
+    let bad = Table { columns: [], footers: [Footer { label: "Tax", formula: "2 + Missing", bold: false }] }
+    assert try { compute_table(bad, rows, empty()?)?; false } catch { ExprError { message, position } => position == 4 && message.contains("Tax") && message.contains("Missing") }
+}
+test "reference invoice footer aliases and formatting" {
+    let table = Table { columns: [
+        Column { key: "qty", label: "Qty", formula: .None, format: .None },
+        Column { key: "rate", label: "Rate", formula: .None, format: .None },
+        Column { key: "amount", label: "Amount", formula: .Some("qty * rate"), format: .None },
+    ], footers: [
+        Footer { label: "Subtotal", formula: "sum(Amount)", bold: false },
+        Footer { label: "GST 18%", formula: "Subtotal * 0.18", bold: false, format: .Some("inr") },
+        Footer { label: "Total", formula: "Subtotal + GST", bold: true, format: .Some("inr") },
+    ] }
+    let rows: Vec<std.json.Value> = [std.json.Value.parse(r#"{"qty":2,"rate":100}"#)?]
+    let got = compute_table(table, rows, empty()?)?
+    assert got.footers[0].value.display() == "200"
+    assert got.footers[1].label == "GST 18%"
+    assert got.footers[1].value.display() == "36"
+    assert got.footers[1].formatted is .Some("₹36.00")
+    assert got.footers[2].value.display() == "236"
+    assert got.footers[2].formatted is .Some("₹236.00")
+    assert got.footers[2].bold
+}
+test "column and footer keys and leading aliases" {
+    let table = Table { columns: [
+        Column { key: "base", label: "Base price", formula: .None, format: .None },
+        Column { key: "", label: "Tax (18%)", formula: .Some("Base * 0.18"), format: .None },
+        Column { key: "total", label: "Amount ₹", formula: .Some("base + Tax"), format: .None },
+    ], footers: [
+        Footer { key: "subtotal_key", label: "Subtotal (net)", formula: "sum(Base)", bold: false, format: .Some("number") },
+        Footer { key: "discount_key", label: "Discount (10%)", formula: "Subtotal * 0.1", bold: false },
+        Footer { label: "Result", formula: "subtotal_key - discount_key + Discount", bold: false, format: .Some("percent") },
+    ] }
+    let rows: Vec<std.json.Value> = [std.json.Value.parse(r#"{"base":10}"#)?]
+    let got = compute_table(table, rows, empty()?)?
+    assert got.rows[0][1].value.display() == "1.8"
+    assert got.rows[0][2].value.display() == "11.8"
+    assert got.footers[0].formatted is .Some("10.00")
+    assert got.footers[2].formatted is .Some("1000%")
+}
+test "missing row fields fail and unknown formulas fail" {
+    let ctx = Context.new(std.json.Value.parse(r#"{"qty":88}"#)?)?
+    let rows: Vec<std.json.Value> = [std.json.Value.parse("{}")?]
+    let t = Table { columns: [Column { key: "qty", label: "Qty", formula: .None, format: .Some("number") }], footers: [] }
+    assert try { compute_table(t, rows, ctx)?; false } catch { ExprError { message, .. } => message.contains("Qty") && message.contains("missing") && message.contains("qty") }
+    let t2 = Table { columns: [Column { key: "x", label: "Computed", formula: .Some("missing + 1"), format: .None }], footers: [] }
+    assert try { compute_table(t2, rows, ctx)?; false } catch { ExprError { message, position } => position == 0 && message.contains("Computed") && message.contains("missing") }
+}
+test "aliases reject ambiguity" {
+    let rows: Vec<std.json.Value> = []
+    let a = Table { columns: [
+        Column { key: "a", label: "Tax (18%)", formula: .None, format: .None },
+        Column { key: "b", label: "Tax (5%)", formula: .None, format: .None },
+    ], footers: [] }
+    assert try { compute_table(a, rows, empty()?)?; false } catch { ExprError { message, .. } => message.contains("ambiguous") && message.contains("Tax") }
+    let b = Table { columns: [Column { key: "gst", label: "Tax", formula: .None, format: .None }], footers: [
+        Footer { label: "gst (18%)", formula: "1", bold: false },
+    ] }
+    assert try { compute_table(b, rows, empty()?)?; false } catch { ExprError { message, .. } => message.contains("ambiguous") && message.contains("gst") }
+    let c = Table { columns: [], footers: [
+        Footer { label: "Discount (10%)", formula: "1", bold: false },
+        Footer { key: "Discount", label: "Other", formula: "1", bold: false },
+    ] }
+    assert try { compute_table(c, rows, empty()?)?; false } catch { ExprError { message, .. } => message.contains("ambiguous") && message.contains("Discount") }
+}
+test "footer prefix dependencies and cycles" {
+    let rows: Vec<std.json.Value> = []
+    let reverse = Table { columns: [], footers: [
+        Footer { label: "Total", formula: "GST + 1", bold: false },
+        Footer { label: "GST 18%", formula: "2", bold: false },
+    ] }
+    let got = compute_table(reverse, rows, empty()?)?
+    assert got.footers[0].value.display() == "3"
+    let cyclic = Table { columns: [], footers: [
+        Footer { label: "Total", formula: "GST + 1", bold: false },
+        Footer { label: "GST 18%", formula: "Total + 1", bold: false },
+    ] }
+    assert try { compute_table(cyclic, rows, empty()?)?; false } catch { ExprError { message, .. } => message.contains("cycle") }
+}

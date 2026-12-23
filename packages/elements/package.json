@@ -1,0 +1,7 @@
+{
+  "name": "@render/elements",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./src/page-editor.ts",
+  "types": "./src/page-editor.ts"
+}

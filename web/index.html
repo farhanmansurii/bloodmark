@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>A4 preview</title>
+  <style>
+    body { margin: 0; font: 14px/1.4 sans-serif; background: #e8e4dc; color: #222; }
+    header { padding: 12px 16px; display: flex; gap: 8px; align-items: center; }
+    canvas { display: block; margin: 0 auto 24px; box-shadow: 0 2px 16px rgba(0,0,0,.18); background: #fff; }
+    #status { color: #555; }
+  </style>
+</head>
+<body>
+  <header>
+    <button data-src="invoice.json">Invoice</button>
+    <button data-src="showcase.json">Showcase</button>
+    <button data-src="proposal.json">Proposal</button>
+    <span id="status">Loading…</span>
+  </header>
+  <canvas id="page"></canvas>
+  <script type="module">
+    import { loadEngine, renderBytes, paintPacked } from "./preview.js";
+    const status = document.getElementById("status");
+    const canvas = document.getElementById("page");
+    const engine = await loadEngine("./engine.wasm");
+    async function show(name) {
+      status.textContent = "Rendering " + name;
+      const input = new Uint8Array(await (await fetch("./" + name)).arrayBuffer());
+      const t0 = performance.now();
+      const packed = renderBytes(engine, input);
+      paintPacked(canvas, packed);
+      status.textContent = name + "  " + (performance.now() - t0).toFixed(2) + " ms  " + packed.length + " bytes";
+    }
+    document.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => show(b.dataset.src)));
+    await show("invoice.json");
+  </script>
+</body>
+</html>

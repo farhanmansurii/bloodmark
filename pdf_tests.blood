@@ -1,0 +1,28 @@
+namespace engine
+
+test "pdf writer emits a valid header and eof" {
+    let json = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"rect\",\"x\":36,\"y\":36,\"w\":100,\"h\":40,\"fill\":\"#1a365d\"},{\"type\":\"text\",\"x\":40,\"y\":48,\"text\":\"Invoice\",\"font\":\"Helvetica-Bold\",\"font_size\":14,\"color\":\"#ffffff\"}]}]}"
+    let doc = parse_json_str(json) catch { _ => Document { version: 0, dpi: 200.0, pages: [], font_files: [], faces: [] } }
+    let dl = layout_document_mem(move doc) catch { _ => DisplayList.new() }
+    let pdf = write_pdf(dl)
+    assert pdf.len() > 100
+    assert pdf[0] == '%' && pdf[1] == 'P' && pdf[2] == 'D' && pdf[3] == 'F'
+    // %%EOF near the end
+    let n = pdf.len()
+    assert n > 6
+    assert pdf[n - 6] == '%' && pdf[n - 5] == '%' && pdf[n - 4] == 'E' && pdf[n - 3] == 'O' && pdf[n - 2] == 'F'
+}
+
+test "two renders of the same json are identical" {
+    let json = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"ellipse\",\"x\":50,\"y\":50,\"w\":40,\"h\":40,\"fill\":\"#e53e3e\"}]}]}"
+    let doc = parse_json_str(json) catch { _ => Document { version: 0, dpi: 200.0, pages: [], font_files: [], faces: [] } }
+    let a = write_pdf(layout_document_mem(move doc) catch { _ => DisplayList.new() })
+    let doc2 = parse_json_str(json) catch { _ => Document { version: 0, dpi: 200.0, pages: [], font_files: [], faces: [] } }
+    let b = write_pdf(layout_document_mem(move doc2) catch { _ => DisplayList.new() })
+    assert a.len() == b.len()
+    let same = true
+    for i in 0..a.len() {
+        if a[i] != b[i] { same = false; break }
+    }
+    assert same
+}

@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Schema
+        working-directory: packages/schema
+        run: npm install && npm test && npm run typecheck
+      - name: Editor and PDF JSON
+        run: |
+          node --experimental-strip-types packages/editor/commands.test.mjs
+          node --experimental-strip-types packages/editor/richtext.test.mjs
+      - name: Native engine
+        run: |
+          if command -v blood >/dev/null; then
+            blood test
+            blood build engine.main --release -o /tmp/render
+            node scripts/perf-budget.mjs
+          else
+            echo "blood is not installed on this runner; TypeScript checks still ran"
+          fi

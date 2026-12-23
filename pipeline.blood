@@ -1,0 +1,120 @@
+namespace engine
+
+pub struct Timings {
+    pub parse_ns: u64
+    pub image_ns: u64
+    pub text_ns: u64
+    pub layout_ns: u64
+    pub pdf_ns: u64
+    pub total_ns: u64
+    pub source: str
+}
+
+pub struct RenderResult {
+    pub pdf: Vec<u8>
+    pub timings: Timings
+    pub pages: u64
+}
+
+priv fn hex16(n: u64) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_hex(n, 16, .Lower)
+    b.to_str() ?? "0"
+}
+
+pub fn cache_path_for(bytes: [u8]) -> str {
+    let h = hex16(hash_bytes(bytes))
+    ".engine-cache/${h}.bin"
+}
+
+pub fn ensure_cache(bytes: [u8], base_dir: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let path = cache_path_for(bytes)
+    let hit = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if hit {
+        return std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail .Io }
+    }
+    let bin = compile_bytes(bytes, base_dir)?
+    let _ = std.sys.Fs.create_dir(".engine-cache") catch { std.sys.IoError { .. } => () }
+    std.sys.Fs.write(path, bin) catch { std.sys.IoError { .. } => fail .Io }
+    bin
+}
+
+/// JSON parse, file-backed layout, PDF. This is the public JSON path.
+pub fn render_json_nocache(bytes: [u8], base_dir: str) -> RenderResult needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let t0 = std.sys.Clock.now()
+    let doc = parse_json(bytes)?
+    let t1 = std.sys.Clock.now()
+    let dl = layout_document(move doc, base_dir)?
+    dl.source_json = clone_bytes(bytes)
+    let t2 = std.sys.Clock.now()
+    let pages = dl.pages.len()
+    let image_ns = dl.image_ns
+    let text_ns = dl.text_ns
+    let pdf = write_pdf(dl)
+    let t3 = std.sys.Clock.now()
+    RenderResult {
+        pdf,
+        pages,
+        timings: Timings {
+            parse_ns: t1 - t0,
+            image_ns,
+            text_ns,
+            layout_ns: t2 - t1 - image_ns - text_ns,
+            pdf_ns: t3 - t2,
+            total_ns: t3 - t0,
+            source: "json",
+        },
+    }
+}
+
+pub fn render_bin(bytes: [u8]) -> RenderResult needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    let t0 = std.sys.Clock.now()
+    let loaded = load_bin(bytes)?
+    let t1 = std.sys.Clock.now()
+    let dl = layout_loaded(move loaded, false)?
+    dl.source_json = bin_source_json(bytes)
+    let t2 = std.sys.Clock.now()
+    let pages = dl.pages.len()
+    let image_ns = dl.image_ns
+    let text_ns = dl.text_ns
+    let pdf = write_pdf(dl)
+    let t3 = std.sys.Clock.now()
+    RenderResult {
+        pdf,
+        pages,
+        timings: Timings {
+            parse_ns: t1 - t0,
+            image_ns,
+            text_ns,
+            layout_ns: t2 - t1 - image_ns - text_ns,
+            pdf_ns: t3 - t2,
+            total_ns: t3 - t0,
+            source: "bin",
+        },
+    }
+}
+
+pub fn render_bytes(bytes: [u8], base_dir: str, use_cache: bool) -> RenderResult needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    if is_binary(bytes) { render_bin(bytes)? }
+    else if use_cache && !bytes_contain(bytes, "\"font_files\"") && !bytes_contain(bytes, "\"paragraphs\"") && !bytes_contain(bytes, "\"table\"") {
+        let cached = ensure_cache(bytes, base_dir)?
+        render_bin(cached)?
+    } else {
+        render_json_nocache(bytes, base_dir)?
+    }
+}
+
+pub fn render_json(bytes: [u8], base_dir: str) -> RenderResult needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    render_bytes(bytes, base_dir, true)?
+}
+
+pub fn render_json_phases(bytes: [u8], base_dir: str) -> RenderResult needs { std.sys.Fs, std.sys.Clock } fails { Error } {
+    render_json_nocache(bytes, base_dir)?
+}
+
+pub fn format_ms(ns: u64) -> str {
+    let s = ""
+    let ms = ns.to_f64() / 1_000_000.0
+    std.text.push_f64_trimmed(mut s, ms, 3)
+    s
+}

@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "font_files": [
+    { "name": "Inter", "src": "fonts/Inter-Regular.ttf" },
+    { "name": "NotoSansDevanagari", "src": "fonts/NotoSansDevanagari-Regular.ttf" }
+  ],
+  "pages": [
+    {
+      "size": "A4",
+      "elements": [
+        { "type": "rect", "x": 0, "y": 0, "w": 595.28, "h": 841.89, "fill": "#f7f4ee" },
+        { "type": "text", "x": 48, "y": 56, "text": "Inter subset embedding", "font": "Inter", "font_size": 22, "color": "#1c1917", "wrap": false },
+        { "type": "text", "x": 48, "y": 100, "max_width": 500, "font": "Inter", "font_size": 13, "color": "#44403c", "wrap": true, "text": "Custom TrueType text is shaped with cmap, GSUB, and GPOS kerning, then subset into a Type0 CIDFont so the PDF stays selectable." },
+        { "type": "text", "x": 48, "y": 180, "text": "नमस्ते दुनिया", "font": "NotoSansDevanagari", "font_size": 28, "color": "#0f766e", "wrap": false },
+        { "type": "text", "x": 48, "y": 230, "text": "हिन्दी किताब", "font": "NotoSansDevanagari", "font_size": 22, "color": "#1c1917", "wrap": false },
+        {
+          "type": "text",
+          "x": 48,
+          "y": 290,
+          "max_width": 500,
+          "font": "Inter",
+          "font_size": 14,
+          "wrap": true,
+          "paragraphs": [
+            {
+              "align": "left",
+              "runs": [
+                { "text": "Rich text ", "bold": true },
+                { "text": "with a ", "italic": true },
+                { "text": "link", "underline": true, "color": "#1d4ed8", "link": "https://example.com" },
+                { "text": " and mixed size.", "size": 18 }
+              ]
+            },
+            { "list": "bullet", "runs": [{ "text": "First bullet" }] },
+            { "list": "number", "runs": [{ "text": "Numbered item" }] }
+          ]
+        }
+      ]
+    }
+  ]
+}

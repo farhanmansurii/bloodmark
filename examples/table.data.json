@@ -1,0 +1,8 @@
+{
+  "customer": "Ada Lovelace",
+  "lines": [
+    { "item": "Mono PERC modules", "qty": 36, "rate": 180 },
+    { "item": "Hybrid inverter", "qty": 1, "rate": 3200 },
+    { "item": "Roof mounting", "qty": 1, "rate": 1450 }
+  ]
+}

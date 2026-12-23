@@ -1,0 +1,202 @@
+namespace engine
+
+pub enum JVal {
+    Null
+    Bool(bool)
+    Num(f64)
+    Str(str)
+    Arr(Vec<JVal>)
+    Obj(Vec<JField>)
+}
+
+pub struct JField {
+    pub key: str
+    pub val: JVal
+}
+
+priv fn bad_json() -> Error { .Json }
+
+priv fn load_cursor(c: std.json.Cursor) -> JVal fails { Error } {
+    let kind = c.kind() catch { std.json.Bad { .. } => fail .Json }
+    if kind is .Null { return .Null }
+    if kind is .Bool {
+        let b = c.as_bool() catch { std.json.Bad { .. } => fail .Json }
+        return .Bool(b)
+    }
+    if kind is .Number {
+        let n = c.as_f64() catch { std.json.Bad { .. } => fail .Json }
+        return .Num(n)
+    }
+    if kind is .Str {
+        let s = c.as_str() catch { std.json.Bad { .. } => fail .Json }
+        return .Str(s)
+    }
+    if kind is .Array {
+        let items: Vec<JVal> = []
+        let cur = c
+        while (cur.next_elem() catch { std.json.Bad { .. } => fail .Json }) is .Some(el) {
+            items.push(load_cursor(el)?)
+        }
+        return .Arr(items)
+    }
+    if kind is .Object {
+        let fields: Vec<JField> = []
+        let cur = c
+        while (cur.next_field() catch { std.json.Bad { .. } => fail .Json }) is .Some(f) {
+            let key = f.key_str() catch { std.json.Bad { .. } => fail .Json }
+            fields.push(JField { key, val: load_cursor(f.value)? })
+        }
+        return .Obj(fields)
+    }
+    fail bad_json()
+}
+
+pub fn load_json_tree(bytes: [u8]) -> JVal fails { Error } {
+    let root = std.json.Cursor.new(bytes)
+    load_cursor(root)?
+}
+
+pub fn j_get(v: JVal, key: str) -> Option<JVal> {
+    match v {
+        .Obj(fields) => {
+            for f in fields {
+                if f.key == key { return .Some(f.val.clone()) }
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+pub fn j_str(v: JVal) -> str {
+    match v {
+        .Str(s) => s.clone(),
+        .Num(n) => {
+            let s = ""
+            std.text.push_f64_shortest(mut s, n)
+            s
+        },
+        .Bool(b) => if b { "true" } else { "false" },
+        _ => "",
+    }
+}
+
+pub fn j_num(v: JVal, fallback: f64) -> f64 {
+    match v {
+        .Num(n) => n,
+        .Str(s) => std.num.parse_f64(s) ?? fallback,
+        _ => fallback,
+    }
+}
+
+pub fn j_truthy(v: JVal) -> bool {
+    match v {
+        .Null => false,
+        .Bool(b) => b,
+        .Num(n) => n != 0.0,
+        .Str(s) => s.len() > 0 && s != "false" && s != "0",
+        .Arr(items) => items.len() > 0,
+        .Obj(fields) => fields.len() > 0,
+    }
+}
+
+priv fn escape_into(mut out: str, s: str) {
+    out.push_byte('"')
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '"' { out.push("\\\"") }
+        else if b == '\\' { out.push("\\\\") }
+        else if b == '\n' { out.push("\\n") }
+        else if b == '\r' { out.push("\\r") }
+        else if b == '\t' { out.push("\\t") }
+        else if b < 32 {
+            out.push("\\u00")
+            let hex = "0123456789abcdef"
+            out.push_byte(hex.byte((b >> 4).to_u64()))
+            out.push_byte(hex.byte((b & 15).to_u64()))
+        } else if b < 128 {
+            out.push_byte(b)
+        } else {
+            // JSON text is UTF-8; copy the byte through.
+            let one: Vec<u8> = [b]
+            out.push_utf8(one) catch { std.Malformed { .. } => () }
+        }
+    }
+    out.push_byte('"')
+}
+
+priv fn dump_into(mut out: str, v: JVal) {
+    match v {
+        .Null => out.push("null"),
+        .Bool(b) => out.push(if b { "true" } else { "false" }),
+        .Num(n) => {
+            let whole = n.to_i64()
+            if n == whole.to_f64() && n < 9007199254740992.0 && n > -9007199254740992.0 {
+                out.push("$whole")
+            } else {
+                std.text.push_f64_shortest(mut out, n)
+            }
+        },
+        .Str(s) => escape_into(mut out, s),
+        .Arr(items) => {
+            out.push_byte('[')
+            for i in 0..items.len() {
+                if i > 0 { out.push_byte(',') }
+                dump_into(mut out, items[i].clone())
+            }
+            out.push_byte(']')
+        },
+        .Obj(fields) => {
+            out.push_byte('{')
+            for i in 0..fields.len() {
+                if i > 0 { out.push_byte(',') }
+                escape_into(mut out, fields[i].key)
+                out.push_byte(':')
+                dump_into(mut out, fields[i].val.clone())
+            }
+            out.push_byte('}')
+        },
+    }
+}
+
+pub fn dump_json(v: JVal) -> str {
+    let out = ""
+    dump_into(mut out, v)
+    out
+}
+
+pub fn bytes_of(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..s.len() { out.push(s.byte(i)) }
+    out
+}
+
+pub fn clone_bytes(bytes: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..bytes.len() { out.push(bytes[i]) }
+    out
+}
+
+pub fn j_set(move v: JVal, key: str, move val: JVal) -> JVal {
+    match move v {
+        .Obj(fields) => {
+            let next: Vec<JField> = []
+            let found = false
+            for f in fields {
+                if f.key == key {
+                    next.push(JField { key: f.key.clone(), val: val.clone() })
+                    found = true
+                } else {
+                    next.push(f.clone())
+                }
+            }
+            if !found { next.push(JField { key: key.clone(), val }) }
+            .Obj(next)
+        },
+        other => other,
+    }
+}
+
+pub fn j_has(v: JVal, key: str) -> bool {
+    j_get(v, key) is .Some(_)
+}

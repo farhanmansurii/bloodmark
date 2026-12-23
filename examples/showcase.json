@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "pages": [
+    {
+      "size": "A4",
+      "elements": [
+        { "type": "rect", "x": 0, "y": 0, "w": 595.28, "h": 64, "fill": "#0f172a" },
+        { "type": "text", "x": 36, "y": 22, "text": "Shape, image and text showcase", "font": "Helvetica-Bold", "font_size": 16, "color": "#ffffff", "wrap": false },
+
+        { "type": "rect", "x": 36, "y": 88, "w": 120, "h": 72, "fill": "#2563eb" },
+        { "type": "rect", "x": 172, "y": 88, "w": 120, "h": 72, "fill": "#ffffff", "stroke": "#2563eb", "stroke_width": 2, "radius": 10 },
+        { "type": "ellipse", "x": 308, "y": 88, "w": 72, "h": 72, "fill": "#f59e0b" },
+        { "type": "ellipse", "x": 396, "y": 88, "w": 120, "h": 72, "stroke": "#0f172a", "stroke_width": 1.5 },
+        { "type": "line", "x1": 36, "y1": 176, "x2": 516, "y2": 176, "stroke": "#94a3b8", "stroke_width": 1 },
+
+        { "type": "image", "x": 36, "y": 196, "w": 64, "h": 64, "src": "logo.png" },
+        { "type": "image", "x": 116, "y": 196, "w": 120, "h": 90, "src": "photo.jpg" },
+        { "type": "text", "x": 252, "y": 196, "max_width": 300, "text": "PNG with alpha sits on the left. JPEG passes through to PDF with DCTDecode. Both are decoded once and cached by content hash.", "font": "Helvetica", "font_size": 11, "color": "#1e293b", "line_height": 1.35, "wrap": true },
+
+        { "type": "text", "x": 36, "y": 310, "text": "Left aligned", "font": "Helvetica", "font_size": 12, "wrap": false },
+        { "type": "text", "x": 200, "y": 310, "max_width": 160, "text": "Centered", "font": "Helvetica", "font_size": 12, "align": "center", "wrap": false },
+        { "type": "text", "x": 380, "y": 310, "max_width": 160, "text": "Right aligned", "font": "Helvetica", "font_size": 12, "align": "right", "wrap": false },
+
+        { "type": "rect", "x": 36, "y": 340, "w": 250, "h": 150, "stroke": "#cbd5e1", "stroke_width": 0.8 },
+        { "type": "text", "x": 46, "y": 350, "max_width": 230, "text": "Helvetica wraps this paragraph to the box width using AFM advances. Words that do not fit move to the next line. Line height is 1.35 times the font size.", "font": "Helvetica", "font_size": 11, "line_height": 1.35, "wrap": true },
+
+        { "type": "rect", "x": 306, "y": 340, "w": 250, "h": 150, "stroke": "#cbd5e1", "stroke_width": 0.8 },
+        { "type": "text", "x": 316, "y": 350, "max_width": 230, "text": "Times-Roman wraps with its own metrics. The quick brown fox jumps over the lazy dog. 0123456789.", "font": "Times-Roman", "font_size": 11, "line_height": 1.35, "wrap": true },
+
+        { "type": "text", "x": 36, "y": 510, "max_width": 520, "text": "Courier 10 pt:  ABCDEFGHIJKLMNOPQRSTUVWXYZ  0123456789", "font": "Courier", "font_size": 10, "wrap": false },
+        { "type": "text", "x": 36, "y": 530, "max_width": 520, "text": "Helvetica-Bold for headings. Base-14 fonts need no embedding.", "font": "Helvetica-Bold", "font_size": 12, "wrap": false },
+
+        { "type": "rect", "x": 36, "y": 560, "w": 523, "h": 80, "fill": "#f8fafc", "radius": 6, "stroke": "#e2e8f0", "stroke_width": 1 },
+        { "type": "text", "x": 50, "y": 576, "max_width": 495, "text": "A later editor can rebuild only the pages whose display-list span changed. Milestone 1 already records op_start and op_count per page so that split does not need a rewrite.", "font": "Times-Roman", "font_size": 11, "color": "#334155", "line_height": 1.35, "wrap": true }
+      ]
+    }
+  ]
+}

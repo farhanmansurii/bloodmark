@@ -1,0 +1,266 @@
+namespace engine
+
+pub struct Issue {
+    pub path: str
+    pub message: str
+}
+
+priv fn push_issue(mut issues: Vec<Issue>, path: str, message: str) {
+    issues.push(Issue { path: path.clone(), message: message.clone() })
+}
+
+priv fn is_hex(b: u8) -> bool {
+    (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+priv fn valid_color(s: str) -> bool {
+    if s == "none" { return true }
+    if s.len() != 4 && s.len() != 7 { return false }
+    if s.byte(0) != '#' { return false }
+    for i in 1..s.len() {
+        if !is_hex(s.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn known_font(s: str) -> bool {
+    s == "Helvetica" || s == "Helvetica-Bold" || s == "Times-Roman" || s == "Courier"
+}
+
+priv fn check_paint(v: JVal, path: str, mut issues: Vec<Issue>) {
+    match v {
+        .Str(s) => {
+            if !valid_color(s) { push_issue(mut issues, path, "fill must be a #rgb or #rrggbb color, or none") }
+        },
+        .Obj(_) => {
+            let ty = j_str(j_get(v.clone(), "type") ?? .Str(""))
+            if ty != "linear" && ty != "radial" {
+                push_issue(mut issues, path, "gradient type must be linear or radial")
+            }
+            let stops = j_get(v, "stops")
+            match stops {
+                .Some(.Arr(items)) => {
+                    if items.len() < 2 { push_issue(mut issues, path, "gradient needs at least two stops") }
+                },
+                _ => push_issue(mut issues, path, "gradient needs a stops array"),
+            }
+        },
+        .Null => (),
+        _ => push_issue(mut issues, path, "paint must be a color string or a gradient object"),
+    }
+}
+
+priv fn check_placeholders(s: str, path: str, mut issues: Vec<Issue>) {
+    let i: u64 = 0
+    while i < s.len() {
+        if i + 1 < s.len() && s.byte(i) == '{' && s.byte(i + 1) == '{' {
+            let closed = false
+            let j = i + 2
+            while j + 1 < s.len() {
+                if s.byte(j) == '}' && s.byte(j + 1) == '}' { closed = true; break }
+                j += 1
+            }
+            if !closed {
+                push_issue(mut issues, path, "placeholder {{ is not closed with }}")
+                return
+            }
+            i = j + 2
+        } else {
+            i += 1
+        }
+    }
+}
+
+priv fn require_num(el: JVal, key: str, path: str, mut issues: Vec<Issue>) {
+    let got = j_get(el, key)
+    match got {
+        .Some(.Num(_)) => (),
+        .Some(.Str(s)) => check_placeholders(s, "$path.$key", mut issues),
+        _ => push_issue(mut issues, "$path.$key", "required number"),
+    }
+}
+
+priv fn check_element(el: JVal, path: str, fonts: JVal, mut issues: Vec<Issue>) {
+    match el.clone() {
+        .Obj(_) => (),
+        _ => {
+            push_issue(mut issues, path, "element must be an object")
+            return
+        },
+    }
+    let ty_v = j_get(el.clone(), "type")
+    let .Some(ty_j) = ty_v else {
+        push_issue(mut issues, "$path.type", "element needs a type")
+        return
+    }
+    let ty = j_str(ty_j)
+    if ty == "repeat" {
+        if j_get(el.clone(), "each") is .None { push_issue(mut issues, "$path.each", "repeat needs each") }
+        let kids = j_get(el, "elements")
+        match kids {
+            .Some(.Arr(items)) => {
+                for i in 0..items.len() {
+                    check_element(items[i].clone(), "$path.elements[$i]", fonts.clone(), mut issues)
+                }
+            },
+            _ => push_issue(mut issues, "$path.elements", "repeat needs an elements array"),
+        }
+        return
+    }
+    if ty == "if" {
+        if j_get(el.clone(), "when") is .None { push_issue(mut issues, "$path.when", "if needs when") }
+        let kids = j_get(el, "elements")
+        match kids {
+            .Some(.Arr(items)) => {
+                for i in 0..items.len() {
+                    check_element(items[i].clone(), "$path.elements[$i]", fonts.clone(), mut issues)
+                }
+            },
+            _ => push_issue(mut issues, "$path.elements", "if needs an elements array"),
+        }
+        return
+    }
+    if ty == "group" || ty == "g" {
+        let kids = j_get(el.clone(), "elements")
+        match kids {
+            .Some(.Arr(items)) => {
+                for i in 0..items.len() {
+                    check_element(items[i].clone(), "$path.elements[$i]", fonts.clone(), mut issues)
+                }
+            },
+            .None => (),
+            _ => push_issue(mut issues, "$path.elements", "group elements must be an array"),
+        }
+    } else if ty == "rect" || ty == "ellipse" || ty == "circle" || ty == "image" {
+        require_num(el.clone(), "x", path, mut issues)
+        require_num(el.clone(), "y", path, mut issues)
+        if j_get(el.clone(), "w") is .None && j_get(el.clone(), "width") is .None {
+            push_issue(mut issues, "$path.w", "required width")
+        }
+        if j_get(el.clone(), "h") is .None && j_get(el.clone(), "height") is .None {
+            push_issue(mut issues, "$path.h", "required height")
+        }
+        if ty == "image" {
+            let has = j_get(el.clone(), "src") is .Some(_) || j_get(el.clone(), "data") is .Some(_) || j_get(el.clone(), "asset") is .Some(_)
+            if !has { push_issue(mut issues, path, "image needs src, data, or asset") }
+        }
+    } else if ty == "line" {
+        if j_get(el.clone(), "x2") is .None { push_issue(mut issues, "$path.x2", "line needs x2") }
+        if j_get(el.clone(), "y2") is .None { push_issue(mut issues, "$path.y2", "line needs y2") }
+    } else if ty == "path" {
+        if j_get(el.clone(), "d") is .None { push_issue(mut issues, "$path.d", "path needs d") }
+    } else if ty == "polygon" {
+        if j_get(el.clone(), "points") is .None { push_issue(mut issues, "$path.points", "polygon needs points") }
+    } else if ty == "star" {
+        require_num(el.clone(), "cx", path, mut issues)
+        require_num(el.clone(), "cy", path, mut issues)
+    } else if ty == "table" {
+        require_num(el.clone(), "x", path, mut issues)
+        require_num(el.clone(), "y", path, mut issues)
+        if j_get(el.clone(), "w") is .None && j_get(el.clone(), "width") is .None {
+            push_issue(mut issues, "$path.w", "required width")
+        }
+        let cols = j_get(el.clone(), "columns")
+        match cols {
+            .Some(.Arr(items)) => {
+                if items.len() == 0 { push_issue(mut issues, "$path.columns", "table needs columns") }
+            },
+            _ => push_issue(mut issues, "$path.columns", "table needs a columns array"),
+        }
+        let rows = j_get(el, "rows")
+        if rows is .None { push_issue(mut issues, "$path.rows", "table needs rows") }
+    } else if ty == "text" {
+        require_num(el.clone(), "x", path, mut issues)
+        require_num(el.clone(), "y", path, mut issues)
+        let text = if j_get(el.clone(), "text") is .Some(t) { Option.Some(t) } else { j_get(el.clone(), "string") }
+        match text {
+            .Some(.Str(s)) => check_placeholders(s, "$path.text", mut issues),
+            .Some(_) => (),
+            .None => push_issue(mut issues, "$path.text", "text needs text"),
+        }
+        let font = j_str(j_get(el.clone(), "font") ?? .Str("Helvetica"))
+        if !known_font(font) && j_get(fonts.clone(), font) is .None && !std.text.contains(font, "{{") && font != "Inter" && font != "NotoSansDevanagari" {
+            push_issue(mut issues, "$path.font", "unknown font")
+        }
+    } else {
+        push_issue(mut issues, "$path.type", "unknown element type")
+    }
+    let fill = j_get(el.clone(), "fill")
+    if fill is .Some(p) { check_paint(p, "$path.fill", mut issues) }
+    let stroke = j_get(el.clone(), "stroke")
+    if stroke is .Some(.Str(s)) && !valid_color(s) {
+        push_issue(mut issues, "$path.stroke", "stroke must be a color or none")
+    }
+    let id = j_get(el, "id")
+    if id is .Some(v) && !(v is .Str(_)) {
+        push_issue(mut issues, "$path.id", "id must be a string")
+    }
+}
+
+/// Validate a document or template. Returns JSON `{ok, errors:[{path,message}]}`.
+pub fn validate_document(bytes: [u8]) -> str {
+    let issues: Vec<Issue> = []
+    let root = load_json_tree(bytes) catch {
+        Error.Json => {
+            return "{\"ok\":false,\"errors\":[{\"path\":\"$\",\"message\":\"invalid JSON\"}]}"
+        },
+        _ => {
+            return "{\"ok\":false,\"errors\":[{\"path\":\"$\",\"message\":\"invalid JSON\"}]}"
+        },
+    }
+    match root.clone() {
+        .Obj(_) => (),
+        _ => {
+            return "{\"ok\":false,\"errors\":[{\"path\":\"$\",\"message\":\"document must be an object\"}]}"
+        },
+    }
+    let version = j_get(root.clone(), "version")
+    if version is .Some(.Num(n)) && n != 1.0 {
+        push_issue(mut issues, "$.version", "unsupported document version")
+    }
+    let fonts = j_get(root.clone(), "fonts") ?? .Obj([])
+    let pages = j_get(root, "pages")
+    match pages {
+        .Some(.Arr(items)) => {
+            if items.len() == 0 { push_issue(mut issues, "$.pages", "document needs at least one page") }
+            for pi in 0..items.len() {
+                let page = items[pi].clone()
+                let ppath = "$.pages[$pi]"
+                match page.clone() {
+                    .Obj(_) => (),
+                    _ => {
+                        push_issue(mut issues, ppath, "page must be an object")
+                        continue
+                    },
+                }
+                let size = j_str(j_get(page.clone(), "size") ?? .Str("A4"))
+                if size != "A4" && size != "a4" {
+                    push_issue(mut issues, "$ppath.size", "page size must be A4")
+                }
+                let els = j_get(page, "elements")
+                match els {
+                    .Some(.Arr(list)) => {
+                        for ei in 0..list.len() {
+                            check_element(list[ei].clone(), "$ppath.elements[$ei]", fonts.clone(), mut issues)
+                        }
+                    },
+                    .None => push_issue(mut issues, "$ppath.elements", "page needs an elements array"),
+                    _ => push_issue(mut issues, "$ppath.elements", "elements must be an array"),
+                }
+            }
+        },
+        _ => push_issue(mut issues, "$.pages", "document needs a pages array"),
+    }
+    if issues.len() == 0 { return "{\"ok\":true,\"errors\":[]}" }
+    let out = "{\"ok\":false,\"errors\":["
+    for i in 0..issues.len() {
+        if i > 0 { out.push_byte(',') }
+        out.push("{\"path\":")
+        out.push(dump_json(.Str(issues[i].path.clone())))
+        out.push(",\"message\":")
+        out.push(dump_json(.Str(issues[i].message.clone())))
+        out.push_byte('}')
+    }
+    out.push("]}")
+    out
+}

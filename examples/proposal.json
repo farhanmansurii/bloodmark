@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "dpi": 200,
+  "pages": [
+    {
+      "size": "A4",
+      "margins": { "top": 36, "right": 36, "bottom": 36, "left": 36 },
+      "elements": [
+        { "type": "rect", "x": 0, "y": 0, "w": 595.28, "h": 841.89, "fill": "#f6f1e8" },
+
+        { "type": "path", "d": "M 0 0 L 595.28 0 L 595.28 168 C 470 214, 360 118, 240 156 C 140 188, 70 150, 0 176 Z", "fill": { "type": "linear", "x1": 0, "y1": 0, "x2": 595, "y2": 180, "stops": [ { "offset": 0, "color": "#0f2744" }, { "offset": 0.55, "color": "#0f766e" }, { "offset": 1, "color": "#d97706" } ] } },
+
+        { "type": "image", "x": 36, "y": 28, "w": 46, "h": 46, "src": "mark.svg" },
+        { "type": "text", "x": 94, "y": 34, "text": "NORTHWIND SOLAR", "font": "Helvetica-Bold", "font_size": 16, "color": "#ffffff", "wrap": false },
+        { "type": "text", "x": 94, "y": 56, "text": "Rooftop proposal  ·  PR-1184", "font": "Helvetica", "font_size": 10, "color": "#fde68a", "wrap": false },
+        { "type": "text", "x": 360, "y": 36, "max_width": 200, "text": "Prepared 23 Dec 2026", "font": "Helvetica", "font_size": 9, "color": "#ecfdf5", "align": "right", "wrap": false },
+        { "type": "text", "x": 36, "y": 108, "max_width": 420, "text": "14.4 kWp on a south roof", "font": "Helvetica-Bold", "font_size": 22, "color": "#ffffff", "wrap": false },
+        { "type": "text", "x": 36, "y": 138, "max_width": 360, "text": "Ada Lovelace  ·  12 Analytical Engine Rd", "font": "Helvetica", "font_size": 11, "color": "#ecfdf5", "wrap": false },
+
+        { "type": "image", "x": 36, "y": 214, "w": 330, "h": 220, "src": "roof.jpg", "fit": "cover", "focus": [0.62, 0.38], "clip": { "type": "rect", "x": 36, "y": 214, "w": 330, "h": 220, "radius": 18 } },
+        { "type": "image", "x": 386, "y": 214, "w": 174, "h": 174, "src": "yard.jpg", "fit": "cover", "focus": [0.5, 0.42], "clip": { "type": "ellipse", "x": 386, "y": 214, "w": 174, "h": 174 } },
+        { "type": "path", "d": "M 386 404 C 430 392, 516 392, 560 404", "fill": "none", "stroke": "#0f766e", "stroke_width": 1.6, "dash": [5, 4], "line_cap": "round" },
+
+        { "type": "group", "opacity": 0.96, "elements": [
+          { "type": "rect", "x": 36, "y": 456, "w": 164, "h": 78, "radii": [14, 4, 14, 4], "fill": "#ffffff", "stroke": "#e7e0d4", "stroke_width": 0.8 },
+          { "type": "text", "x": 50, "y": 470, "text": "Annual yield", "font": "Helvetica", "font_size": 9, "color": "#78716c", "wrap": false },
+          { "type": "text", "x": 50, "y": 490, "text": "13,900 kWh", "font": "Helvetica-Bold", "font_size": 16, "color": "#0f2744", "wrap": false },
+
+          { "type": "rect", "x": 216, "y": 456, "w": 164, "h": 78, "radii": [4, 14, 4, 14], "fill": "#ffffff", "stroke": "#e7e0d4", "stroke_width": 0.8 },
+          { "type": "text", "x": 230, "y": 470, "text": "System price", "font": "Helvetica", "font_size": 9, "color": "#78716c", "wrap": false },
+          { "type": "text", "x": 230, "y": 490, "text": "EUR 12,480", "font": "Helvetica-Bold", "font_size": 16, "color": "#0f2744", "wrap": false },
+
+          { "type": "rect", "x": 396, "y": 456, "w": 164, "h": 78, "radius": 10, "fill": { "type": "linear", "x1": 396, "y1": 456, "x2": 560, "y2": 534, "stops": [ { "offset": 0, "color": "#0f766e" }, { "offset": 1, "color": "#115e59" } ] } },
+          { "type": "text", "x": 410, "y": 470, "text": "Payback", "font": "Helvetica", "font_size": 9, "color": "#ccfbf1", "wrap": false },
+          { "type": "text", "x": 410, "y": 490, "text": "7.4 years", "font": "Helvetica-Bold", "font_size": 16, "color": "#ffffff", "wrap": false }
+        ] },
+
+        { "type": "text", "x": 36, "y": 556, "max_width": 523, "text": "Thirty-six 400 W modules, a 10 kW hybrid inverter, and a backup gateway. The array photo is cropped to the roof with a focal point. The house photo is clipped to a circle. The mark is an SVG drawn as vectors.", "font": "Helvetica", "font_size": 11, "color": "#44403c", "line_height": 1.4, "wrap": true },
+
+        { "type": "star", "cx": 56, "cy": 640, "r": 12, "r2": 5, "points": 5, "fill": "#d97706" },
+        { "type": "text", "x": 76, "y": 632, "max_width": 480, "text": "25-year module performance warranty. Workmanship covered for 10 years.", "font": "Helvetica", "font_size": 10, "color": "#57534e", "wrap": true },
+
+        { "type": "path", "d": "M 36 700 C 140 668, 240 732, 360 700 S 520 668, 560 700", "fill": "none", "stroke": "#d6d3d1", "stroke_width": 1.2, "line_cap": "round" },
+        { "type": "text", "x": 36, "y": 724, "max_width": 523, "text": "Northwind Solar  ·  proposal cover  ·  page 1 of 1", "font": "Helvetica", "font_size": 9, "color": "#a8a29e", "align": "center", "wrap": false },
+
+        { "type": "image", "x": 36, "y": 760, "w": 28, "h": 28, "src": "roof.jpg", "fit": "cover", "opacity": 0.45, "clip": { "type": "ellipse", "x": 36, "y": 760, "w": 28, "h": 28 } },
+        { "type": "image", "x": 72, "y": 760, "w": 28, "h": 28, "src": "roof.jpg", "fit": "cover", "opacity": 0.7 },
+        { "type": "text", "x": 110, "y": 768, "text": "Same photo, clipped and faded. Identical bytes share one image object.", "font": "Helvetica", "font_size": 8, "color": "#a8a29e", "wrap": false }
+      ]
+    }
+  ]
+}

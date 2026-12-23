@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "pages": [
+    {
+      "size": "A4",
+      "margins": { "top": 36, "right": 36, "bottom": 36, "left": 36 },
+      "elements": [
+        { "type": "text", "x": 36, "y": 36, "text": "Invoice lines", "font": "Helvetica-Bold", "font_size": 16, "wrap": false },
+        { "type": "text", "x": 36, "y": 58, "text": "Prepared for {{customer}}", "font": "Helvetica", "font_size": 11, "wrap": false },
+        {
+          "type": "table",
+          "id": "lines",
+          "x": 36,
+          "y": 88,
+          "w": 523,
+          "columns": [
+            { "key": "item", "label": "Item", "width": 250 },
+            { "key": "qty", "label": "Qty", "width": 70, "align": "right" },
+            { "key": "rate", "label": "Rate", "width": 90, "align": "right", "format": "number" },
+            { "label": "Amount", "value": "qty * rate", "width": 113, "align": "right", "format": "number" }
+          ],
+          "rows": "{{lines}}",
+          "footer": [
+            { "label": "Subtotal", "value": "sum(Amount)", "format": "number" },
+            { "label": "GST 18%", "value": "Subtotal * 0.18", "format": "number" },
+            { "label": "Total", "value": "Subtotal + GST", "bold": true, "format": "number" }
+          ]
+        }
+      ]
+    }
+  ]
+}

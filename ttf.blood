@@ -1,0 +1,1047 @@
+namespace engine
+
+pub struct TtfFont {
+    pub bytes: Vec<u8>
+    pub units: u32
+    pub ascent: i32
+    pub descent: i32
+    pub glyph_count: u32
+    pub loc_long: bool
+    pub num_hmetrics: u32
+    pub cmap: u64
+    pub cmap_len: u64
+    pub hmtx: u64
+    pub loca: u64
+    pub glyf: u64
+    pub glyf_len: u64
+    pub gsub: u64
+    pub gsub_len: u64
+    pub gpos: u64
+    pub gpos_len: u64
+    pub gdef: u64
+    pub gdef_len: u64
+}
+
+pub struct Face {
+    pub name: str
+    pub font: TtfFont
+}
+
+pub struct FontFile {
+    pub name: str
+    pub path: str
+    pub data_b64: str
+    pub blob: Vec<u8>
+}
+
+pub struct ShapedGlyph {
+    pub gid: u32
+    pub cluster: u32
+    pub advance: f64
+    pub x_off: f64
+    pub y_off: f64
+}
+
+priv fn ttf_u16(b: [u8], at: u64) -> u32 {
+    if at + 1 >= b.len() { return 0 }
+    (b[at].to_u32() << 8) | b[at + 1].to_u32()
+}
+
+priv fn ttf_i16(b: [u8], at: u64) -> i32 {
+    let v = ttf_u16(b, at)
+    if v >= 32768 { v.to_i32() - 65536 } else { v.to_i32() }
+}
+
+priv fn ttf_u32(b: [u8], at: u64) -> u32 {
+    if at + 3 >= b.len() { return 0 }
+    (b[at].to_u32() << 24) | (b[at + 1].to_u32() << 16) | (b[at + 2].to_u32() << 8) | b[at + 3].to_u32()
+}
+
+priv fn ttf_tag(b: [u8], at: u64) -> str {
+    if at + 3 >= b.len() { return "" }
+    let s = ""
+    s.push_byte(b[at])
+    s.push_byte(b[at + 1])
+    s.push_byte(b[at + 2])
+    s.push_byte(b[at + 3])
+    s
+}
+
+priv fn find_table(b: [u8], tag: str) -> (u64, u64) {
+    if b.len() < 12 { return (0, 0) }
+    let n = ttf_u16(b, 4)
+    let i: u64 = 0
+    while i < n.to_u64() {
+        let at = 12 + i * 16
+        if ttf_tag(b, at) == tag {
+            return (ttf_u32(b, at + 8).to_u64(), ttf_u32(b, at + 12).to_u64())
+        }
+        i += 1
+    }
+    (0, 0)
+}
+
+pub fn parse_ttf(move bytes: Vec<u8>) -> TtfFont fails { Error } {
+    if bytes.len() < 12 { fail .Font }
+    let (head, head_len) = find_table(bytes, "head")
+    let (hhea, _) = find_table(bytes, "hhea")
+    let (maxp, _) = find_table(bytes, "maxp")
+    let (hmtx, _) = find_table(bytes, "hmtx")
+    let (cmap, cmap_len) = find_table(bytes, "cmap")
+    let (loca, _) = find_table(bytes, "loca")
+    let (glyf, glyf_len) = find_table(bytes, "glyf")
+    let (gsub, gsub_len) = find_table(bytes, "GSUB")
+    let (gpos, gpos_len) = find_table(bytes, "GPOS")
+    let (gdef, gdef_len) = find_table(bytes, "GDEF")
+    if head_len < 54 || hhea == 0 || maxp == 0 || hmtx == 0 || cmap == 0 { fail .Font }
+    let units = ttf_u16(bytes, head + 18)
+    if units == 0 { fail .Font }
+    let loc_long = ttf_i16(bytes, head + 50) == 1
+    TtfFont {
+        bytes,
+        units,
+        ascent: ttf_i16(bytes, hhea + 4),
+        descent: ttf_i16(bytes, hhea + 6),
+        glyph_count: ttf_u16(bytes, maxp + 4),
+        loc_long,
+        num_hmetrics: ttf_u16(bytes, hhea + 34),
+        cmap,
+        cmap_len,
+        hmtx,
+        loca,
+        glyf,
+        glyf_len,
+        gsub,
+        gsub_len,
+        gpos,
+        gpos_len,
+        gdef,
+        gdef_len,
+    }
+}
+
+priv fn cmap_format4(font: TtfFont, sub: u64, cp: u32) -> u32 {
+    if cp > 65535 { return 0 }
+    let seg_x2 = ttf_u16(font.bytes, sub + 6)
+    let seg = seg_x2 / 2
+    let end_at = sub + 14
+    let start_at = end_at + seg_x2.to_u64() + 2
+    let delta_at = start_at + seg_x2.to_u64()
+    let range_at = delta_at + seg_x2.to_u64()
+    let i: u64 = 0
+    while i < seg.to_u64() {
+        let end = ttf_u16(font.bytes, end_at + i * 2)
+        if cp <= end {
+            let start = ttf_u16(font.bytes, start_at + i * 2)
+            if cp < start { return 0 }
+            let delta = ttf_i16(font.bytes, delta_at + i * 2)
+            let range = ttf_u16(font.bytes, range_at + i * 2)
+            if range == 0 {
+                let gid = (cp.to_i32() + delta) & 65535
+                return gid.to_u32()
+            }
+            let idx_at = range_at + i * 2 + range.to_u64() + (cp - start).to_u64() * 2
+            let gid = ttf_u16(font.bytes, idx_at)
+            if gid == 0 { return 0 }
+            return ((gid.to_i32() + delta) & 65535).to_u32()
+        }
+        i += 1
+    }
+    0
+}
+
+priv fn cmap_format12(font: TtfFont, sub: u64, cp: u32) -> u32 {
+    let n = ttf_u32(font.bytes, sub + 12)
+    let i: u64 = 0
+    while i < n.to_u64() {
+        let at = sub + 16 + i * 12
+        let start = ttf_u32(font.bytes, at)
+        let end = ttf_u32(font.bytes, at + 4)
+        if cp >= start && cp <= end {
+            return ttf_u32(font.bytes, at + 8) + (cp - start)
+        }
+        i += 1
+    }
+    0
+}
+
+pub fn glyph_index(font: TtfFont, cp: u32) -> u32 {
+    let n = ttf_u16(font.bytes, font.cmap + 2)
+    let prefer12: u64 = 0
+    let prefer4: u64 = 0
+    let i: u64 = 0
+    while i < n.to_u64() {
+        let rec = font.cmap + 4 + i * 8
+        let plat = ttf_u16(font.bytes, rec)
+        let enc = ttf_u16(font.bytes, rec + 2)
+        let off = ttf_u32(font.bytes, rec + 4).to_u64()
+        let sub = font.cmap + off
+        let fmt = ttf_u16(font.bytes, sub)
+        if fmt == 12 && (plat == 3 || plat == 0) { prefer12 = sub }
+        if fmt == 4 && (plat == 3 || plat == 0) && prefer4 == 0 { prefer4 = sub }
+        let _ = enc
+        i += 1
+    }
+    if prefer12 != 0 {
+        let gid = cmap_format12(font, prefer12, cp)
+        if gid != 0 { return gid }
+    }
+    if prefer4 != 0 { return cmap_format4(font, prefer4, cp) }
+    0
+}
+
+pub fn glyph_advance_units(font: TtfFont, gid: u32) -> u32 {
+    if font.num_hmetrics == 0 { return 0 }
+    let idx = if gid < font.num_hmetrics { gid } else { font.num_hmetrics - 1 }
+    ttf_u16(font.bytes, font.hmtx + idx.to_u64() * 4)
+}
+
+pub fn units_to_pt(font: TtfFont, units: f64, size: f64) -> f64 {
+    units * size / font.units.to_f64()
+}
+
+priv fn coverage_index(font: TtfFont, base: u64, cov: u64, gid: u32) -> i32 {
+    let at = base + cov
+    let fmt = ttf_u16(font.bytes, at)
+    if fmt == 1 {
+        let n = ttf_u16(font.bytes, at + 2)
+        let i: u64 = 0
+        while i < n.to_u64() {
+            if ttf_u16(font.bytes, at + 4 + i * 2) == gid { return i.to_i32() }
+            i += 1
+        }
+        return 0 - 1
+    }
+    if fmt == 2 {
+        let n = ttf_u16(font.bytes, at + 2)
+        let i: u64 = 0
+        while i < n.to_u64() {
+            let rec = at + 4 + i * 6
+            let start = ttf_u16(font.bytes, rec)
+            let end = ttf_u16(font.bytes, rec + 2)
+            if gid >= start && gid <= end {
+                return (ttf_u16(font.bytes, rec + 4) + (gid - start)).to_i32()
+            }
+            i += 1
+        }
+    }
+    0 - 1
+}
+
+priv fn class_of(font: TtfFont, base: u64, def: u64, gid: u32) -> u32 {
+    if def == 0 { return 0 }
+    let at = base + def
+    let fmt = ttf_u16(font.bytes, at)
+    if fmt == 1 {
+        let start = ttf_u16(font.bytes, at + 2)
+        let n = ttf_u16(font.bytes, at + 4)
+        if gid >= start && gid < start + n {
+            return ttf_u16(font.bytes, at + 6 + (gid - start).to_u64() * 2)
+        }
+        return 0
+    }
+    if fmt == 2 {
+        let n = ttf_u16(font.bytes, at + 2)
+        let i: u64 = 0
+        while i < n.to_u64() {
+            let rec = at + 4 + i * 6
+            let start = ttf_u16(font.bytes, rec)
+            let end = ttf_u16(font.bytes, rec + 2)
+            if gid >= start && gid <= end { return ttf_u16(font.bytes, rec + 4) }
+            i += 1
+        }
+    }
+    0
+}
+
+priv fn value_size(fmt: u32) -> u64 {
+    let n: u64 = 0
+    if (fmt & 1) != 0 { n += 2 }
+    if (fmt & 2) != 0 { n += 2 }
+    if (fmt & 4) != 0 { n += 2 }
+    if (fmt & 8) != 0 { n += 2 }
+    if (fmt & 16) != 0 { n += 2 }
+    if (fmt & 32) != 0 { n += 2 }
+    if (fmt & 64) != 0 { n += 2 }
+    if (fmt & 128) != 0 { n += 2 }
+    n
+}
+
+priv fn value_x_advance(font: TtfFont, at: u64, fmt: u32) -> i32 {
+    if (fmt & 4) == 0 { return 0 }
+    let skip: u64 = 0
+    if (fmt & 1) != 0 { skip += 2 }
+    if (fmt & 2) != 0 { skip += 2 }
+    ttf_i16(font.bytes, at + skip)
+}
+
+priv fn is_mark(font: TtfFont, gid: u32) -> bool {
+    if font.gdef == 0 || font.gdef_len < 6 { return false }
+    let class_off = ttf_u16(font.bytes, font.gdef + 4)
+    if class_off == 0 { return false }
+    class_of(font, font.gdef, class_off.to_u64(), gid) == 3
+}
+
+priv fn lookup_offset(font: TtfFont, table: u64, lookup_list: u64, index: u32) -> u64 {
+    let list = table + lookup_list
+    let n = ttf_u16(font.bytes, list)
+    if index >= n { return 0 }
+    list + ttf_u16(font.bytes, list + 2 + index.to_u64() * 2).to_u64()
+}
+
+priv fn feature_lookups(font: TtfFont, table: u64, tag: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if table == 0 { return out }
+    let feature_list = table + ttf_u16(font.bytes, table + 6).to_u64()
+    let n = ttf_u16(font.bytes, feature_list)
+    let i: u64 = 0
+    while i < n.to_u64() {
+        let rec = feature_list + 2 + i * 6
+        if ttf_tag(font.bytes, rec) == tag {
+            let feat = feature_list + ttf_u16(font.bytes, rec + 4).to_u64()
+            let lc = ttf_u16(font.bytes, feat + 2)
+            let k: u64 = 0
+            while k < lc.to_u64() {
+                out.push(ttf_u16(font.bytes, feat + 4 + k * 2))
+                k += 1
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+priv fn apply_single(font: TtfFont, look: u64, sub: u64, gid: u32) -> u32 {
+    let fmt = ttf_u16(font.bytes, sub)
+    let cov = ttf_u16(font.bytes, sub + 2)
+    let idx = coverage_index(font, look, cov.to_u64(), gid)
+    if idx < 0 { return gid }
+    if fmt == 1 {
+        let delta = ttf_i16(font.bytes, sub + 4)
+        return ((gid.to_i32() + delta) & 65535).to_u32()
+    }
+    if fmt == 2 {
+        let n = ttf_u16(font.bytes, sub + 4)
+        if idx.to_u32() >= n { return gid }
+        return ttf_u16(font.bytes, sub + 6 + idx.to_u64() * 2)
+    }
+    gid
+}
+
+priv fn apply_ligature(font: TtfFont, look: u64, sub: u64, glyphs: Vec<ShapedGlyph>, at: u64) -> (bool, u32, u64) {
+    let cov = ttf_u16(font.bytes, sub + 2)
+    if at >= glyphs.len() { return (false, 0, 0) }
+    let idx = coverage_index(font, look, cov.to_u64(), glyphs[at].gid)
+    if idx < 0 { return (false, 0, 0) }
+    let set_n = ttf_u16(font.bytes, sub + 4)
+    if idx.to_u32() >= set_n { return (false, 0, 0) }
+    let set = sub + ttf_u16(font.bytes, sub + 6 + idx.to_u64() * 2).to_u64()
+    let lig_n = ttf_u16(font.bytes, set)
+    let i: u64 = 0
+    while i < lig_n.to_u64() {
+        let lig = set + ttf_u16(font.bytes, set + 2 + i * 2).to_u64()
+        let lig_gid = ttf_u16(font.bytes, lig)
+        let comp = ttf_u16(font.bytes, lig + 2)
+        if comp >= 1 && at + comp.to_u64() <= glyphs.len() {
+            let ok = true
+            let c: u64 = 1
+            while c < comp.to_u64() {
+                if glyphs[at + c].gid != ttf_u16(font.bytes, lig + 4 + (c - 1) * 2) { ok = false }
+                c += 1
+            }
+            if ok { return (true, lig_gid, comp.to_u64()) }
+        }
+        i += 1
+    }
+    (false, 0, 0)
+}
+
+priv fn match_seq(glyphs: Vec<ShapedGlyph>, at: u64, font: TtfFont, seq_at: u64, count: u32, skip_first: bool) -> bool {
+    let need = if skip_first { count - 1 } else { count }
+    if at + need.to_u64() > glyphs.len() { return false }
+    let i: u64 = 0
+    while i < need.to_u64() {
+        let want = ttf_u16(font.bytes, seq_at + i * 2)
+        let got = glyphs[at + (if skip_first { i + 1 } else { i })].gid
+        if got != want { return false }
+        i += 1
+    }
+    true
+}
+
+priv fn apply_nested(font: TtfFont, table: u64, lookup_list: u64, move glyphs: Vec<ShapedGlyph>, at: u64, lookup_index: u32) -> Vec<ShapedGlyph> {
+    apply_lookup_at(font, table, lookup_list, move glyphs, at, lookup_index)
+}
+
+priv fn apply_context(font: TtfFont, table: u64, lookup_list: u64, look: u64, sub: u64, move glyphs: Vec<ShapedGlyph>, at: u64) -> (Vec<ShapedGlyph>, bool) {
+    let fmt = ttf_u16(font.bytes, sub)
+    if fmt != 3 { return (glyphs, false) }
+    let glyph_count = ttf_u16(font.bytes, sub + 2)
+    let subst_count = ttf_u16(font.bytes, sub + 4)
+    if glyph_count == 0 || at + glyph_count.to_u64() > glyphs.len() { return (glyphs, false) }
+    let i: u64 = 0
+    while i < glyph_count.to_u64() {
+        let cov = ttf_u16(font.bytes, sub + 6 + i * 2)
+        if coverage_index(font, look, cov.to_u64(), glyphs[at + i].gid) < 0 { return (glyphs, false) }
+        i += 1
+    }
+    let rec = sub + 6 + glyph_count.to_u64() * 2
+    let k: u64 = 0
+    while k < subst_count.to_u64() {
+        let seq = ttf_u16(font.bytes, rec + k * 4)
+        let li = ttf_u16(font.bytes, rec + k * 4 + 2)
+        glyphs = apply_nested(font, table, lookup_list, move glyphs, at + seq.to_u64(), li)
+        k += 1
+    }
+    (glyphs, true)
+}
+
+priv fn apply_chain(font: TtfFont, table: u64, lookup_list: u64, look: u64, sub: u64, move glyphs: Vec<ShapedGlyph>, at: u64) -> (Vec<ShapedGlyph>, bool) {
+    let fmt = ttf_u16(font.bytes, sub)
+    if fmt != 3 { return (glyphs, false) }
+    let back_n = ttf_u16(font.bytes, sub + 2)
+    let mut_at = sub + 4
+    if at < back_n.to_u64() { return (glyphs, false) }
+    let b: u64 = 0
+    while b < back_n.to_u64() {
+        let cov = ttf_u16(font.bytes, mut_at + b * 2)
+        if coverage_index(font, look, cov.to_u64(), glyphs[at - 1 - b].gid) < 0 { return (glyphs, false) }
+        b += 1
+    }
+    mut_at += back_n.to_u64() * 2
+    let in_n = ttf_u16(font.bytes, mut_at)
+    mut_at += 2
+    if in_n == 0 || at + in_n.to_u64() > glyphs.len() { return (glyphs, false) }
+    let i: u64 = 0
+    while i < in_n.to_u64() {
+        let cov = ttf_u16(font.bytes, mut_at + i * 2)
+        if coverage_index(font, look, cov.to_u64(), glyphs[at + i].gid) < 0 { return (glyphs, false) }
+        i += 1
+    }
+    mut_at += in_n.to_u64() * 2
+    let ahead_n = ttf_u16(font.bytes, mut_at)
+    mut_at += 2
+    if at + in_n.to_u64() + ahead_n.to_u64() > glyphs.len() { return (glyphs, false) }
+    let a: u64 = 0
+    while a < ahead_n.to_u64() {
+        let cov = ttf_u16(font.bytes, mut_at + a * 2)
+        if coverage_index(font, look, cov.to_u64(), glyphs[at + in_n.to_u64() + a].gid) < 0 { return (glyphs, false) }
+        a += 1
+    }
+    mut_at += ahead_n.to_u64() * 2
+    let subst_count = ttf_u16(font.bytes, mut_at)
+    mut_at += 2
+    let k: u64 = 0
+    while k < subst_count.to_u64() {
+        let seq = ttf_u16(font.bytes, mut_at + k * 4)
+        let li = ttf_u16(font.bytes, mut_at + k * 4 + 2)
+        glyphs = apply_nested(font, table, lookup_list, move glyphs, at + seq.to_u64(), li)
+        k += 1
+    }
+    (glyphs, true)
+}
+
+priv fn apply_lookup_at(font: TtfFont, table: u64, lookup_list: u64, move glyphs: Vec<ShapedGlyph>, at: u64, lookup_index: u32) -> Vec<ShapedGlyph> {
+    let look = lookup_offset(font, table, lookup_list, lookup_index)
+    if look == 0 || at >= glyphs.len() { return glyphs }
+    let kind = ttf_u16(font.bytes, look)
+    let flag = ttf_u16(font.bytes, look + 2)
+    let sub_n = ttf_u16(font.bytes, look + 4)
+    if (flag & 8) != 0 && is_mark(font, glyphs[at].gid) { return glyphs }
+    let s: u64 = 0
+    while s < sub_n.to_u64() {
+        let sub = look + ttf_u16(font.bytes, look + 6 + s * 2).to_u64()
+        let real_kind = kind
+        let real_sub = sub
+        let real_look = look
+        if kind == 7 {
+            real_kind = ttf_u16(font.bytes, sub + 2)
+            real_sub = sub + ttf_u32(font.bytes, sub + 4).to_u64()
+            real_look = real_sub
+        }
+        if real_kind == 1 {
+            let next = apply_single(font, real_look, real_sub, glyphs[at].gid)
+            if next != glyphs[at].gid {
+                let g = glyphs[at]
+                glyphs[at] = ShapedGlyph { gid: next, cluster: g.cluster, advance: g.advance, x_off: g.x_off, y_off: g.y_off }
+                return glyphs
+            }
+        } else if real_kind == 4 {
+            let (hit, lig, take) = apply_ligature(font, real_look, real_sub, glyphs.clone(), at)
+            if hit && take >= 1 {
+                let cluster = glyphs[at].cluster
+                let rebuilt: Vec<ShapedGlyph> = []
+                for i in 0..glyphs.len() {
+                    if i == at {
+                        rebuilt.push(ShapedGlyph { gid: lig, cluster, advance: 0.0, x_off: 0.0, y_off: 0.0 })
+                    } else if i > at && i < at + take {
+                        continue
+                    } else {
+                        let g = glyphs[i]
+                        rebuilt.push(ShapedGlyph { gid: g.gid, cluster: g.cluster, advance: g.advance, x_off: g.x_off, y_off: g.y_off })
+                    }
+                }
+                return rebuilt
+            }
+        } else if real_kind == 5 {
+            let (next, hit) = apply_context(font, table, lookup_list, real_look, real_sub, glyphs.clone(), at)
+            if hit { return next }
+        } else if real_kind == 6 {
+            let (next, hit) = apply_chain(font, table, lookup_list, real_look, real_sub, glyphs.clone(), at)
+            if hit { return next }
+        }
+        s += 1
+    }
+    glyphs
+}
+
+priv fn apply_lookup(font: TtfFont, table: u64, lookup_list: u64, move glyphs: Vec<ShapedGlyph>, lookup_index: u32) -> Vec<ShapedGlyph> {
+    let at: u64 = 0
+    let guard: u64 = 0
+    while at < glyphs.len() && guard < 100000 {
+        let before = glyphs.len()
+        let gid_before = glyphs[at].gid
+        glyphs = apply_lookup_at(font, table, lookup_list, move glyphs, at, lookup_index)
+        if glyphs.len() == before && (at >= glyphs.len() || glyphs[at].gid == gid_before) {
+            at += 1
+        }
+        guard += 1
+    }
+    glyphs
+}
+
+priv fn apply_feature(font: TtfFont, table: u64, move glyphs: Vec<ShapedGlyph>, tag: str) -> Vec<ShapedGlyph> {
+    if table == 0 { return glyphs }
+    let lookup_list = ttf_u16(font.bytes, table + 8).to_u64()
+    let lookups = feature_lookups(font, table, tag)
+    for li in lookups {
+        glyphs = apply_lookup(font, table, lookup_list, move glyphs, li)
+    }
+    glyphs
+}
+
+priv fn cp_u32(cp: u32) -> u32 { cp }
+
+priv fn is_deva(cp: u32) -> bool {
+    cp >= 0x0900 && cp <= 0x097F
+}
+
+priv fn is_deva_consonant(cp: u32) -> bool {
+    (cp >= 0x0915 && cp <= 0x0939) || (cp >= 0x0958 && cp <= 0x095F)
+}
+
+priv fn reorder_deva(cps: Vec<u32>, clusters: Vec<u32>) -> (Vec<u32>, Vec<u32>) {
+    let out: Vec<u32> = []
+    let out_c: Vec<u32> = []
+    let i: u64 = 0
+    while i < cps.len() {
+        // Move pre-base matra U+093F to the start of its consonant cluster.
+        if cps[i] == 0x093F && out.len() > 0 {
+            let insert = out.len()
+            while insert > 0 && (out[insert - 1] == 0x094D || is_deva_consonant(out[insert - 1]) || out[insert - 1] == 0x093C) {
+                insert -= 1
+            }
+            let rebuilt: Vec<u32> = []
+            let rebuilt_c: Vec<u32> = []
+            for k in 0..out.len() {
+                if k == insert {
+                    rebuilt.push(0x093F)
+                    rebuilt_c.push(if i < clusters.len() { clusters[i] } else { 0 })
+                }
+                rebuilt.push(out[k])
+                rebuilt_c.push(out_c[k])
+            }
+            if insert == out.len() {
+                rebuilt.push(0x093F)
+                rebuilt_c.push(if i < clusters.len() { clusters[i] } else { 0 })
+            }
+            out = rebuilt
+            out_c = rebuilt_c
+            i += 1
+            continue
+        }
+        out.push(cps[i])
+        out_c.push(if i < clusters.len() { clusters[i] } else { 0 })
+        i += 1
+    }
+    (out, out_c)
+}
+
+priv fn pair_adjust(font: TtfFont, look: u64, sub: u64, left: u32, right: u32) -> i32 {
+    let fmt = ttf_u16(font.bytes, sub)
+    let cov = ttf_u16(font.bytes, sub + 2)
+    let idx = coverage_index(font, look, cov.to_u64(), left)
+    if idx < 0 { return 0 }
+    let vf1 = ttf_u16(font.bytes, sub + 4)
+    let vf2 = ttf_u16(font.bytes, sub + 6)
+    if fmt == 1 {
+        let set_n = ttf_u16(font.bytes, sub + 8)
+        if idx.to_u32() >= set_n { return 0 }
+        let set = sub + ttf_u16(font.bytes, sub + 10 + idx.to_u64() * 2).to_u64()
+        let n = ttf_u16(font.bytes, set)
+        let rec_size = 2 + value_size(vf1) + value_size(vf2)
+        let i: u64 = 0
+        while i < n.to_u64() {
+            let rec = set + 2 + i * rec_size
+            if ttf_u16(font.bytes, rec) == right {
+                return value_x_advance(font, rec + 2, vf1)
+            }
+            i += 1
+        }
+        return 0
+    }
+    if fmt == 2 {
+        let class1 = sub + ttf_u16(font.bytes, sub + 8).to_u64()
+        let class2 = sub + ttf_u16(font.bytes, sub + 10).to_u64()
+        let c1n = ttf_u16(font.bytes, sub + 12)
+        let c2n = ttf_u16(font.bytes, sub + 14)
+        let c1 = class_of(font, look, ttf_u16(font.bytes, sub + 8).to_u64(), left)
+        let c2 = class_of(font, look, ttf_u16(font.bytes, sub + 10).to_u64(), right)
+        let _ = class1
+        let _ = class2
+        if c1 >= c1n || c2 >= c2n { return 0 }
+        let rec = sub + 16 + (c1.to_u64() * c2n.to_u64() + c2.to_u64()) * (value_size(vf1) + value_size(vf2))
+        return value_x_advance(font, rec, vf1)
+    }
+    0
+}
+
+priv fn apply_kern_lookup(font: TtfFont, look: u64, mut glyphs: Vec<ShapedGlyph>) {
+    let kind = ttf_u16(font.bytes, look)
+    let sub_n = ttf_u16(font.bytes, look + 4)
+    let real_kind = kind
+    let i: u64 = 0
+    while i + 1 < glyphs.len() {
+        let s: u64 = 0
+        while s < sub_n.to_u64() {
+            let sub = look + ttf_u16(font.bytes, look + 6 + s * 2).to_u64()
+            let use_sub = sub
+            let use_look = look
+            if kind == 9 {
+                real_kind = ttf_u16(font.bytes, sub + 2)
+                use_sub = sub + ttf_u32(font.bytes, sub + 4).to_u64()
+                use_look = use_sub
+            }
+            if real_kind == 2 {
+                let adj = pair_adjust(font, use_look, use_sub, glyphs[i].gid, glyphs[i + 1].gid)
+                if adj != 0 {
+                    let g = glyphs[i]
+                    glyphs[i] = ShapedGlyph { gid: g.gid, cluster: g.cluster, advance: g.advance + adj.to_f64(), x_off: g.x_off, y_off: g.y_off }
+                    break
+                }
+            }
+            s += 1
+        }
+        i += 1
+    }
+}
+
+pub fn shape_text(font: TtfFont, text: str, size: f64) -> Vec<ShapedGlyph> {
+    let cps: Vec<u32> = []
+    let clusters: Vec<u32> = []
+    let at: u64 = 0
+    let deva = false
+    for c in text.chars() {
+        cps.push(cp_u32(c))
+        clusters.push(at.to_u32())
+        if is_deva(c) { deva = true }
+        let d = std.text.decode_char(text, at)
+        at += d.len
+    }
+    let (ordered, ordered_clusters) = if deva { reorder_deva(cps, clusters.clone()) } else { (cps, clusters) }
+    let glyphs: Vec<ShapedGlyph> = []
+    for i in 0..ordered.len() {
+        let gid = glyph_index(font, ordered[i])
+        let cluster = if i < ordered_clusters.len() { ordered_clusters[i] } else { 0 }
+        glyphs.push(ShapedGlyph { gid, cluster, advance: glyph_advance_units(font, gid).to_f64(), x_off: 0.0, y_off: 0.0 })
+    }
+    if font.gsub != 0 {
+        if deva {
+            let feats = ["locl", "ccmp", "nukt", "akhn", "rphf", "rkrf", "blwf", "half", "cjct", "pres", "abvs", "blws", "psts", "haln", "calt"]
+            for tag in feats { glyphs = apply_feature(font, font.gsub, move glyphs, tag) }
+        } else {
+            let feats = ["ccmp", "locl", "calt", "liga"]
+            for tag in feats { glyphs = apply_feature(font, font.gsub, move glyphs, tag) }
+        }
+    }
+    if font.gpos != 0 {
+        let lookup_list = ttf_u16(font.bytes, font.gpos + 8).to_u64()
+        let lookups = feature_lookups(font, font.gpos, "kern")
+        for li in lookups {
+            let look = lookup_offset(font, font.gpos, lookup_list, li)
+            if look != 0 { apply_kern_lookup(font, look, mut glyphs) }
+        }
+    }
+    for i in 0..glyphs.len() {
+        let g = glyphs[i]
+        glyphs[i] = ShapedGlyph {
+            gid: g.gid,
+            cluster: g.cluster,
+            advance: units_to_pt(font, g.advance, size),
+            x_off: units_to_pt(font, g.x_off, size),
+            y_off: units_to_pt(font, g.y_off, size),
+        }
+    }
+    glyphs
+}
+
+pub fn shape_width(glyphs: Vec<ShapedGlyph>) -> f64 {
+    let w = 0.0
+    for g in glyphs { w += g.advance }
+    w
+}
+
+priv fn loca_at(font: TtfFont, gid: u32) -> u64 {
+    if font.loca == 0 { return 0 }
+    if font.loc_long { ttf_u32(font.bytes, font.loca + gid.to_u64() * 4).to_u64() }
+    else { ttf_u16(font.bytes, font.loca + gid.to_u64() * 2).to_u64() * 2 }
+}
+
+priv fn quad_to(move path: Vec<PathCmd>, x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> Vec<PathCmd> {
+    let c1x = x0 + (x1 - x0) * 2.0 / 3.0
+    let c1y = y0 + (y1 - y0) * 2.0 / 3.0
+    let c2x = x2 + (x1 - x2) * 2.0 / 3.0
+    let c2y = y2 + (y1 - y2) * 2.0 / 3.0
+    path.push(.Cubic(c1x, c1y, c2x, c2y, x2, y2))
+    path
+}
+
+priv fn glyph_simple(font: TtfFont, at: u64, contours: i32, ox: f64, oy: f64, scale: f64, move path: Vec<PathCmd>) -> Vec<PathCmd> {
+    let ends: Vec<u32> = []
+    let i: u64 = 0
+    while i < contours.to_u64() {
+        ends.push(ttf_u16(font.bytes, at + 10 + i * 2))
+        i += 1
+    }
+    if ends.len() == 0 { return path }
+    let points = ends[ends.len() - 1].to_u64() + 1
+    let inst_at = at + 10 + contours.to_u64() * 2
+    let inst_len = ttf_u16(font.bytes, inst_at)
+    let flag_at = inst_at + 2 + inst_len.to_u64()
+    let flags: Vec<u32> = []
+    let cursor = flag_at
+    while flags.len() < points {
+        if cursor >= font.bytes.len() { return path }
+        let f = font.bytes[cursor].to_u32()
+        cursor += 1
+        flags.push(f)
+        if (f & 8) != 0 {
+            if cursor >= font.bytes.len() { return path }
+            let rep = font.bytes[cursor].to_u64()
+            cursor += 1
+            let r: u64 = 0
+            while r < rep && flags.len() < points {
+                flags.push(f)
+                r += 1
+            }
+        }
+    }
+    let xs: Vec<i32> = []
+    let x = 0
+    for f in flags {
+        if (f & 2) != 0 {
+            if cursor >= font.bytes.len() { return path }
+            let dx = font.bytes[cursor].to_i32()
+            cursor += 1
+            if (f & 16) == 0 { x -= dx } else { x += dx }
+        } else if (f & 16) == 0 {
+            x += ttf_i16(font.bytes, cursor)
+            cursor += 2
+        }
+        xs.push(x)
+    }
+    let ys: Vec<i32> = []
+    let y = 0
+    for f in flags {
+        if (f & 4) != 0 {
+            if cursor >= font.bytes.len() { return path }
+            let dy = font.bytes[cursor].to_i32()
+            cursor += 1
+            if (f & 32) == 0 { y -= dy } else { y += dy }
+        } else if (f & 32) == 0 {
+            y += ttf_i16(font.bytes, cursor)
+            cursor += 2
+        }
+        ys.push(y)
+    }
+    let start: u64 = 0
+    for end in ends {
+        let last = end.to_u64()
+        if start > last || last >= xs.len() { return path }
+        // Build contour with implied on-curve midpoints.
+        let cx: Vec<f64> = []
+        let cy: Vec<f64> = []
+        let on: Vec<bool> = []
+        for p in start..=last {
+            cx.push(ox + xs[p].to_f64() * scale)
+            cy.push(oy + ys[p].to_f64() * scale)
+            on.push((flags[p] & 1) != 0)
+        }
+        let n = cx.len()
+        if n == 0 { start = last + 1; continue }
+        let first_on = 0
+        let found = false
+        for p in 0..n {
+            if on[p] { first_on = p; found = true; break }
+        }
+        let sx = cx[0]
+        let sy = cy[0]
+        if !found {
+            sx = (cx[0] + cx[n - 1]) / 2.0
+            sy = (cy[0] + cy[n - 1]) / 2.0
+        } else {
+            sx = cx[first_on]
+            sy = cy[first_on]
+        }
+        path.push(.Move(sx, sy))
+        let px = sx
+        let py = sy
+        let step: u64 = 1
+        while step <= n {
+            let idx = (first_on + step) % n
+            if on[idx] {
+                path.push(.Line(cx[idx], cy[idx]))
+                px = cx[idx]
+                py = cy[idx]
+            } else {
+                let next = (idx + 1) % n
+                let ex = cx[next]
+                let ey = cy[next]
+                if !on[next] {
+                    ex = (cx[idx] + cx[next]) / 2.0
+                    ey = (cy[idx] + cy[next]) / 2.0
+                }
+                path = quad_to(move path, px, py, cx[idx], cy[idx], ex, ey)
+                px = ex
+                py = ey
+                if on[next] { step += 1 }
+            }
+            step += 1
+        }
+        path.push(.Close)
+        start = last + 1
+    }
+    path
+}
+
+priv fn glyph_outline_at(font: TtfFont, gid: u32, ox: f64, oy: f64, scale: f64, depth: u64, move path: Vec<PathCmd>) -> Vec<PathCmd> {
+    if depth > 8 || gid >= font.glyph_count || font.glyf == 0 { return path }
+    let start = loca_at(font, gid)
+    let end = loca_at(font, gid + 1)
+    if end <= start { return path }
+    let at = font.glyf + start
+    let contours = ttf_i16(font.bytes, at)
+    if contours >= 0 { return glyph_simple(font, at, contours, ox, oy, scale, move path) }
+    let cursor = at + 10
+    let more = true
+    while more {
+        let flags = ttf_u16(font.bytes, cursor)
+        let component = ttf_u16(font.bytes, cursor + 2)
+        cursor += 4
+        let dx = 0.0
+        let dy = 0.0
+        if (flags & 1) != 0 {
+            if (flags & 2) != 0 {
+                dx = ttf_i16(font.bytes, cursor).to_f64()
+                dy = ttf_i16(font.bytes, cursor + 2).to_f64()
+            }
+            cursor += 4
+        } else {
+            cursor += 2
+        }
+        let cs = 1.0
+        if (flags & 8) != 0 {
+            cs = ttf_i16(font.bytes, cursor).to_f64() / 16384.0
+            cursor += 2
+        } else if (flags & 64) != 0 {
+            cs = ttf_i16(font.bytes, cursor).to_f64() / 16384.0
+            cursor += 4
+        } else if (flags & 128) != 0 {
+            cursor += 8
+        }
+        path = glyph_outline_at(font, component, ox + dx * scale, oy + dy * scale, scale * cs, depth + 1, move path)
+        more = (flags & 32) != 0
+    }
+    path
+}
+
+/// Glyph outline in a Y-up em square scaled to `size`, origin at the glyph position.
+pub fn glyph_path(font: TtfFont, gid: u32, x: f64, y: f64, size: f64) -> Vec<PathCmd> {
+    let scale = size / font.units.to_f64()
+    let path: Vec<PathCmd> = []
+    glyph_outline_at(font, gid, x, y, scale, 0, move path)
+}
+
+priv fn push_u16(mut out: Vec<u8>, v: u32) {
+    out.push(((v >> 8) & 255).to_u8())
+    out.push((v & 255).to_u8())
+}
+
+priv fn push_u32b(mut out: Vec<u8>, v: u32) {
+    out.push(((v >> 24) & 255).to_u8())
+    out.push(((v >> 16) & 255).to_u8())
+    out.push(((v >> 8) & 255).to_u8())
+    out.push((v & 255).to_u8())
+}
+
+priv fn pad4(mut out: Vec<u8>) {
+    while out.len() % 4 != 0 { out.push(0) }
+}
+
+priv fn checksum(bytes: [u8], at: u64, len: u64) -> u32 {
+    let sum: u32 = 0
+    let i: u64 = 0
+    while i < len {
+        let b0 = if at + i < bytes.len() { bytes[at + i].to_u32() } else { 0 }
+        let b1 = if at + i + 1 < bytes.len() { bytes[at + i + 1].to_u32() } else { 0 }
+        let b2 = if at + i + 2 < bytes.len() { bytes[at + i + 2].to_u32() } else { 0 }
+        let b3 = if at + i + 3 < bytes.len() { bytes[at + i + 3].to_u32() } else { 0 }
+        sum = sum.wrapping_add((b0 << 24) | (b1 << 16) | (b2 << 8) | b3)
+        i += 4
+    }
+    sum
+}
+
+priv fn collect_gid(font: TtfFont, gid: u32, mut used: Vec<bool>) {
+    if gid >= font.glyph_count || used[gid.to_u64()] { return }
+    used[gid.to_u64()] = true
+    let start = loca_at(font, gid)
+    let end = loca_at(font, gid + 1)
+    if end <= start || font.glyf == 0 { return }
+    let at = font.glyf + start
+    if ttf_i16(font.bytes, at) >= 0 { return }
+    let cursor = at + 10
+    let more = true
+    while more {
+        let flags = ttf_u16(font.bytes, cursor)
+        let component = ttf_u16(font.bytes, cursor + 2)
+        collect_gid(font, component, mut used)
+        cursor += 4
+        cursor += if (flags & 1) != 0 { 4 } else { 2 }
+        if (flags & 8) != 0 { cursor += 2 }
+        else if (flags & 64) != 0 { cursor += 4 }
+        else if (flags & 128) != 0 { cursor += 8 }
+        more = (flags & 32) != 0
+    }
+}
+
+/// Subset that keeps original glyph ids so CID Identity maps stay valid.
+pub fn subset_ttf(font: TtfFont, gids: Vec<u32>) -> Vec<u8> {
+    let used: Vec<bool> = []
+    for _ in 0..font.glyph_count { used.push(false) }
+    if used.len() > 0 { used[0] = true }
+    for gid in gids { collect_gid(font, gid, mut used) }
+
+    let glyf: Vec<u8> = []
+    let loca: Vec<u8> = []
+    push_u32b(mut loca, 0)
+    for gid in 0..font.glyph_count {
+        if used[gid.to_u64()] {
+            let start = loca_at(font, gid)
+            let end = loca_at(font, gid + 1)
+            let i = start
+            while i < end {
+                glyf.push(font.bytes[font.glyf + i])
+                i += 1
+            }
+        }
+        push_u32b(mut loca, glyf.len().to_u32())
+    }
+
+    // Rebuild a small sfnt: head, hhea, maxp, hmtx, loca, glyf, cmap, post.
+    let tables = ["cmap", "glyf", "head", "hhea", "hmtx", "loca", "maxp", "post"]
+    let bodies: Vec<Vec<u8>> = []
+    for tag in tables {
+        if tag == "glyf" { bodies.push(glyf.clone()); continue }
+        if tag == "loca" { bodies.push(loca.clone()); continue }
+        if tag == "post" {
+            let post: Vec<u8> = []
+            push_u32b(mut post, 0x00030000)
+            for _ in 0..28 { post.push(0) }
+            bodies.push(post)
+            continue
+        }
+        let (off, len) = find_table(font.bytes, tag)
+        let body: Vec<u8> = []
+        let i: u64 = 0
+        while i < len {
+            body.push(font.bytes[off + i])
+            i += 1
+        }
+        if tag == "head" && body.len() >= 54 {
+            body[8] = 0
+            body[9] = 0
+            body[10] = 0
+            body[11] = 0
+            // long loca
+            body[50] = 0
+            body[51] = 1
+        }
+        bodies.push(body)
+    }
+
+    let n = tables.len()
+    let out: Vec<u8> = []
+    push_u32b(mut out, 0x00010000)
+    push_u16(mut out, n.to_u32())
+    // searchRange fields
+    push_u16(mut out, 128)
+    push_u16(mut out, 3)
+    push_u16(mut out, 0)
+    let dir = out.len()
+    for _ in 0..n {
+        for _b in 0..16 { out.push(0) }
+    }
+    let offsets: Vec<u64> = []
+    for i in 0..n {
+        pad4(mut out)
+        offsets.push(out.len())
+        for b in bodies[i] { out.push(b) }
+    }
+    pad4(mut out)
+    for i in 0..n {
+        let rec = dir + i * 16
+        let tag = tables[i]
+        out[rec] = tag.byte(0)
+        out[rec + 1] = tag.byte(1)
+        out[rec + 2] = tag.byte(2)
+        out[rec + 3] = tag.byte(3)
+        let len = bodies[i].len()
+        let sum = checksum(out, offsets[i], len)
+        let at = offsets[i]
+        out[rec + 4] = ((sum >> 24) & 255).to_u8()
+        out[rec + 5] = ((sum >> 16) & 255).to_u8()
+        out[rec + 6] = ((sum >> 8) & 255).to_u8()
+        out[rec + 7] = (sum & 255).to_u8()
+        out[rec + 8] = ((at >> 24) & 255).to_u8()
+        out[rec + 9] = ((at >> 16) & 255).to_u8()
+        out[rec + 10] = ((at >> 8) & 255).to_u8()
+        out[rec + 11] = (at & 255).to_u8()
+        out[rec + 12] = ((len >> 24) & 255).to_u8()
+        out[rec + 13] = ((len >> 16) & 255).to_u8()
+        out[rec + 14] = ((len >> 8) & 255).to_u8()
+        out[rec + 15] = (len & 255).to_u8()
+    }
+    let total = checksum(out, 0, out.len())
+    let magic: u32 = 0xB1B0AFBA
+    let adj = magic.wrapping_sub(total)
+    let (head_off, _) = find_table(out, "head")
+    if head_off + 12 <= out.len() {
+        let b0 = ((adj >> 24) & 255).to_u8()
+        let b1 = ((adj >> 16) & 255).to_u8()
+        let b2 = ((adj >> 8) & 255).to_u8()
+        let b3 = (adj & 255).to_u8()
+        out[head_off + 8] = b0
+        out[head_off + 9] = b1
+        out[head_off + 10] = b2
+        out[head_off + 11] = b3
+    }
+    out
+}
+
+pub fn face_named(faces: Vec<Face>, name: str) -> Option<u64> {
+    for i in 0..faces.len() {
+        if faces[i].name == name { return .Some(i) }
+    }
+    .None
+}

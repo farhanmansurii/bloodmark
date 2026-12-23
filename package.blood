@@ -1,0 +1,7 @@
+Package {
+    name: "engine"
+    version: "0.1.0"
+    entry: "engine.main"
+    deps: [Dep { name: "image", source: .Blood }, Dep { name: "expr", source: .Path { path: "expr" } }]
+    ffi: Ffi { symbols: ["engine_render", "engine_packed_len", "engine_pdf", "engine_pdf_len", "engine_validate", "engine_validate_len", "engine_expand", "engine_expand_len", "engine_hit", "engine_hit_len", "engine_bounds", "engine_bounds_len", "engine_render_cached", "engine_packed_len_cached", "engine_cache_misses", "engine_caret", "engine_caret_len", "engine_pdf_to_json", "engine_pdf_to_json_len"] }
+}

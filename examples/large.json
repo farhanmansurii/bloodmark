@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "dpi": 200,
+  "pages": [
+    {
+      "size": "A4",
+      "elements": [
+        { "type": "rect", "x": 0, "y": 0, "w": 595.28, "h": 841.89, "fill": "#ffffff" },
+        { "type": "text", "x": 36, "y": 28, "text": "Large photo downscale", "font": "Helvetica-Bold", "font_size": 16, "color": "#0f172a", "wrap": false },
+        { "type": "text", "x": 36, "y": 52, "max_width": 520, "text": "Three JPEGs above 4000 px on the long edge, placed at 200 DPI. Each is decoded, cropped to the box, and resized before it is written.", "font": "Helvetica", "font_size": 10, "color": "#334155", "wrap": true },
+        { "type": "image", "x": 36, "y": 96, "w": 523, "h": 220, "src": "large/roof-4200.jpg", "fit": "cover", "focus": [0.55, 0.4], "clip": { "type": "rect", "x": 36, "y": 96, "w": 523, "h": 220, "radius": 12 } },
+        { "type": "image", "x": 36, "y": 336, "w": 250, "h": 250, "src": "large/yard-4096.jpg", "fit": "cover", "focus": [0.5, 0.45], "clip": { "type": "ellipse", "x": 36, "y": 336, "w": 250, "h": 250 } },
+        { "type": "image", "x": 309, "y": 336, "w": 250, "h": 180, "src": "large/array-4600.jpg", "fit": "cover", "focus": [0.4, 0.5] },
+        { "type": "image", "x": 309, "y": 532, "w": 250, "h": 160, "src": "large/roof-4200.jpg", "fit": "contain" },
+        { "type": "text", "x": 36, "y": 720, "max_width": 523, "text": "Cover fills the box and crops around the focal point. Contain fits the whole photo inside the box. Each placement is resized to 200 DPI.", "font": "Helvetica", "font_size": 10, "color": "#475569", "wrap": true }
+      ]
+    }
+  ]
+}

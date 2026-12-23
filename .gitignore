@@ -1,0 +1,17 @@
+.blood/
+.engine-cache/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/engine
+web/engine.wasm
+demo/public/engine.wasm
+demo/dist/
+demo/node_modules/
+demo/dist/
+node_modules/
+.DS_Store

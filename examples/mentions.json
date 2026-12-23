@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "pages": [
+    {
+      "size": "A4",
+      "elements": [
+        { "type": "rect", "x": 0, "y": 0, "w": 595.28, "h": 841.89, "fill": "#f7f4ee" },
+        {
+          "type": "text",
+          "id": "note",
+          "x": 48,
+          "y": 72,
+          "max_width": 500,
+          "font": "Helvetica",
+          "font_size": 14,
+          "wrap": true,
+          "paragraphs": [
+            {
+              "runs": [
+                { "text": "Assigned to " },
+                { "type": "mention", "kind": "person", "id": "u1", "label": "Ada Lovelace", "data": { "url": "https://example.com/ada" } },
+                { "text": " about " },
+                { "type": "mention", "kind": "tag", "id": "t1", "label": "invoice" },
+                { "text": " for " },
+                { "type": "mention", "kind": "field", "id": "customer.name", "label": "Customer" },
+                { "text": "." }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,319 @@
+namespace engine
+
+pub fn hash_bytes(data: [u8]) -> u64 {
+    std.hash.xxh64(data, 0)
+}
+
+priv fn strip_data_url(s: str) -> str {
+    // data:image/png;base64,AAAA
+    let comma = s.find(",") ?? s.len()
+    if s.starts_with("data:") && comma < s.len() {
+        let v: view str = s[comma + 1..]
+        v.to_owned()
+    } else {
+        s.clone()
+    }
+}
+
+pub fn decode_base64(s: str) -> Vec<u8> fails { Error } {
+    let raw = strip_data_url(s)
+    std.enc.base64_decode_vec(raw, .Standard) catch {
+        std.Malformed { .. } => {
+            std.enc.base64_decode_vec_with(raw, .Standard, .Lenient) catch {
+                std.Malformed { .. } => fail .Image
+            }
+        }
+    }
+}
+
+pub fn load_image_bytes(el: ImageEl, base_dir: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    if el.data_b64.len() > 0 { return decode_base64(el.data_b64)? }
+    if el.path.len() == 0 { fail .Image }
+    let path = if el.path.starts_with("/") || base_dir.len() == 0 {
+        el.path.clone()
+    } else {
+        std.path.join(base_dir, el.path)
+    }
+    std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail .Io }
+}
+
+priv fn be_u32(data: [u8], at: u64) -> u32 {
+    (data[at].to_u32() << 24) | (data[at + 1].to_u32() << 16) | (data[at + 2].to_u32() << 8) | data[at + 3].to_u32()
+}
+
+priv fn le_u16(data: [u8], at: u64) -> u32 {
+    data[at].to_u32() | (data[at + 1].to_u32() << 8)
+}
+
+/// Pixel size from the container header. SVG is not a raster and is rejected here.
+pub fn image_pixel_size(data: [u8]) -> (u32, u32) fails { Error } {
+    if is_jpeg(data) {
+        let (w, h, _) = jpeg_size(data)?
+        return (w, h)
+    }
+    if is_png(data) {
+        if data.len() < 24 { fail .Image }
+        return (be_u32(data, 16), be_u32(data, 20))
+    }
+    if is_webp(data) {
+        if data.len() < 30 { fail .Image }
+        if data[12] == 'V' && data[13] == 'P' && data[14] == '8' && data[15] == ' ' {
+            if data.len() < 30 { fail .Image }
+            let w = le_u16(data, 26) & 0x3fff
+            let h = le_u16(data, 28) & 0x3fff
+            if w > 0 && h > 0 { return (w, h) }
+        } else if data[12] == 'V' && data[13] == 'P' && data[14] == '8' && data[15] == 'L' {
+            if data.len() < 25 || data[20] != 0x2f { fail .Image }
+            let bits = data[21].to_u32() | (data[22].to_u32() << 8) | (data[23].to_u32() << 16) | (data[24].to_u32() << 24)
+            let w = (bits & 0x3fff) + 1
+            let h = ((bits >> 14) & 0x3fff) + 1
+            return (w, h)
+        } else if data[12] == 'V' && data[13] == 'P' && data[14] == '8' && data[15] == 'X' {
+            if data.len() < 30 { fail .Image }
+            let w = (data[24].to_u32() | (data[25].to_u32() << 8) | (data[26].to_u32() << 16)) + 1
+            let h = (data[27].to_u32() | (data[28].to_u32() << 8) | (data[29].to_u32() << 16)) + 1
+            return (w, h)
+        }
+    }
+    let img = image.decode(data, image.Caps.default()) catch { _ => fail .Image }
+    (img.w, img.h)
+}
+
+priv fn is_jpeg(data: [u8]) -> bool {
+    data.len() >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF
+}
+
+priv fn is_png(data: [u8]) -> bool {
+    data.len() >= 8 && data[0] == 137 && data[1] == 80 && data[2] == 78 && data[3] == 71
+}
+
+pub fn is_webp(data: [u8]) -> bool {
+    data.len() >= 12 && data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F' && data[8] == 'W' && data[9] == 'E' && data[10] == 'B' && data[11] == 'P'
+}
+
+pub fn is_svg(data: [u8]) -> bool {
+    let i: u64 = 0
+    while i < data.len() && (data[i] == ' ' || data[i] == '\n' || data[i] == '\r' || data[i] == '\t') { i += 1 }
+    if i + 4 <= data.len() && data[i] == '<' && data[i + 1] == 's' && data[i + 2] == 'v' && data[i + 3] == 'g' { return true }
+    if i + 5 <= data.len() && data[i] == '<' && data[i + 1] == '?' && data[i + 2] == 'x' { return true }
+    false
+}
+
+pub fn load_src_bytes(path: str, data_b64: str, move blob: Vec<u8>, base_dir: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    if blob.len() > 0 { return blob }
+    if data_b64.len() > 0 { return decode_base64(data_b64)? }
+    if path.len() == 0 { fail .Image }
+    let full = if path.starts_with("/") || base_dir.len() == 0 { path.clone() } else { std.path.join(base_dir, path) }
+    std.sys.Fs.read(full) catch { std.sys.IoError { .. } => fail .Io }
+}
+
+priv fn crop_rgba(src: [u8], sw: u32, sh: u32, x: u32, y: u32, w: u32, h: u32) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
+    for row in 0..h {
+        let sy = y + row
+        if sy >= sh { break }
+        for col in 0..w {
+            let sx = x + col
+            if sx >= sw { break }
+            let i = (sy.to_u64() * sw.to_u64() + sx.to_u64()) * 4
+            out.push(src[i])
+            out.push(src[i + 1])
+            out.push(src[i + 2])
+            out.push(src[i + 3])
+        }
+    }
+    out
+}
+
+priv fn downscale_rgba(src: [u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
+    if dw == sw && dh == sh {
+        let copy: Vec<u8> = []
+        for b in src { copy.push(b) }
+        return copy
+    }
+    let out: Vec<u8> = Vec.with_capacity(dw.to_u64() * dh.to_u64() * 4)
+    for y in 0..dh {
+        let y0 = y.to_u64() * sh.to_u64() / dh.to_u64()
+        let y1 = (y.to_u64() + 1) * sh.to_u64() / dh.to_u64()
+        let yb = if y1 <= y0 { y0 + 1 } else { y1 }
+        for x in 0..dw {
+            let x0 = x.to_u64() * sw.to_u64() / dw.to_u64()
+            let x1 = (x.to_u64() + 1) * sw.to_u64() / dw.to_u64()
+            let xb = if x1 <= x0 { x0 + 1 } else { x1 }
+            let r: u64 = 0
+            let g: u64 = 0
+            let b: u64 = 0
+            let a: u64 = 0
+            let n: u64 = 0
+            let yy = y0
+            while yy < yb && yy < sh.to_u64() {
+                let xx = x0
+                while xx < xb && xx < sw.to_u64() {
+                    let i = (yy * sw.to_u64() + xx) * 4
+                    r += src[i].to_u64()
+                    g += src[i + 1].to_u64()
+                    b += src[i + 2].to_u64()
+                    a += src[i + 3].to_u64()
+                    n += 1
+                    xx += 1
+                }
+                yy += 1
+            }
+            if n == 0 { n = 1 }
+            out.push((r / n).to_u8())
+            out.push((g / n).to_u8())
+            out.push((b / n).to_u8())
+            out.push((a / n).to_u8())
+        }
+    }
+    out
+}
+
+pub struct PreparedImage {
+    pub w: u32
+    pub h: u32
+    pub jpeg: bool
+    pub has_alpha: bool
+    pub encoded: Vec<u8>
+    pub rgba: Vec<u8>
+}
+
+/// Decode, optionally crop, and downscale to the target pixel box.
+/// JPEG is passed through when the source already fits and no crop is requested.
+pub fn prepare_image(move encoded: Vec<u8>, target_w: u32, target_h: u32, crop: (f64, f64, f64, f64), has_crop: bool, decode_pixels: bool) -> PreparedImage fails { Error } {
+    let jpeg = is_jpeg(encoded)
+    if !jpeg && !is_png(encoded) && !is_webp(encoded) { fail .Image }
+    if jpeg && !has_crop && !decode_pixels {
+        let (w, h, _) = jpeg_size(encoded)?
+        if (target_w == 0 || w <= target_w) && (target_h == 0 || h <= target_h) {
+            return PreparedImage { w, h, jpeg: true, has_alpha: false, encoded: encoded.clone(), rgba: [] }
+        }
+    }
+    let img = image.decode(encoded, image.Caps.default()) catch { _ => fail .Image }
+    let sx0 = if has_crop { crop.0.to_u32() } else { 0 }
+    let sy0 = if has_crop { crop.1.to_u32() } else { 0 }
+    let sx = if sx0 < img.w { sx0 } else { img.w - 1 }
+    let sy = if sy0 < img.h { sy0 } else { img.h - 1 }
+    let cw0 = if has_crop { crop.2.to_u32() } else { img.w }
+    let ch0 = if has_crop { crop.3.to_u32() } else { img.h }
+    let cw = if cw0 == 0 { 1 } else if sx + cw0 > img.w { img.w - sx } else { cw0 }
+    let ch = if ch0 == 0 { 1 } else if sy + ch0 > img.h { img.h - sy } else { ch0 }
+    let cropped = if has_crop { crop_rgba(img.pixels, img.w, img.h, sx, sy, cw, ch) } else { img.pixels }
+    let src_w = if has_crop { cw } else { img.w }
+    let src_h = if has_crop { ch } else { img.h }
+    let dw = if target_w > 0 && src_w > target_w { target_w } else { src_w }
+    let dh = if target_h > 0 && src_h > target_h { target_h } else { src_h }
+    let pixels = if dw == src_w && dh == src_h {
+        cropped
+    } else {
+        let src = image.Image { w: src_w, h: src_h, pixels: cropped }
+        let resized = image.resize(src, dw, dh) catch { _ => fail .Image }
+        resized.pixels
+    }
+    let has_alpha = false
+    let n = pixels.len()
+    let p: u64 = 3
+    while p < n {
+        if pixels[p] != 255 { has_alpha = true; break }
+        p += 4
+    }
+    if jpeg && !has_alpha && !decode_pixels {
+        let raw = image.Image { w: dw, h: dh, pixels: pixels.clone() } 
+        let jpg = image.jpeg_encode(raw, 82) catch { _ => fail .Image }
+        return PreparedImage { w: dw, h: dh, jpeg: true, has_alpha: false, encoded: jpg, rgba: if decode_pixels { pixels } else { [] } }
+    }
+    PreparedImage { w: dw, h: dh, jpeg: false, has_alpha, encoded: [], rgba: pixels }
+}
+
+pub fn ingest_prepared(mut store: ImageStore, move prep: PreparedImage) -> u64 {
+    let hash = if prep.encoded.len() > 0 { hash_bytes(prep.encoded) } else { hash_bytes(prep.rgba) }
+    if ImageStore.find(store, hash) is .Some(i) { return i }
+    let id = store.items.len()
+    store.items.push(ImageRes { hash, w: prep.w, h: prep.h, jpeg: prep.jpeg, has_alpha: prep.has_alpha })
+    store.encoded.push(prep.encoded)
+    store.rgba.push(prep.rgba)
+    store.hashes.push(hash)
+    id
+}
+
+pub fn jpeg_components(data: [u8]) -> u8 fails { Error } {
+    // Scan SOF0/SOF2 for component count.
+    let i: u64 = 2
+    while i + 9 < data.len() {
+        if data[i] != 0xFF { i += 1; continue }
+        let marker = data[i + 1]
+        if marker == 0xD8 || marker == 0xD9 || (marker >= 0xD0 && marker <= 0xD7) {
+            i += 2
+            continue
+        }
+        if i + 3 >= data.len() { break }
+        let seglen = ((data[i + 2].to_u64()) << 8) | data[i + 3].to_u64()
+        if marker == 0xC0 || marker == 0xC1 || marker == 0xC2 {
+            if i + 9 >= data.len() { fail .Image }
+            return data[i + 9]
+        }
+        if seglen < 2 { fail .Image }
+        i += 2 + seglen
+    }
+    3
+}
+
+pub fn jpeg_size(data: [u8]) -> (u32, u32, u8) fails { Error } {
+    let i: u64 = 2
+    while i + 9 < data.len() {
+        if data[i] != 0xFF { i += 1; continue }
+        let marker = data[i + 1]
+        if marker == 0xD8 || marker == 0xD9 || (marker >= 0xD0 && marker <= 0xD7) {
+            i += 2
+            continue
+        }
+        if i + 3 >= data.len() { break }
+        let seglen = ((data[i + 2].to_u64()) << 8) | data[i + 3].to_u64()
+        if marker == 0xC0 || marker == 0xC1 || marker == 0xC2 {
+            if i + 9 >= data.len() { fail .Image }
+            let h = ((data[i + 5].to_u32()) << 8) | data[i + 6].to_u32()
+            let w = ((data[i + 7].to_u32()) << 8) | data[i + 8].to_u32()
+            return (w, h, data[i + 9])
+        }
+        if seglen < 2 { fail .Image }
+        i += 2 + seglen
+    }
+    fail .Image
+}
+
+pub fn ingest_image(mut store: ImageStore, move encoded: Vec<u8>) -> u64 fails { Error } {
+    ingest_image_mode(mut store, move encoded, true)?
+}
+
+/// When `decode_pixels` is false, JPEG is stored for DCT passthrough and PNG is still decoded.
+pub fn ingest_image_mode(mut store: ImageStore, move encoded: Vec<u8>, decode_pixels: bool) -> u64 fails { Error } {
+    let hash = hash_bytes(encoded)
+    if ImageStore.find(store, hash) is .Some(i) { return i }
+    let jpeg = is_jpeg(encoded)
+    if !jpeg && !is_png(encoded) { fail .Image }
+    if jpeg && !decode_pixels {
+        let (w, h, _) = jpeg_size(encoded)?
+        let id = store.items.len()
+        store.items.push(ImageRes { hash, w, h, jpeg: true, has_alpha: false })
+        store.encoded.push(encoded)
+        store.rgba.push([])
+        store.hashes.push(hash)
+        return id
+    }
+    let img = image.decode(encoded, image.Caps.default()) catch { _ => fail .Image }
+    let has_alpha = false
+    if !jpeg {
+        let n = img.pixels.len()
+        let p: u64 = 3
+        while p < n {
+            if img.pixels[p] != 255 { has_alpha = true; break }
+            p += 4
+        }
+    }
+    let id = store.items.len()
+    store.items.push(ImageRes { hash, w: img.w, h: img.h, jpeg, has_alpha })
+    store.encoded.push(encoded)
+    store.rgba.push(img.pixels)
+    store.hashes.push(hash)
+    id
+}

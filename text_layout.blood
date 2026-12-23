@@ -1,0 +1,299 @@
+namespace engine
+
+priv fn load_face_blob(file: FontFile, base_dir: str, mem_only: bool) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    if file.blob.len() > 0 { return file.blob.clone() }
+    if file.data_b64.len() > 0 { return decode_base64(file.data_b64)? }
+    if mem_only || file.path.len() == 0 { fail .Font }
+    let full = if file.path.starts_with("/") || base_dir.len() == 0 { file.path.clone() } else { std.path.join(base_dir, file.path) }
+    std.sys.Fs.read(full) catch { std.sys.IoError { .. } => fail .Font }
+}
+
+pub fn load_faces(files: Vec<FontFile>, base_dir: str, mem_only: bool) -> Vec<Face> needs { std.sys.Fs } fails { Error } {
+    let faces: Vec<Face> = []
+    for file in files {
+        let blob = load_face_blob(file, base_dir, mem_only)?
+        let font = parse_ttf(move blob)?
+        faces.push(Face { name: file.name.clone(), font })
+    }
+    faces
+}
+
+pub fn load_faces_mem(files: Vec<FontFile>) -> Vec<Face> fails { Error } {
+    let faces: Vec<Face> = []
+    for file in files {
+        let blob = if file.blob.len() > 0 { file.blob.clone() } else if file.data_b64.len() > 0 { decode_base64(file.data_b64)? } else { fail .Font }
+        let font = parse_ttf(move blob)?
+        faces.push(Face { name: file.name.clone(), font })
+    }
+    faces
+}
+
+priv fn parse_chip_color(kind: str) -> Color {
+    if kind == "tag" { return Color { r: 254, g: 243, b: 199, a: 255 } }
+    if kind == "field" { return Color { r: 220, g: 252, b: 231, a: 255 } }
+    Color { r: 219, g: 234, b: 254, a: 255 }
+}
+
+priv fn plain_paragraphs(t: TextEl) -> Vec<Paragraph> {
+    if t.paragraphs.len() > 0 { return t.paragraphs.clone() }
+    let run = TextRun {
+        text: t.text.clone(),
+        bold: t.font is .HelveticaBold,
+        italic: false,
+        underline: false,
+        color: t.color,
+        size: t.font_size,
+        face: t.face.clone(),
+        font: t.font,
+        link: "",
+        mention_kind: "",
+        mention_id: "",
+        mention_data: "",
+    }
+    [Paragraph { align: t.align, line_height: t.line_height, list: .None, runs: [run] }]
+}
+
+priv fn run_width(faces: Vec<Face>, run: TextRun) -> f64 {
+    let pad = if run.mention_kind.len() > 0 { run.size * 0.7 } else { 0.0 }
+    if run.face.len() > 0 {
+        let found = face_named(faces, run.face)
+        if found is .Some(i) {
+            return shape_width(shape_text(faces[i].font, run.text, run.size)) + pad
+        }
+    }
+    let font = if run.bold && run.font is .Helvetica { FontId.HelveticaBold } else { run.font }
+    measure_text(font, run.size, run.text) + pad
+}
+
+priv fn marker_for(list: ListKind, index: u64) -> str {
+    if list is .Bullet { return "• " }
+    if list is .Number {
+        let s = ""
+        std.text.push_u64(mut s, index + 1)
+        s.push(". ")
+        return s
+    }
+    ""
+}
+
+priv fn emit_builtin_line(mut dl: DisplayList, text: str, font: FontId, size: f64, color: Color, x: f64, baseline_top: f64, m: Matrix, page_h: f64, opacity: f64, underline: bool, italic: bool) {
+    let width = measure_text(font, size, text)
+    let (px, py) = Matrix.apply(m, x, baseline_top)
+    let op = Op.blank(.Text)
+    dl.ops.push(Op {
+        x: px,
+        y: pdf_y_point(page_h, py),
+        w: width,
+        h: size,
+        color,
+        font,
+        font_size: size,
+        text: encode_winansi(text),
+        opacity,
+        m2: if italic { 0.25 } else { 0.0 },
+        ..op
+    })
+    if underline {
+        let (ux, uy) = Matrix.apply(m, x, baseline_top + size * 0.12)
+        let line = Op.blank(.Line)
+        dl.ops.push(Op { x: ux, y: pdf_y_point(page_h, uy), x2: ux + width, y2: pdf_y_point(page_h, uy), stroke_width: std.f64.max(0.6, size / 14.0), color, ..line })
+    }
+}
+
+priv fn emit_custom_line(mut dl: DisplayList, faces: Vec<Face>, face_i: u64, text: str, size: f64, color: Color, x: f64, baseline_top: f64, m: Matrix, page_h: f64, opacity: f64, underline: bool, italic: bool) {
+    let shaped = shape_text(faces[face_i].font, text, size)
+    let glyphs: Vec<u32> = []
+    let clusters: Vec<u32> = []
+    let width = shape_width(shaped.clone())
+    for g in shaped {
+        glyphs.push(g.gid)
+        clusters.push(g.cluster)
+    }
+    let (px, py) = Matrix.apply(m, x, baseline_top)
+    let op = Op.blank(.Glyph)
+    let skew = if italic { 0.2 } else { 0.0 }
+    dl.ops.push(Op {
+        x: px,
+        y: pdf_y_point(page_h, py),
+        w: width,
+        h: size,
+        color,
+        font_size: size,
+        face: face_i + 1,
+        glyphs,
+        clusters,
+        opacity,
+        m0: 1.0,
+        m1: 0.0,
+        m2: skew,
+        m3: 1.0,
+        text: bytes_of(text),
+        ..op
+    })
+    if underline {
+        let (ux, uy) = Matrix.apply(m, x, baseline_top + size * 0.12)
+        let line = Op.blank(.Line)
+        dl.ops.push(Op { x: ux, y: pdf_y_point(page_h, uy), x2: ux + width, y2: pdf_y_point(page_h, uy), stroke_width: std.f64.max(0.6, size / 14.0), color, ..line })
+    }
+}
+
+priv fn push_link(mut dl: DisplayList, uri: str, x: f64, y: f64, w: f64, h: f64, page_h: f64, m: Matrix) {
+    if uri.len() == 0 { return }
+    let (px, py) = Matrix.apply(m, x, y)
+    dl.links.push(LinkAnnot { page: dl.pages.len(), x: px, y: pdf_y_point(page_h, py + h), w, h, uri: uri.clone() })
+}
+
+/// Lay out plain custom-font text or rich paragraphs. Builtin plain text stays on the AFM path.
+pub fn emit_text_rich(mut dl: DisplayList, t: TextEl, faces: Vec<Face>, m: Matrix, page_h: f64, opacity: f64) {
+    let paras = plain_paragraphs(t)
+    let cursor_y = t.y
+    let numbered: u64 = 0
+    for para in paras {
+        let indent = if para.list is .None { 0.0 } else { t.font_size * 1.2 }
+        let marker = marker_for(para.list, numbered)
+        if para.list is .Number { numbered += 1 }
+        else if para.list is .None { numbered = 0 }
+        if marker.len() > 0 {
+            let face = if para.runs.len() > 0 { para.runs[0].face.clone() } else { t.face.clone() }
+            let size = if para.runs.len() > 0 { para.runs[0].size } else { t.font_size }
+            let found = face_named(faces, face)
+            if found is .Some(i) {
+                let ascent = units_to_pt(faces[i].font, faces[i].font.ascent.to_f64(), size)
+                emit_custom_line(mut dl, faces.clone(), i, marker, size, t.color, t.x, cursor_y + ascent, m, page_h, opacity, false, false)
+            } else {
+                emit_builtin_line(mut dl, marker, t.font, size, t.color, t.x, cursor_y + size * 0.8, m, page_h, opacity, false, false)
+            }
+        }
+        let line_runs: Vec<TextRun> = []
+        let line_w = 0.0
+        let max_w = if t.auto_grow || !t.wrap || t.max_width <= 0.0 { 100000.0 } else { t.max_width - indent }
+        let flush = false
+        for run in para.runs {
+            let pieces = split_run(run)
+            for piece in pieces {
+                let w = run_width(faces.clone(), piece.clone())
+                if line_w + w > max_w && line_runs.len() > 0 {
+                    cursor_y = emit_rich_line(mut dl, faces.clone(), line_runs, para.align, t.x + indent, cursor_y, t.max_width, m, page_h, opacity, para.line_height)
+                    line_runs = []
+                    line_w = 0.0
+                }
+                line_w += w
+                line_runs.push(piece.clone())
+            }
+        }
+        if line_runs.len() > 0 || para.runs.len() == 0 {
+            cursor_y = emit_rich_line(mut dl, faces.clone(), line_runs, para.align, t.x + indent, cursor_y, t.max_width, m, page_h, opacity, para.line_height)
+        }
+        let _ = flush
+    }
+}
+
+priv fn split_run(run: TextRun) -> Vec<TextRun> {
+    let out: Vec<TextRun> = []
+    let start: u64 = 0
+    let at: u64 = 0
+    while at < run.text.len() {
+        let d = std.text.decode_char(run.text, at)
+        let next = at + d.len
+        if run.mention_kind.len() > 0 {
+            out.push(run.clone())
+            return out
+        }
+        let br = d.c == 32 || d.c == 10
+        if br {
+            if at > start { out.push(slice_run(run.clone(), start, at)) }
+            if d.c == 10 {
+                out.push(slice_run(run.clone(), at, next))
+            } else {
+                out.push(slice_run(run.clone(), at, next))
+            }
+            start = next
+        }
+        at = next
+    }
+    if start < run.text.len() { out.push(slice_run(run, start, run.text.len())) }
+    if out.len() == 0 { out.push(run.clone()) }
+    out
+}
+
+priv fn slice_run(run: TextRun, from: u64, to: u64) -> TextRun {
+    let v: view str = run.text[from..to]
+    TextRun { text: v.to_owned(), bold: run.bold, italic: run.italic, underline: run.underline, color: run.color, size: run.size, face: run.face.clone(), font: run.font, link: run.link.clone(), mention_kind: run.mention_kind.clone(), mention_id: run.mention_id.clone(), mention_data: run.mention_data.clone() }
+}
+
+priv fn emit_rich_line(mut dl: DisplayList, faces: Vec<Face>, runs: Vec<TextRun>, align: Align, x: f64, y: f64, max_width: f64, m: Matrix, page_h: f64, opacity: f64, line_height: f64) -> f64 {
+    let width = 0.0
+    let size = 12.0
+    for run in runs {
+        width += run_width(faces.clone(), run.clone())
+        if run.size > size { size = run.size }
+    }
+    let dx = 0.0
+    if max_width > 0.0 {
+        if align is .Center { dx = (max_width - width) / 2.0 }
+        else if align is .Right { dx = max_width - width }
+    }
+    let cursor = x + dx
+    for run in runs {
+        if run.text == "\n" { continue }
+        let mention = run.mention_kind.len() > 0
+        let pad = if mention { run.size * 0.35 } else { 0.0 }
+        let found = face_named(faces.clone(), run.face)
+        let ascent = if found is .Some(i) { units_to_pt(faces[i].font, faces[i].font.ascent.to_f64(), run.size) } else { run.size * 0.8 }
+        let font = if run.bold && run.font is .Helvetica { FontId.HelveticaBold } else { run.font }
+        let rw = run_width(faces.clone(), run.clone())
+        if mention {
+            let (cx, cy) = Matrix.apply(m, cursor, y)
+            let chip = Op.blank(.FillRoundRect)
+            let chip_h = std.f64.max(line_height, run.size * 1.15)
+            dl.ops.push(Op {
+                x: cx,
+                y: pdf_y_point(page_h, cy + chip_h),
+                w: rw,
+                h: chip_h,
+                radius: chip_h / 2.0,
+                color: parse_chip_color(run.mention_kind),
+                opacity,
+                ..chip
+            })
+        }
+        if found is .Some(i) {
+            emit_custom_line(mut dl, faces.clone(), i, run.text, run.size, run.color, cursor + pad, y + ascent, m, page_h, opacity, run.underline, run.italic)
+        } else {
+            emit_builtin_line(mut dl, run.text, font, run.size, run.color, cursor + pad, y + ascent, m, page_h, opacity, run.underline, run.italic)
+        }
+        push_link(mut dl, run.link, cursor, y, rw, line_height, page_h, m)
+        cursor += rw
+    }
+    y + line_height
+}
+
+/// Expand glyph runs into filled outlines so the canvas backend uses the engine positions.
+pub fn flatten_glyphs(dl: DisplayList) -> DisplayList {
+    let out = DisplayList.new()
+    out.pages = dl.pages.clone()
+    out.images = dl.images.clone()
+    out.grads = dl.grads.clone()
+    out.faces = dl.faces.clone()
+    out.links = dl.links.clone()
+    out.cache = dl.cache.clone()
+    out.source_json = dl.source_json.clone()
+    for op in dl.ops {
+        if op.kind is .Glyph && op.face > 0 && op.face <= out.faces.len() {
+            let font = out.faces[op.face - 1].font
+            let shaped = shape_text(font, std.text.from_utf8_lossy(op.text), op.font_size)
+            let cursor = op.x
+            for g in shaped {
+                let path = glyph_path(font, g.gid, cursor + g.x_off, op.y + g.y_off, op.font_size)
+                if path.len() > 0 {
+                    let fill = Op.blank(.FillPath)
+                    out.ops.push(Op { path, color: op.color, opacity: op.opacity, rule: .Nonzero, ..fill })
+                }
+                cursor += g.advance
+            }
+        } else {
+            out.ops.push(op.clone())
+        }
+    }
+    out
+}
