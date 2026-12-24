@@ -38,6 +38,12 @@ const words = (text = "") => text.match(/[\w$]+/g) ?? [];
 const soon: string[] =
   words(`name meta hidden start end space_before space_after level checked quote
   fill stroke stroke_width radius padding shrink let`);
+/** What an element has in a stack. The engine has these keys in a list of their own. */
+const flow = words(
+  /const IN_STACK: str = "(.+)"/.exec(
+    readFileSync(resolve(root, "engine/stack.blood"), "utf8"),
+  )![1],
+);
 const soonParts = ["repeat_pages", "if_pages"];
 const add = (parts: Parts, names: string[], keys: string[]) => {
   for (const name of names) for (const key of keys) (parts[name] ??= new Set()).add(key);
@@ -120,7 +126,9 @@ describe("the format, version 1", () => {
     const engine = keysOfEngine(kind === "template");
     for (const [part, all] of Object.entries(keysOfSchema(kind === "template"))) {
       if (!engine[part] && soonParts.includes(part)) continue;
-      const keys = [...all].filter((key) => engine[part]?.has(key) || !soon.includes(key));
+      const keys = [...all].filter(
+        (key) => engine[part]?.has(key) || ![...soon, ...flow].includes(key),
+      );
       expect(keys.sort(), part).toEqual([...(engine[part] ?? [])].sort());
     }
   });
@@ -163,6 +171,18 @@ describe("the format, version 1", () => {
     const text = { type: "text", x: 0, y: 0, markdown: "Dear {{name}}, **welcome**" };
     expect(checkShape(template(text)).problems).toEqual([]);
     expect(checkShape(document(text)).ok).toBe(false);
+  });
+
+  it("accepts a stack only in a template, and its elements need no place", () => {
+    const row = { type: "row", align: "middle", elements: [{ type: "image", src: "a.png" }] };
+    const list = { type: "repeat", each: "days", elements: [{ type: "text", text: "{{item}}" }] };
+    const title = { type: "text", text: "Hi", with_next: true };
+    const file = template({ type: "stack", gap: 9, elements: [title, list, row] });
+    expect(checkShape(file).problems).toEqual([]);
+    expect(jsonSchema.safeParse(file).error).toBeUndefined();
+    expect(checkShape(template(title)).ok).toBe(false);
+    expect(checkShape(template({ type: "stack", elements: [{ type: "text" }] })).ok).toBe(false);
+    expect(checkShape(document({ type: "stack", elements: [] })).ok).toBe(false);
   });
 
   it("accepts pages from a list only in a template, also in each other", () => {

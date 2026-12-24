@@ -46,3 +46,46 @@ pub fn inr(value: i64) -> str fails { ExprError } {
     out.push(std.text.show(fraction))
     out
 }
+
+const ONES: str = "Zero One Two Three Four Five Six Seven Eight Nine Ten Eleven Twelve Thirteen Fourteen Fifteen Sixteen Seventeen Eighteen Nineteen"
+const TENS: str = "Zero Ten Twenty Thirty Forty Fifty Sixty Seventy Eighty Ninety"
+/// A whole number from 1 on in Indian words: lakh and crore.
+fn words(n: i64) -> str {
+    let out: Vec<str> = []
+    let left = n
+    if left >= 10000000 { out.push("${words(left / 10000000)} Crore"); left %= 10000000 }
+    if left >= 100000 { out.push("${words(left / 100000)} Lakh"); left %= 100000 }
+    if left >= 1000 { out.push("${words(left / 1000)} Thousand"); left %= 1000 }
+    if left >= 100 { out.push("${words(left / 100)} Hundred"); left %= 100 }
+    if left >= 20 { out.push(TENS.split(" ")[(left / 10).to_u64()].clone()); left %= 10 }
+    if left > 0 || n == 0 { out.push(ONES.split(" ")[left.to_u64()].clone()) }
+    let text = ""
+    for i in 0..out.len() { if i > 0 { text.push(" ") }; text.push(out[i]) }
+    text
+}
+/// An amount as Indian bills and cheques spell it, rounded to paise as `inr` does.
+pub fn inr_words(value: i64) -> str fails { ExprError } {
+    let n = round(value, 2)? / 10000
+    let magnitude = if n < 0 { -n } else { n }
+    let out = if n < 0 { "Minus Rupees " } else { "Rupees " }
+    out.push(words(magnitude / 100))
+    if magnitude % 100 > 0 { out.push(" and ${words(magnitude % 100)} Paise") }
+    out.push(" Only")
+    out
+}
+
+/// A text as a part of a web address: every byte that is not a letter, a digit or one of `-_.~` becomes `%` and two signs.
+pub fn url_part(text: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let plain = "-.0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz~"
+    let out = ""
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        // Only a byte of a plain sign is a letter by itself, so this cuts no letter in two.
+        if b < 128 && plain.contains(text[i..i + 1]) { out.push(text[i..i + 1]); continue }
+        let hi = (b / 16).to_u64()
+        let lo = (b % 16).to_u64()
+        out.push("%"); out.push(hex[hi..hi + 1]); out.push(hex[lo..lo + 1])
+    }
+    out
+}

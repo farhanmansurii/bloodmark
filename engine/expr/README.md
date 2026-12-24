@@ -68,7 +68,7 @@ Functions:
 - `round(x[, decimals])`: half away from zero; default 2, allowed 0–6. `floor`, `ceil`, and `abs` take one number.
 - `if(condition, yes, no)` evaluates only the chosen branch. `concat(...)` joins display values. `len` counts Unicode scalar values in a string or elements in an array. `upper` and `lower` use Blood's Unicode text operations.
 - `chunk(list, n)` cuts a list into lists of `n` items; the last one has what is left. `join(list, separator[, last separator])` makes one text of the display values. A null or empty item is left out with its separator. An object or a list as an item fails.
-- `inr(x)` returns Indian grouping and exactly two decimals, with the sign before `₹`. `number(x[, decimals])` uses Western grouping and defaults to two decimals. `percent(x[, decimals])` multiplies by 100 and appends `%`; decimals default to zero. Both accept 0–6 decimal places and use half-away-from-zero rounding.
+- `inr(x)` returns Indian grouping and exactly two decimals, with the sign before `₹`. `inr_words(x)` spells the same amount in lakh and crore. `url(x)` percent-encodes a text for a link. `number(x[, decimals])` uses Western grouping and defaults to two decimals. `percent(x[, decimals])` multiplies by 100 and appends `%`; decimals default to zero. Both accept 0–6 decimal places and use half-away-from-zero rounding.
 
 ## Tables
 

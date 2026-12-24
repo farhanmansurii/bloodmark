@@ -34,3 +34,9 @@ test "a font without bold letters prints them thicker, and only them" {
     assert box_in(page_of(words.replace("scale\":2", "scale\":1").replace("\"x\"", "\"id\":\"t\",\"x\"")), "t").2 == 54.0
     assert !std.text.from_utf8_lossy(pdf_of(page_of(words.replace("Courier", "Helvetica")))).contains(" Tr")
 }
+
+test "the dashes of a line end with the line" {
+    let pdf = std.text.from_utf8_lossy(pdf_of(page_of(r##"{"type":"line","x1":0,"y1":9,"x2":90,"y2":9,"dash":[4,4]},{"type":"text","x":9,"y":40,"text":"thick","font":"Courier","bold":true}"##)))
+    let after = pdf.split("] 0 d\n")
+    assert after.len() == 2 && after[1].split("(thick) Tj")[0].contains("S\nQ\n")
+}

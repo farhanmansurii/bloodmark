@@ -312,6 +312,11 @@ function sheets(kind: "template" | "document") {
     fill: paint.describe("The ground behind it."),
   };
 
+  const padding = value(z.union([z.number(), z.array(number).length(4)]))
+    .optional()
+    .describe("Inside that box: one number, or [top, right, bottom, left].");
+  const sources = ["src", "asset", "path", "data", "base64"];
+  const contents = ["text", "paragraphs", "string", ...(isTemplate ? ["markdown"] : [])];
   const printed = [
     needs(
       z.strictObject({
@@ -372,7 +377,7 @@ function sheets(kind: "template" | "document") {
           .describe("The part to use, in pixels of the picture."),
       }),
       ...sides,
-      ["src", "asset", "path", "data", "base64"],
+      sources,
     ),
     needs(
       z.strictObject({
@@ -407,11 +412,9 @@ function sheets(kind: "template" | "document") {
         stroke: paint.describe("The line around that box."),
         stroke_width: points,
         radius: points.describe("Of the corners of that box."),
-        padding: value(z.union([z.number(), z.array(number).length(4)]))
-          .optional()
-          .describe("Inside that box: one number, or [top, right, bottom, left]."),
+        padding,
       }),
-      ["text", "paragraphs", "string", ...(isTemplate ? ["markdown"] : [])],
+      contents,
     ),
     z.strictObject({
       type: z.literal("qr"),
@@ -541,10 +544,60 @@ function sheets(kind: "template" | "document") {
       .describe("Such as `order.note ?? false`."),
     elements,
   });
+  const stack = {
+    id: text,
+    style: text.describe("A name in `styles`. Keys written here win."),
+    x: points.describe("Default: the left margin of the page."),
+    y: points.describe("Default: the top margin of the page."),
+    w: points.describe("Default: all the room between the margins."),
+    gap: points.describe("Points between two elements."),
+    fill: paint.describe("A box behind all of it."),
+    stroke: paint.describe("The line around that box."),
+    stroke_width: points,
+    radius: points.describe("Of the corners of that box."),
+    padding,
+    elements: z.array(
+      named(
+        "InStack",
+        z.lazy(() => inStack),
+      ),
+    ),
+  };
+  const stacks = [
+    z.strictObject({ type: z.literal("stack"), ...stack, align }),
+    z.strictObject({ type: z.literal("row"), ...stack, align: oneOf("top", "middle", "bottom") }),
+  ] as const;
   const element = z.discriminatedUnion(
     "type",
-    isTemplate ? [...printed, graph, repeat, when] : [...printed, graph],
+    isTemplate ? [...printed, graph, ...stacks, repeat, when] : [...printed, graph],
   ) as z.ZodType<Element>;
+
+  /** The same element in a stack or a row, which give it a place and a width. */
+  const placed = (schema: z.ZodObject) => {
+    const shape: Record<string, z.ZodType> = {
+      ...(schema.shape as Record<string, z.ZodType>),
+      new_page: flag.describe("`true` starts a new page with it."),
+      with_next: flag.describe("`true` keeps it on the page of the element after it."),
+      keep: flag.describe("`true` does not divide it between two pages."),
+    };
+    for (const key of ["x", "y", "w", "x2", "y2", "cx", "cy"])
+      if (shape[key]) shape[key] = shape[key].optional();
+    // A new object has lost the rules of `needs`. The ones that are not about its place come back.
+    const has = (key: string) => key in shape;
+    const rules = [
+      ...(has("corner_radius") ? [["h", "height"]] : []),
+      ...(has("src") ? [sources] : []),
+      ...(has("markdown") ? [contents] : []),
+    ];
+    return needs(z.strictObject(shape), ...rules);
+  };
+  const inStack: z.ZodType = z.lazy(() =>
+    z.discriminatedUnion("type", [
+      ...([...printed, graph, ...stacks] as unknown as z.ZodObject[]).map(placed),
+      repeat.extend({ elements: stack.elements }),
+      when.extend({ elements: stack.elements }),
+    ] as unknown as Parameters<typeof z.discriminatedUnion>[1]),
+  );
 
   const side = value(z.number().min(36).max(5000));
   const page = z.strictObject({

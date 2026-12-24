@@ -84,7 +84,8 @@ const isInside = (issue: Issue): boolean =>
   choicesOf(issue).flat().some(isInside);
 
 /** The types that only a template has, because filling takes them out. */
-const isFilled = (type: unknown): boolean => type === "repeat" || type === "if";
+const isFilled = (type: unknown): boolean =>
+  ["repeat", "if", "stack", "row"].includes(type as string);
 
 function read(issue: Issue, parent: Path, input: unknown): Problem[] {
   const path = [...parent, ...issue.path];

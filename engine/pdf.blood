@@ -422,7 +422,8 @@ priv fn emit_op(mut out: std.bytes.Bytes, op: Op, faces: Vec<Face>) {
             if scoped { out.push_str("Q\n") }
         },
         .StrokePath => {
-            let scoped = op.cover() < 0.999
+            // Dashes and line ends stay on in a PDF, and a bold word or a plain line after them would take them over.
+            let scoped = op.cover() < 0.999 || op.dash.len() > 0 || !(op.cap is .Butt) || !(op.join is .Miter)
             if scoped { out.push_str("q\n") }
             emit_gs(mut out, op.cover())
             push_color_stroke(mut out, op.color)

@@ -1,7 +1,7 @@
 namespace expr
 
 /// Every function, for the message about one that does not exist.
-pub const FUNCTIONS: str = "sum avg min max count round floor ceil abs if concat len upper lower inr number percent chunk join"
+pub const FUNCTIONS: str = "sum avg min max count round floor ceil abs if concat len upper lower inr inr_words number percent chunk join url"
 fn arity(name: str, args: Vec<Value>, min: u64, max: u64, pos: u64) fails { ExprError } {
     if args.len() < min || args.len() > max { let need = if min != max { "$min or $max values" } else if min == 1 { "1 value" } else { "$min values" }; fail ExprError { message: "$name( ) needs $need, but got ${args.len()}", position: pos } }
 }
@@ -108,6 +108,8 @@ fn call(name: str, args: Vec<Value>, pos: u64, mut budget: u64) -> Value fails {
         return Value.Number(n.to_i64() * SCALE)
     }
     if name == "inr" { return Value.String(try { inr(num(args[0], pos)?)? } catch { ExprError { message, position: _ } => { fail ExprError { message: message.clone(), position: pos } } }) }
+    if name == "inr_words" { return Value.String(try { inr_words(num(args[0], pos)?)? } catch { ExprError { message, position: _ } => { fail ExprError { message: message.clone(), position: pos } } }) }
+    if name == "url" { let text = args[0].display(); charge(mut budget, text.len() * 3, pos)?; return Value.String(url_part(text)) }
     if name == "floor" || name == "ceil" || name == "abs" {
         let n = num(args[0], pos)?
         if name == "abs" {
