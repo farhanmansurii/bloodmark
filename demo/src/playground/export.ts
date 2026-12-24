@@ -89,7 +89,7 @@ export function editByHand() {
     sessionStorage.setItem("bloodmark:handoff", JSON.stringify(work));
   } catch {
     // Photos can be too large for this storage. They are also in the cache `bloodmark-files`.
-    sessionStorage.setItem("bloodmark:handoff", JSON.stringify({ ...work, files: {} }));
+    sessionStorage.setItem("bloodmark:handoff", JSON.stringify({ ...work, files: undefined }));
   }
   location.assign("editor.html");
 }

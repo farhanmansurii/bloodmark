@@ -1,6 +1,6 @@
 namespace bloodmark
 
-priv const USAGE: str = "usage:\n  bloodmark check  <template.json> [--data data.json] [--json] [--strict]\n  bloodmark render <template.json> [--data data.json] -o out.pdf [--embed-source] [--json] [--strict]\n  bloodmark fill   <template.json> --data data.json [-o document.json]\n  bloodmark pdf2json <file.pdf>\ndeveloper:\n  bloodmark compile <template.json> [--data data.json] -o document.bin\n  bloodmark bench <template.json> [--data data.json] [--iters N]"
+priv const USAGE: str = "usage:\n  bloodmark check  <template.json> [--data data.json] [--json] [--strict]\n  bloodmark render <template.json> [--data data.json] -o out.pdf [--embed-source] [--json] [--strict]\n  bloodmark fill   <template.json> --data data.json [-o document.json]\n  bloodmark pdf2json <file.pdf>\n  bloodmark import <file.pdf> -o document.json\n  bloodmark pages <file.pdf> [more.pdf ...] [--pick 3,1-2] -o out.pdf\ndeveloper:\n  bloodmark compile <template.json> [--data data.json] -o document.bin\n  bloodmark bench <template.json> [--data data.json] [--iters N]"
 
 /// Ends the command with an exit code: 1 for a problem in the files, 2 for a wrong command. The reason is already printed.
 @derive(Copy)
@@ -137,6 +137,70 @@ priv fn cmd_pdf2json(a: Args) needs { std.sys.Fs, std.sys.Stdio } fails { Exit }
     print("${std.text.from_utf8_lossy(json)}\n")?
 }
 
+/// Prints why a PDF cannot be used.
+priv fn bad_pdf(file: str, t: PdfTrouble) needs { std.sys.Stdio } fails { Exit } {
+    let (message, hint) = t.words()
+    std.sys.Stdio.eprintln("$file: $message $hint")
+    fail Exit { code: 1 }
+}
+
+/// Makes a document out of any PDF. What it had to leave out goes to the error output.
+priv fn cmd_import(a: Args) needs { std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    if a.out.is_empty() { std.sys.Stdio.eprintln("Write where the document goes: -o document.json"); fail Exit { code: 2 } }
+    let _ = open_pdf(a.text) catch { t => { bad_pdf(a.file, t)?; return } }
+    let answer = load_json_tree(import_pdf(a.text)) catch { _ => fail Exit { code: 1 } }
+    for note in j_items(answer, "notes") ?? [] { std.sys.Stdio.eprintln("${a.file}: ${j_text(note, "message")}") }
+    let .Some(document) = j_view(answer, "document") else { fail Exit { code: 1 } }
+    write_output(a.out, dump_json(document))?
+}
+
+/// Reads "3,1-2" as pages, where 1 is the first of `count`.
+pub fn read_picks(text: str, count: u64) -> Option<Vec<u64>> {
+    let out: Vec<u64> = []
+    for part in text.split(",") {
+        let ends = part.trim().split("-")
+        if ends.len() > 2 { return .None }
+        // 0 is no page, so it also stands for what is not a number.
+        let from = std.num.parse_u64(ends[0]) ?? 0
+        let to = std.num.parse_u64(ends[ends.len() - 1]) ?? 0
+        if from == 0 || to < from || to > count { return .None }
+        for page in from..to + 1 { out.push(page - 1) }
+    }
+    .Some(out)
+}
+
+/// Puts PDFs behind each other. `--pick` takes some of all those pages, in its order.
+priv fn cmd_pages(words: [str]) needs { std.sys.Fs, std.sys.Stdio } fails { Exit } {
+    let (out, pick) = ("", "")
+    let files: Vec<PdfFile> = []
+    let every: Vec<Pick> = []
+    let i: u64 = 0
+    while i < words.len() {
+        let word = words[i].clone()
+        i += 1
+        if word == "-o" || word == "--pick" {
+            if i == words.len() { std.sys.Stdio.eprintln("Write a value after $word."); fail Exit { code: 2 } }
+            if word == "-o" { out = words[i].clone() } else { pick = words[i].clone() }
+            i += 1
+            continue
+        }
+        if word.starts_with("-") { std.sys.Stdio.eprintln("\"$word\" is not expected here.\n$USAGE"); fail Exit { code: 2 } }
+        let bytes = read_input(word)?
+        let f = open_pdf(bytes) catch { t => { bad_pdf(word, t)?; return } }
+        for page in 0..f.pages.len() { every.push(Pick { file: files.len(), page, turn: 0, over: [] }) }
+        files.push(f)
+    }
+    if files.is_empty() || out.is_empty() { std.sys.Stdio.eprintln(USAGE); fail Exit { code: 2 } }
+    let picks = every.clone()
+    if !pick.is_empty() {
+        let .Some(list) = read_picks(pick, every.len()) else { std.sys.Stdio.eprintln("\"$pick\" does not name pages from 1 to ${every.len()}. Write it like 3,1-2."); fail Exit { code: 2 } }
+        picks = list.map({ k => every[k].clone() })
+    }
+    let pdf = make_pages(files, picks) catch { t => { bad_pdf(out, t)?; return } }
+    write_output(out, pdf)?
+    print("wrote $out  pages=${picks.len()}\n")?
+}
+
 priv fn cmd_compile(a: Args) needs { std.sys.Fs, std.sys.Stdio } fails { Exit } {
     if a.out.is_empty() { std.sys.Stdio.eprintln("Write where the result goes: -o document.bin"); fail Exit { code: 2 } }
     let p = prepare_input(a)?
@@ -174,16 +238,18 @@ priv fn cmd_bench(a: Args) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fa
 priv fn run(words: [str]) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Exit } {
     let command = if words.is_empty() { "" } else { words[0] }
     if command == "-h" || command == "--help" || command == "help" { return print("$USAGE\n")? }
-    if !has_word("check render fill pdf2json compile bench", command) {
+    if !has_word("check render fill pdf2json import pages compile bench", command) {
         std.sys.Stdio.eprintln(if command.is_empty() { USAGE } else { "There is no command \"$command\".\n$USAGE" })
         fail Exit { code: 2 }
     }
+    if command == "pages" { return cmd_pages(words[1..])? }
     let a = read_args(words[1..])?
     match command {
         "check" => cmd_check(a)?,
         "render" => cmd_render(a)?,
         "fill" => cmd_fill(a)?,
         "pdf2json" => cmd_pdf2json(a)?,
+        "import" => cmd_import(a)?,
         "compile" => cmd_compile(a)?,
         _ => cmd_bench(a)?,
     }

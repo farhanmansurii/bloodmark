@@ -29,6 +29,12 @@ Exit codes: 0 done, 1 a problem in your files, 2 wrong use of the command. `--st
   "message": "\"boat\" has no \"skiper\".", "hint": "Did you mean \"skipper\"? \"boat\" has: name, skipper." }
 ```
 
+## From a PDF that exists
+
+To copy the look of a PDF, do not draw it again. With the MCP server `bloodmark mcp`, call `template_from_pdf`: it writes a template and its data. Look at the names, call it again with your own `blanks` when they are poor, then change the data and call `render`. Without MCP, `bloodmark import old.pdf -o old.document.json` gives the page as a document. Replace the words that change with placeholders and set `"kind": "template"`.
+
+The fonts of such a PDF often hold only the letters that it printed. `check` names each letter that is missing. Use a built-in font for that text.
+
 ## A complete example
 
 `trip.template.json`

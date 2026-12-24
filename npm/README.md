@@ -43,6 +43,49 @@ npx bloodmark render invoice.json --data data.json -o invoice.pdf
 
 `check` lists every problem and makes no PDF. Images and fonts are read from the folder of the template. The exit code is 0 when all is well, 1 for a problem in your files, and 2 for a wrong command. `--json` prints the report for a program, and `--strict` also stops on warnings.
 
+## A PDF that you already have
+
+Drop a PDF on [the tools page](https://bloodmark-pdf.vercel.app/tools.html). Your browser does the work, so the file is not uploaded. There are no ads, no account and no watermark.
+
+- **Make it a template.** Your old invoice becomes a form. Type new values and save a new PDF with the same look, or take the template with you.
+- **Split and join** PDFs, and **reorder, turn or remove** pages. The pages are copied as they are, so nothing gets blurred.
+- **Sign** with your mouse or finger.
+
+To run the same page on your own computer, also without internet:
+
+```sh
+npx bloodmark tools
+```
+
+Or without a window:
+
+```sh
+npx bloodmark pages  report.pdf --pick 3,1-2 -o short.pdf   # page 3, then 1 and 2
+npx bloodmark pages  one.pdf two.pdf -o both.pdf            # join
+npx bloodmark import invoice.pdf -o invoice.document.json   # its texts, shapes, pictures and fonts as JSON
+```
+
+**With your ChatGPT plan.** Bloodmark finds most blanks by itself. ChatGPT can find more and give them better names. OpenAI allows this only for a program on your own computer, so it works after `npx bloodmark tools` and not on the website. It sends the words of the PDF to OpenAI, never the file, and only when you press the button.
+
+A new PDF looks very close to the old one, not always the same to the last pixel. These parts are left out, and the page tells you when that happens: emoji fonts, soft shadows, some old kinds of pictures, and PDFs with a password. A scan is one picture, so it has no words to change. The fonts come out of your PDF and still belong to their makers. The signature is a drawing of your name, not a digital certificate.
+
+## With an AI agent
+
+`npx bloodmark mcp` gives an agent the tools to check and print a template, to copy pages, and to make a template from a reference PDF.
+
+```sh
+claude mcp add bloodmark -- npx -y bloodmark mcp   # Claude Code
+codex mcp add bloodmark -- npx -y bloodmark mcp    # Codex
+```
+
+Other programs, such as Cursor, take the same command as JSON:
+
+```json
+{ "mcpServers": { "bloodmark": { "command": "npx", "args": ["-y", "bloodmark", "mcp"] } } }
+```
+
+Then ask: "Make an invoice for Zoë Berg that looks like `old-invoice.pdf`." The agent turns the old PDF into a template, changes the data, checks it and prints the new one. This is for agents that run on your computer. A chat on a website cannot reach it.
+
 ## In Node
 
 ```js

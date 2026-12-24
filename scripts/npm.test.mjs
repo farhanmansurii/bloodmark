@@ -42,3 +42,35 @@ test("loads its engine in Node without a source", async () => {
   const engine = await loadEngine();
   assert.equal(engine.check({ version: 1, kind: "template", pages: [{ size: "A4", elements: [] }] }).ok, true);
 });
+
+/** A PDF of somebody else: nobody told Bloodmark what is in it. */
+test("splits and joins PDFs, and says which page is wrong", () => {
+  run("render", example("invoice.json"), "-o", "one.pdf");
+  run("render", example("parts.template.json"), "--data", example("parts.data.json"), "-o", "many.pdf");
+  assert.equal(run("pages", "many.pdf", "one.pdf", "--pick", "4,1-2", "-o", "new.pdf").stdout, "wrote new.pdf  pages=3\n");
+  assert.match(run("pages", "one.pdf", "--pick", "2", "-o", "x.pdf").stderr, /does not name pages from 1 to 1/);
+  assert.equal(run("import", "one.pdf", "-o", "one.json").status, 0);
+  assert.equal(run("check", "one.json", "--strict").status, 0);
+  assert.match(run("import", "data.json", "-o", "x.json").stderr, /data\.json: This file is not a PDF/);
+  assert.match(run("guide").stdout, /^# Bloodmark/);
+});
+
+test("an AI agent makes a new PDF from an old one", () => {
+  const file = (name) => join(folder, name), send = (id, method, params) => JSON.stringify({ jsonrpc: "2.0", id, method, params });
+  const call = (id, name, args) => send(id, "tools/call", { name, arguments: args });
+  const talk = (...lines) => spawnSync(process.execPath, [join(own, "cli.mjs"), "mcp"], { encoding: "utf8", input: `${lines.join("\n")}\n` }).stdout.trim().split("\n").map((line) => JSON.parse(line));
+  const [hello, tools, made, wrong, none] = talk(
+    send(1, "initialize", { protocolVersion: "2025-06-18" }), JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }), send(2, "tools/list"),
+    call(3, "template_from_pdf", { pdf: file("one.pdf"), template: file("old.template.json"), data: file("old.data.json") }), call(4, "template_from_pdf", { pdf: file("data.json"), template: "x", data: "y" }), send(5, "nothing"),
+  );
+  assert.equal(hello.result.protocolVersion, "2025-06-18");
+  assert.ok(tools.result.tools.every((tool) => tool.name && tool.description && tool.inputSchema.type === "object" && !("run" in tool)));
+  const { data, texts } = JSON.parse(made.result.content[0].text);
+  assert.ok(texts.length > 10 && data.total);
+  assert.equal(wrong.result.isError, true);
+  assert.equal(none.error.code, -32601);
+  writeFileSync(file("old.data.json"), JSON.stringify({ ...data, total: "EUR 1.00" }));
+  const [done] = talk(call(1, "render", { template: file("old.template.json"), data: file("old.data.json"), out: file("again.pdf") }));
+  assert.equal(JSON.parse(done.result.content[0].text).ok, true);
+  assert.equal(readFileSync(file("again.pdf")).subarray(0, 5).toString(), "%PDF-");
+});

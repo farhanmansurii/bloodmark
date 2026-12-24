@@ -9,6 +9,7 @@ import { Icon, Menu, type IconName } from "@bloodmark/react/ui";
 import "@bloodmark/react/ui/ui.css";
 import "@bloodmark/react/editor.css";
 import "./editor.css";
+import { takeOver } from "./handoff";
 import { EXAMPLES } from "./playground/examples";
 
 const LAST = "bloodmark:document";
@@ -30,15 +31,14 @@ async function filesIn(cacheName: string): Promise<Files> {
 }
 const withFiles = (document: Doc, files: Files): Doc => ({ ...document, assets: { ...(document.assets as object), ...Object.fromEntries(Object.entries(files).map(([name, data]) => [name, { data }])) } as Json });
 
-/** What the playground sends when someone wants to go on by hand. */
+/** What the playground or the PDF tools send when someone wants to go on by hand. */
 async function handedOver(): Promise<Work | null> {
-  const text = sessionStorage.getItem("bloodmark:handoff");
-  sessionStorage.removeItem("bloodmark:handoff");
   try {
+    const text = await takeOver("bloodmark:handoff");
     const { name, document, files } = JSON.parse(text!) as { name: string; document: Doc | string; files?: Files };
     const plain = typeof document === "string" ? (JSON.parse(document) as Doc) : document;
     // Large photos do not fit in the message. The playground also keeps them in this cache.
-    const images = Object.keys(files ?? {}).length ? files! : await filesIn("bloodmark-files");
+    const images = files ?? await filesIn("bloodmark-files");
     return { name, document: withFiles(plain, images), notice: "This is a copy. Changes here do not go back to the template." };
   } catch {
     return null;

@@ -11,7 +11,9 @@ The first job is a correct document of any kind ([decision](docs/adr/0004-correc
 ## Later
 
 - Devanagari: exact places for marks above and below, and text that copies out of the PDF in the right order. OTF fonts.
-- Shapes and pictures from a PDF that Bloodmark did not make. Today only its text can be read.
+- More of a PDF that Bloodmark did not make: emoji fonts, soft masks, mesh gradients, JPEG 2000 and fax pictures, and files with a password.
+- A line between the rows of a table that repeats with the rows, when the template comes from a PDF.
+- The tools for agents at an address, for chats that run on a website.
 
 ## What does not change
 

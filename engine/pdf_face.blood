@@ -1,0 +1,351 @@
+namespace bloodmark
+
+/// A font of a PDF: which letter and which width stands behind each code, and the font file that comes out of it.
+pub struct PdfFace {
+    /// How the document names it.
+    pub name: str
+    /// The built-in font that looks most like it, for a font whose letters are not in the file.
+    pub like: str
+    pub italic: bool
+    pub wide: bool
+    /// Type 3: every letter is a small drawing. Those are not read.
+    pub drawn: bool
+    widths: Map<u32, f64>
+    other: f64
+    /// What the PDF says that a code means.
+    said: Map<u32, str>
+    letters: Vec<u32>
+    outlines: Option<Outlines>
+    glyphs: Map<u32, u32>
+    /// The width of each used glyph as the PDF has it.
+    room: Map<u32, f64>
+    /// The letters that go into the font file, and the glyph of each.
+    pub kept: Map<u32, u32>
+    pub file: Vec<u8>
+    pub ascent: f64
+}
+
+/// Reads the lists `beginbfchar` and `beginbfrange`, which say what the codes mean.
+priv fn read_meanings(b: [u8]) -> Map<u32, str> {
+    let out: Map<u32, str> = Map.new()
+    let args: Vec<PVal> = []
+    let at: u64 = 0
+    while read_pval(b, mut at, 0) is .Some(v) {
+        let .Op(op) = v else { args.push(v.clone()); continue }
+        if op == "endbfchar" {
+            let i: u64 = 0
+            while i + 1 < args.len() { if args[i] is .Str(code) && args[i + 1] is .Str(text) { out.insert(code_number(code), utf16_text(text)) }; i += 2 }
+        }
+        if op == "endbfrange" {
+            let i: u64 = 0
+            while i + 2 < args.len() {
+                if args[i] is .Str(from) && args[i + 1] is .Str(to) {
+                    let first = code_number(from)
+                    let last = std.num.min(code_number(to), first.saturating_add(65535))
+                    if last >= first && args[i + 2] is .Str(text) {
+                        for k in 0..last - first + 1 { out.insert(first + k, utf16_text(moved_on(text, k))) }
+                    }
+                    if last >= first && args[i + 2] is .Arr(list) {
+                        for k in 0..std.num.min((last - first + 1).to_u64(), list.len()) { if list[k] is .Str(text) { out.insert(first + k.to_u32(), utf16_text(text)) } }
+                    }
+                }
+                i += 3
+            }
+        }
+        args.clear()
+    }
+    out
+}
+
+priv fn code_number(b: Vec<u8>) -> u32 {
+    let n: u32 = 0
+    for i in 0..std.num.min(b.len(), 4) { n = (n << 8) | b[i].to_u32() }
+    n
+}
+
+/// The text `k` places further on: its last sign goes up.
+priv fn moved_on(b: Vec<u8>, k: u32) -> Vec<u8> {
+    let out = b.clone()
+    if b.len() < 2 { return out }
+    let n = b.len()
+    let v = (b[n - 2].to_u32() * 256 + b[n - 1].to_u32() + k) & 65535
+    out[n - 2] = (v >> 8).to_u8()
+    out[n - 1] = (v & 255).to_u8()
+    out
+}
+
+priv fn push_letter(mut out: str, cp: u32) {
+    if std.text.Char.check(cp) is .Some(c) { std.text.push_char(mut out, c) }
+}
+
+priv fn utf16_text(b: Vec<u8>) -> str {
+    let out = ""
+    if b.len() == 1 { push_letter(mut out, b[0].to_u32()); return out }
+    let i: u64 = 0
+    while i + 1 < b.len() {
+        let u = b[i].to_u32() * 256 + b[i + 1].to_u32()
+        i += 2
+        if u >= 0xD800 && u < 0xDC00 && i + 1 < b.len() {
+            let low = b[i].to_u32() * 256 + b[i + 1].to_u32()
+            i += 2
+            if low >= 0xDC00 && low < 0xE000 { u = 0x10000 + ((u - 0xD800) << 10) + (low - 0xDC00) }
+        }
+        push_letter(mut out, u)
+    }
+    out
+}
+
+/// "ABCDEF+Frutiger-Bold,Italic" without the six letters in front.
+priv fn plain_font_name(name: str) -> str {
+    let plain = if name.len() > 7 && name.byte(6) == '+' { name[7..name.len()].clone() } else { name.clone() }
+    plain = plain.replace(",", "-").replace("PSMT", "").replace("PS-", "-").replace("MT", "")
+    if plain.is_empty() { "Font" } else { plain }
+}
+
+/// Which built-in font looks most like it, and whether its letters lean.
+priv fn font_like(name: str, flags: u64, weight: f64) -> (str, bool) {
+    let low = lower(name)
+    let has = [("bold", 1u64), ("black", 1), ("heavy", 1), ("semibold", 1), ("italic", 2), ("oblique", 2), ("cour", 4), ("mono", 4), ("consol", 4), ("cmtt", 4), ("times", 8), ("serif", 8), ("roman", 8), ("georgia", 8), ("garamond", 8), ("cmr", 8), ("cmb", 9), ("cmti", 10), ("cambria", 8), ("minion", 8), ("nimbusrom", 8), ("sans", 16), ("arial", 16), ("helv", 16)]
+    let marks: u64 = 0
+    for (word, mark) in has { if low.contains(word) { marks = marks | mark } }
+    let bold = (marks & 1) > 0 || weight >= 600.0 || (flags & 262144) > 0
+    let lean = (marks & 2) > 0 || (flags & 64) > 0
+    let like = if (marks & 4) > 0 || (flags & 1) > 0 { "Courier" } else if ((marks & 8) > 0 || (flags & 2) > 0) && (marks & 16) == 0 { "Times-Roman" } else if bold { "Helvetica-Bold" } else { "Helvetica" }
+    (like, lean)
+}
+
+priv fn lower(s: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(s) { out.push_byte(if b >= 'A' && b <= 'Z' { b + 32 } else if b < 128 { b } else { '?' }) }
+    out
+}
+
+pub fn like_font(like: str) -> Font {
+    let id: FontId = match like { "Helvetica-Bold" => .HelveticaBold, "Times-Roman" => .TimesRoman, "Courier" => .Courier, _ => .Helvetica }
+    Font { id, face: 0 }
+}
+
+/// The five letters that print as one, and their own place in Unicode.
+priv fn joined_letter(text: str) -> u32 { match text { "ff" => 0xFB00, "fi" => 0xFB01, "fl" => 0xFB02, "ffi" => 0xFB03, "ffl" => 0xFB04, _ => 0 } }
+
+pub fn read_face(f: PdfFile, dict: PVal, names: Names) -> PdfFace {
+    let kind = f.name(dict, "Subtype")
+    let wide = kind == "Type0"
+    let inner = dict.clone()
+    if wide && f.field(dict, "DescendantFonts") is .Arr(list) && !list.is_empty() { inner = f.follow(list[0]) }
+    let about = f.field(inner, "FontDescriptor")
+    let base = f.name(dict, "BaseFont")
+    if base.is_empty() { base = f.name(about, "FontName") }
+    let (like, italic) = font_like(base, f.count(about, "Flags", 0.0), f.num(about, "FontWeight") ?? 0.0)
+    let p = PdfFace { name: plain_font_name(base), like, italic, wide, drawn: kind == "Type3", widths: Map.new(), other: 0.0, said: Map.new(), letters: [], outlines: .None, glyphs: Map.new(), room: Map.new(), kept: Map.new(), file: [], ascent: 0.0 }
+    if dict.raw("ToUnicode") is .Some(v) { p.said = read_meanings(f.stream_of(v)) }
+    if p.drawn { return p }
+    if wide { p.read_wide_widths(f, inner) } else { p.read_widths(f, inner, about) }
+
+    let cff: Vec<u8> = []
+    let (one, two, three) = (f.program(about, "FontFile"), f.program(about, "FontFile2"), f.program(about, "FontFile3"))
+    if !two.is_empty() { p.outlines = read_truetype(two) }
+    if !three.is_empty() {
+        cff = three.clone()
+        let (at, size) = find_table(three, "CFF ")
+        if at > 0 && at + size <= three.len() { cff = three[at..at + size].to_vec() }
+        p.outlines = read_cff(cff, names)
+        if p.outlines is .None { p.outlines = read_truetype(three) }
+    }
+    if !one.is_empty() { p.outlines = read_type1_outlines(one, names) }
+    if wide { p.match_numbers(f, inner) } else { p.match_codes(f, dict, about, two, names) }
+    if p.outlines is .Some(o) {
+        let units = o.units.to_f64()
+        let up = (f.num(about, "Ascent") ?? 0.0) / 1000.0
+        if up < 0.3 || up > 2.0 { up = if o.ascent > 0 { o.ascent.to_f64() / units } else { 0.8 } }
+        p.ascent = up
+        let down = (f.num(about, "Descent") ?? 0.0) / 1000.0
+        if down > 0.0 { down = 0.0 - down }
+        if down < -1.0 || down == 0.0 { down = -0.2 }
+        let ready = o.clone()
+        ready.ascent = (up * units).to_i64().to_i32()
+        ready.descent = (down * units).to_i64().to_i32()
+        p.outlines = .Some(ready)
+    }
+    p
+}
+
+priv fn PdfFile.program(f: PdfFile, about: PVal, key: str) -> Vec<u8> { if about.raw(key) is .Some(v) { f.stream_of(v) } else { [] } }
+
+priv fn PdfFace.read_widths(mut p: PdfFace, f: PdfFile, dict: PVal, about: PVal) {
+    p.other = f.num(about, "MissingWidth") ?? 0.0
+    let first = f.count(dict, "FirstChar", 0.0).to_u32()
+    let given = f.nums(dict, "Widths")
+    for i in 0..given.len() { p.widths.insert(first + i.to_u32(), given[i]) }
+}
+
+priv fn PdfFace.read_wide_widths(mut p: PdfFace, f: PdfFile, inner: PVal) {
+    p.other = f.num(inner, "DW") ?? 1000.0
+    let .Arr(list) = f.field(inner, "W") else { return }
+    let i: u64 = 0
+    while i + 1 < list.len() {
+        let .Num(first) = f.follow(list[i]) else { return }
+        let start = std.num.clamp(first, 0.0, 65535.0).to_u32()
+        match f.follow(list[i + 1]) {
+            .Arr(own) => {
+                for k in 0..own.len() { if f.follow(own[k]) is .Num(w) { p.widths.insert(start + k.to_u32(), w) } }
+                i += 2
+            },
+            .Num(last) => {
+                if i + 2 < list.len() && f.follow(list[i + 2]) is .Num(w) { for c in start..std.num.clamp(last, 0.0, 65535.0).to_u32() + 1 { p.widths.insert(c, w) } }
+                i += 3
+            },
+            _ => return,
+        }
+    }
+}
+
+/// Codes of two bytes are the numbers of the glyphs, or lead to them.
+priv fn PdfFace.match_numbers(mut p: PdfFace, f: PdfFile, inner: PVal) {
+    let .Some(o) = p.outlines.clone() else { return }
+    if !o.cids.is_empty() { for i in 0..o.cids.len() { p.glyphs.insert(o.cids[i], i.to_u32()) }; return }
+    let map: Vec<u8> = if inner.raw("CIDToGIDMap") is .Some(.Ref(n)) { f.stream_of(.Ref(n)) } else { [] }
+    if map.is_empty() { for i in 0..o.glyphs.len() { p.glyphs.insert(i.to_u32(), i.to_u32()) } }
+    else { for i in 0..map.len() / 2 { let gid = ttf_u16(map, i * 2); if gid > 0 { p.glyphs.insert(i.to_u32(), gid) } } }
+}
+
+/// Codes of one byte lead to a name, the name to a letter and to a glyph.
+priv fn PdfFace.match_codes(mut p: PdfFace, f: PdfFile, dict: PVal, about: PVal, truetype: Vec<u8>, names: Names) {
+    let coding = f.field(dict, "Encoding")
+    let base = if coding is .Name(n) { n.clone() } else { f.name(coding, "BaseEncoding") }
+    let symbols = (f.count(about, "Flags", 0.0) & 4) > 0
+    let own: Vec<str> = if p.outlines is .Some(o) { o.order.clone() } else { [] }
+    let order: Vec<str> = []
+    for code in 0..256 {
+        let c = code.to_u32()
+        let win: u32 = if c < 128 { c } else if c >= 160 { c } else { winansi_letter(c.to_u8()) }
+        order.push(match base {
+            "WinAnsiEncoding" => names.name(win),
+            "MacRomanEncoding" => names.name(names.mac[code]),
+            _ => if !own.is_empty() { own[code].clone() } else if truetype.is_empty() { names.standard[code].clone() } else { names.name(win) },
+        })
+    }
+    let named = !base.is_empty()
+    if f.field(coding, "Differences") is .Arr(list) {
+        named = true
+        let code: u64 = 0
+        for x in list {
+            match f.follow(x) {
+                .Num(n) => code = std.num.clamp(n, 0.0, 255.0).to_u64(),
+                .Name(n) => { if code < 256 { order[code] = n.clone() }; code += 1 },
+                _ => (),
+            }
+        }
+    }
+    for name in order { p.letters.push(names.letter(name)) }
+    let .Some(o) = p.outlines.clone() else { return }
+    if truetype.is_empty() {
+        let places: Map<str, u32> = Map.new()
+        for i in 0..o.names.len() { places.insert(o.names[i].clone(), i.to_u32()) }
+        for code in 0..256 { if places.lookup(order[code]) is .Some(gid) { p.glyphs.insert(code.to_u32(), gid) } }
+        return
+    }
+    let (cmap, _) = find_table(truetype, "cmap")
+    for code in 0..256 {
+        let c = code.to_u32()
+        let gid: u32 = 0
+        if cmap > 0 {
+            if named && !symbols { gid = cmap_glyph(truetype, cmap, 3, 1, p.letters[code]) }
+            for tried in [0xF000 + c, c, 0xF100 + c] { if gid == 0 { gid = cmap_glyph(truetype, cmap, 3, 0, tried) } }
+            if gid == 0 { gid = cmap_glyph(truetype, cmap, 1, 0, c) }
+            if gid == 0 { gid = cmap_glyph(truetype, cmap, 3, 1, p.letters[code]) }
+            if gid == 0 { gid = cmap_glyph(truetype, cmap, 0, 99, p.letters[code]) }
+        } else if code < o.glyphs.len() { gid = c }
+        if gid > 0 { p.glyphs.insert(c, gid) }
+    }
+}
+
+priv fn winansi_letter(code: u8) -> u32 {
+    for i in 0..UNI_WINANSI_LEN { if UNI_WINANSI_CODE[i] == code { return UNI_WINANSI_CP[i] } }
+    0
+}
+
+/// Looks a letter up in one table of a TrueType file. `form` 99 takes any.
+priv fn cmap_glyph(b: [u8], cmap: u64, platform: u32, form: u32, cp: u32) -> u32 {
+    if cp == 0 { return 0 }
+    for i in 0..ttf_u16(b, cmap + 2).to_u64() {
+        let rec = cmap + 4 + i * 8
+        if ttf_u16(b, rec) != platform || (form != 99 && ttf_u16(b, rec + 2) != form) { continue }
+        let at = cmap + ttf_u32(b, rec + 4).to_u64()
+        match ttf_u16(b, at) {
+            0 => { if cp < 256 && at + 6 + cp.to_u64() < b.len() { return b[at + 6 + cp.to_u64()].to_u32() } },
+            4 => {
+                let n = ttf_u16(b, at + 6).to_u64() / 2
+                for s in 0..n {
+                    if cp > ttf_u16(b, at + 14 + s * 2) { continue }
+                    let first = ttf_u16(b, at + 16 + n * 2 + s * 2)
+                    if cp < first { break }
+                    let delta = ttf_u16(b, at + 16 + n * 4 + s * 2)
+                    let place = at + 16 + n * 6 + s * 2
+                    let off = ttf_u16(b, place)
+                    if off == 0 { return (cp + delta) & 65535 }
+                    let gid = ttf_u16(b, place + off.to_u64() + (cp - first).to_u64() * 2)
+                    return if gid == 0 { 0 } else { (gid + delta) & 65535 }
+                }
+            },
+            6 => {
+                let first = ttf_u16(b, at + 6)
+                if cp >= first && cp < first + ttf_u16(b, at + 8) { return ttf_u16(b, at + 10 + (cp - first).to_u64() * 2) }
+            },
+            12 => {
+                for g in 0..std.num.min(ttf_u32(b, at + 12).to_u64(), 100000) {
+                    let from = ttf_u32(b, at + 16 + g * 12)
+                    if cp >= from && cp <= ttf_u32(b, at + 20 + g * 12) { return ttf_u32(b, at + 24 + g * 12) + (cp - from) }
+                }
+            },
+            _ => (),
+        }
+    }
+    0
+}
+
+/// The width of a code, in font sizes.
+pub fn PdfFace.width(p: PdfFace, code: u32) -> f64 {
+    if p.widths.lookup(code) is .Some(w) { return w / 1000.0 }
+    if p.outlines is .None && !p.wide && p.widths.len() == 0 { return winansi_width(like_font(p.like).id, unicode_to_winansi(p.letter(code))).to_f64() / 1000.0 }
+    p.other / 1000.0
+}
+
+/// The letter behind a code. One that nobody can name gets a place of its own, so that it still prints.
+pub fn PdfFace.letter(p: PdfFace, code: u32) -> u32 {
+    let cp: u32 = 0
+    if p.said.lookup(code) is .Some(text) && !text.is_empty() {
+        let d = std.text.decode_char(text, 0)
+        cp = if d.len == text.len() { d.c } else { joined_letter(text) }
+    } else if code.to_u64() < p.letters.len() { cp = p.letters[code.to_u64()] }
+    if cp == 160 { return 32 }
+    if cp == 0xAD { return '-' }
+    if cp < 32 || seen_sign(cp) == 0 || cp == 0xFFFD { return 0xE000 + code % 6400 }
+    cp
+}
+
+/// Remembers that a code is used, and returns its letter.
+pub fn PdfFace.keep(mut p: PdfFace, code: u32) -> u32 {
+    let cp = p.letter(code)
+    if p.glyphs.lookup(code) is .Some(gid) {
+        if p.kept.lookup(cp) is .Some(old) && old != gid { cp = 0xE000 + code % 6400 }
+        if !p.kept.contains(cp) { p.kept.insert(cp, gid) }
+        if p.widths.lookup(code) is .Some(w) && w > 0.0 { p.room.insert(gid, w) }
+    }
+    cp
+}
+
+/// Writes the font file. Other letters that are in the PDF come along, so that people can type them too.
+pub fn PdfFace.finish(mut p: PdfFace) {
+    let .Some(o) = p.outlines.clone() else { return }
+    if p.kept.len() == 0 { return }
+    for i in 0..o.glyphs.len() { if p.room.lookup(i.to_u32()) is .Some(w) { o.advances[i] = std.f64.round(std.num.min(w, 20000.0) * o.units.to_f64() / 1000.0).to_u64().to_u32() } }
+    let letters: Vec<(u32, u32)> = []
+    p.kept.for_each({ cp, gid => { letters.push((cp, gid)) } })
+    if !p.wide { for code in 0..256 {
+        let c = code.to_u32()
+        let cp = p.letter(c)
+        if cp < 0xE000 && !p.kept.contains(cp) && p.glyphs.lookup(c) is .Some(gid) && gid.to_u64() < o.glyphs.len() && !o.glyphs[gid.to_u64()].is_empty() && !letters.any({ l => l.0 == cp }) { letters.push((cp, gid)) }
+    } }
+    p.file = build_ttf(o, letters)
+}

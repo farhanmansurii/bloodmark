@@ -15,6 +15,7 @@ export default defineConfig({
         playground: "playground.html",
         editor: "editor.html",
         docs: "docs.html",
+        tools: "tools.html",
       },
     },
   },

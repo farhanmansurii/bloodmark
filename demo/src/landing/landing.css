@@ -113,7 +113,7 @@ body:not(.ready, .plain) :is(#first, #words, #last) { opacity: 0; }
 }
 @media (max-width: 859px) and (min-height: 500px), (max-aspect-ratio: 105/100) {
   #bar { padding: 0 20px; }
-  #bar .more, .brand span { display: none; }
+  #bar .more:not(.tools), .brand span { display: none; }
   #first, #last { left: 20px; right: 20px; bottom: auto; width: auto; }
   #first { top: calc(var(--bar) + var(--foot)); }
   #last { top: calc(100% - var(--high) + var(--foot)); }

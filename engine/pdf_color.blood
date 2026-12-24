@@ -1,0 +1,353 @@
+namespace bloodmark
+
+// Colours, gradients and pictures of a PDF.
+
+/// How the numbers of a colour are meant.
+pub enum Tones {
+    Gray
+    Rgb
+    Cmyk
+    Lab
+    /// A list of colours, 3 bytes each.
+    Indexed(Vec<u8>)
+    /// An ink of its own: how many numbers, the colours it is mixed from, and the function that mixes them.
+    Ink(u64, u64, PVal)
+    Pattern
+}
+
+pub fn Tones.count(t: Tones) -> u64 { match t { .Gray | .Indexed(_) => 1, .Rgb | .Lab => 3, .Cmyk => 4, .Ink(n, _, _) => n, .Pattern => 0 } }
+
+priv fn tones_of(n: u64) -> Tones { if n == 1 { .Gray } else if n == 4 { .Cmyk } else { .Rgb } }
+
+pub fn PdfFile.tones(f: PdfFile, given: PVal, spaces: PVal, depth: u64) -> Tones {
+    let v = f.follow(given)
+    if depth > 6 { return .Gray }
+    match v {
+        .Name(n) => match n {
+            "DeviceGray" | "G" | "CalGray" => .Gray,
+            "DeviceRGB" | "RGB" | "CalRGB" => .Rgb,
+            "DeviceCMYK" | "CMYK" => .Cmyk,
+            "Pattern" => .Pattern,
+            _ => if f.field(spaces, n) is .Null { .Gray } else { f.tones(f.field(spaces, n), .Null, depth + 1) },
+        },
+        .Arr(list) => {
+            if list.is_empty() { return .Gray }
+            let .Name(kind) = f.follow(list[0]) else { return .Gray }
+            let second = if list.len() > 1 { f.follow(list[1]) } else { PVal.Null }
+            match kind {
+                "ICCBased" => tones_of(f.count(second, "N", 3.0)),
+                "CalRGB" => .Rgb,
+                "Lab" => .Lab,
+                "DeviceCMYK" | "CMYK" => .Cmyk,
+                "DeviceRGB" | "RGB" => .Rgb,
+                "Pattern" => .Pattern,
+                "Indexed" | "I" => {
+                    let base = f.tones(second, spaces, depth + 1)
+                    let raw: Vec<u8> = if list.len() > 3 { match f.follow(list[3]) { .Str(s) => s.clone(), _ => f.stream_of(list[3]) } } else { [] }
+                    let n = std.num.max(base.count(), 1)
+                    let out: Vec<u8> = []
+                    for i in 0..raw.len() / n {
+                        let c = f.mix(base, raw.slice(i * n, i * n + n).map({ b => b.to_f64() / 255.0 }), 0)
+                        out.push(c.r)
+                        out.push(c.g)
+                        out.push(c.b)
+                    }
+                    .Indexed(out)
+                },
+                "Separation" | "DeviceN" => {
+                    let n: u64 = if second is .Arr(inks) { inks.len() } else { 1 }
+                    let base = if list.len() > 2 { f.tones(list[2], spaces, depth + 1) } else { Tones.Gray }
+                    .Ink(n, base.count(), if list.len() > 3 { list[3].clone() } else { .Null })
+                },
+                _ => .Gray,
+            }
+        },
+        _ => .Gray,
+    }
+}
+
+priv fn unit_byte(v: f64) -> u8 { std.f64.round(std.num.clamp(v, 0.0, 1.0) * 255.0).to_u64().to_u8() }
+priv fn rgb_of(r: f64, g: f64, b: f64) -> Color { Color { r: unit_byte(r), g: unit_byte(g), b: unit_byte(b), a: 255 } }
+
+/// The colour that the numbers mean. Numbers go from 0 to 1.
+pub fn PdfFile.mix(f: PdfFile, t: Tones, n: Vec<f64>, depth: u64) -> Color {
+    match t {
+        .Gray => rgb_of(nth(n, 0), nth(n, 0), nth(n, 0)),
+        .Rgb => rgb_of(nth(n, 0), nth(n, 1), nth(n, 2)),
+        .Cmyk => { let k = 1.0 - nth(n, 3); rgb_of((1.0 - nth(n, 0)) * k, (1.0 - nth(n, 1)) * k, (1.0 - nth(n, 2)) * k) },
+        .Lab => lab_color(nth(n, 0), nth(n, 1), nth(n, 2)),
+        .Indexed(list) => { let i = std.num.max(nth(n, 0), 0.0).to_u64() * 3; if i + 2 < list.len() { Color { r: list[i], g: list[i + 1], b: list[i + 2], a: 255 } } else { Color.black() } },
+        .Ink(_, base, how) => {
+            let made = f.work_out(how, n, 0)
+            if made.is_empty() { let g = 1.0 - nth(n, 0); return rgb_of(g, g, g) }
+            f.mix(tones_of(base), made, depth + 1)
+        },
+        .Pattern => Color.black(),
+    }
+}
+priv fn nth(n: Vec<f64>, i: u64) -> f64 { if i < n.len() { n[i] } else { 0.0 } }
+
+priv fn lab_color(l: f64, a: f64, b: f64) -> Color {
+    let y = (l + 16.0) / 116.0
+    let bent: Vec<f64> = [y + a / 500.0, y, y - b / 200.0]
+    let back = bent.map({ v => if v > 0.206897 { v * v * v } else { (v - 16.0 / 116.0) / 7.787 } })
+    let (x, y2, z) = (back[0] * 0.9642, back[1], back[2] * 0.8249)
+    let lines: Vec<f64> = [3.1339 * x - 1.6169 * y2 - 0.4906 * z, 0.0 - 0.9785 * x + 1.9160 * y2 + 0.0333 * z, 0.0720 * x - 0.2290 * y2 + 1.4057 * z]
+    let c = lines.map({ v => if v <= 0.0031308 { 12.92 * v } else { 1.055 * std.f64.pow(v, 1.0 / 2.4) - 0.055 } })
+    rgb_of(c[0], c[1], c[2])
+}
+
+/// Works out a function of the PDF. Nothing when it is of a kind that is not read.
+pub fn PdfFile.work_out(f: PdfFile, how: PVal, n: Vec<f64>, depth: u64) -> Vec<f64> {
+    let v = f.follow(how)
+    if depth > 6 { return [] }
+    if v is .Arr(each) {
+        let out: Vec<f64> = []
+        for one in each { for x in f.work_out(one, n, depth + 1) { out.push(x) } }
+        return out
+    }
+    let domain = f.nums(v, "Domain")
+    let x = nth(n, 0)
+    if domain.len() > 1 { x = std.num.clamp(x, std.f64.min(domain[0], domain[1]), std.f64.max(domain[0], domain[1])) }
+    match f.num(v, "FunctionType") ?? -1.0 {
+        t if t == 2.0 => {
+            let (a, b) = (f.nums(v, "C0"), f.nums(v, "C1"))
+            if a.is_empty() { a = [0.0] }
+            if b.is_empty() { b = [1.0] }
+            let e = f.num(v, "N") ?? 1.0
+            let part = if e == 1.0 { x } else { std.f64.pow(std.f64.max(x, 0.0), e) }
+            let out: Vec<f64> = []
+            for i in 0..std.num.min(a.len(), b.len()) { out.push(a[i] + part * (b[i] - a[i])) }
+            out
+        },
+        t if t == 3.0 => {
+            let .Arr(parts) = f.field(v, "Functions") else { return [] }
+            let (bounds, encode) = (f.nums(v, "Bounds"), f.nums(v, "Encode"))
+            if parts.is_empty() || domain.len() < 2 { return [] }
+            let k: u64 = 0
+            while k < bounds.len() && k + 1 < parts.len() && x >= bounds[k] { k += 1 }
+            let low = if k == 0 { domain[0] } else { bounds[k - 1] }
+            let high = if k < bounds.len() { bounds[k] } else { domain[1] }
+            let (e0, e1): (f64, f64) = if k * 2 + 1 < encode.len() { (encode[k * 2], encode[k * 2 + 1]) } else { (0.0, 1.0) }
+            f.work_out(parts[k], [if high > low { e0 + (x - low) / (high - low) * (e1 - e0) } else { e0 }], depth + 1)
+        },
+        t if t == 0.0 => f.look_up(how, v, n, domain),
+        t if t == 4.0 => run_sums(f.stream_of(how), n, f.nums(v, "Range")),
+        _ => [],
+    }
+}
+
+/// A function that is a table of samples. In between, the nearest one counts, and with one number also its neighbour.
+priv fn PdfFile.look_up(f: PdfFile, how: PVal, v: PVal, n: Vec<f64>, domain: Vec<f64>) -> Vec<f64> {
+    let (size, range) = (f.nums(v, "Size"), f.nums(v, "Range"))
+    let bits = f.count(v, "BitsPerSample", 8.0)
+    let wide = range.len() / 2
+    if wide == 0 || size.is_empty() || (bits != 8 && bits != 16) { return [] }
+    let data = f.stream_of(how)
+    let decode = f.nums(v, "Decode")
+    if decode.len() < wide * 2 { decode = range.clone() }
+    let encode = f.nums(v, "Encode")
+    let (index, step) = (0u64, 1u64)
+    let part = 0.0
+    for i in 0..size.len() {
+        if i * 2 + 1 >= domain.len() || size[i] < 1.0 { return [] }
+        let (d0, d1) = (domain[i * 2], domain[i * 2 + 1])
+        let (e0, e1): (f64, f64) = if i * 2 + 1 < encode.len() { (encode[i * 2], encode[i * 2 + 1]) } else { (0.0, size[i] - 1.0) }
+        let e = std.num.clamp(if d1 > d0 { e0 + (std.num.clamp(nth(n, i), d0, d1) - d0) / (d1 - d0) * (e1 - e0) } else { e0 }, 0.0, size[i] - 1.0)
+        let at = if size.len() == 1 { std.f64.floor(e) } else { std.f64.round(e) }
+        if size.len() == 1 { part = e - at }
+        index += at.to_u64() * step
+        step = step * size[i].to_u64()
+    }
+    let out: Vec<f64> = []
+    let bytes = bits / 8
+    let most = if bits == 8 { 255.0 } else { 65535.0 }
+    for k in 0..wide {
+        let a = read_wide(data, (index * wide + k) * bytes, bytes).to_f64() / most
+        if part > 0.0 { a += (read_wide(data, ((index + 1) * wide + k) * bytes, bytes).to_f64() / most - a) * part }
+        out.push(decode[k * 2] + a * (decode[k * 2 + 1] - decode[k * 2]))
+    }
+    out
+}
+
+/// A function written as a small program, such as `{ 1 exch sub }`.
+priv fn run_sums(b: [u8], n: Vec<f64>, range: Vec<f64>) -> Vec<f64> {
+    let stack = n.clone()
+    let at: u64 = 0
+    run_block(b, mut at, mut stack, true, 0)
+    let want = range.len() / 2
+    if stack.len() < want { return [] }
+    let out = stack.slice(stack.len() - want, stack.len())
+    for i in 0..want { out[i] = std.num.clamp(out[i], range[i * 2], range[i * 2 + 1]) }
+    out
+}
+
+priv fn take_num(mut s: Vec<f64>) -> f64 { s.pop() catch { _ => 0.0 } }
+
+/// `on` is false for the half of an `ifelse` that does not run.
+priv fn run_block(b: [u8], mut at: u64, mut s: Vec<f64>, on: bool, depth: u64) {
+    let blocks: Vec<u64> = []
+    while depth < 16 {
+        let here = at
+        let .Some(v) = read_pval(b, mut at, 0) else { return }
+        if v is .Num(x) { if on { s.push(x) }; continue }
+        if v is .Bool(x) { if on { s.push(if x { 1.0 } else { 0.0 }) }; continue }
+        let .Op(op) = v else { continue }
+        if op == "}" { return }
+        if op == "{" {
+            if depth == 0 { run_block(b, mut at, mut s, on, 1); return }
+            blocks.push(at)
+            run_block(b, mut at, mut s, false, depth + 1)
+            continue
+        }
+        if !on { continue }
+        if op == "if" || op == "ifelse" {
+            let yes = take_num(mut s) != 0.0
+            let k = blocks.len()
+            let from = if op == "if" { if yes && k > 0 { blocks[k - 1] } else { 0 } } else if k > 1 { if yes { blocks[k - 2] } else { blocks[k - 1] } } else { 0 }
+            if from > 0 { run_block(b, mut from, mut s, true, depth + 1) }
+            blocks.clear()
+            continue
+        }
+        if s.len() > 200 { return }
+        match op {
+            "pop" => { let _ = take_num(mut s) },
+            "dup" => { let x = take_num(mut s); s.push(x); s.push(x) },
+            "exch" => { let y = take_num(mut s); let x = take_num(mut s); s.push(y); s.push(x) },
+            "copy" => { let k = std.num.clamp(take_num(mut s), 0.0, 32.0).to_u64(); if k <= s.len() { let from = s.len() - k; for i in 0..k { s.push(s[from + i]) } } },
+            "index" => { let k = std.num.clamp(take_num(mut s), 0.0, 200.0).to_u64(); s.push(if k < s.len() { s[s.len() - 1 - k] } else { 0.0 }) },
+            "roll" => {
+                let j = take_num(mut s).to_i64()
+                let k = std.num.clamp(take_num(mut s), 0.0, 200.0).to_u64()
+                if k > 0 && k <= s.len() {
+                    let from = s.len() - k
+                    let old = s.slice(from, s.len())
+                    let n = k.to_i64()
+                    let by = (((j % n) + n) % n).to_u64()
+                    for i in 0..k { s[from + (i + by) % k] = old[i] }
+                }
+            },
+            "neg" | "abs" | "sqrt" | "ceiling" | "floor" | "round" | "truncate" | "cvi" | "cvr" | "not" | "sin" | "cos" | "ln" | "log" => {
+                let x = take_num(mut s)
+                s.push(match op {
+                    "neg" => 0.0 - x, "abs" => std.f64.abs(x), "sqrt" => std.f64.sqrt(std.f64.max(x, 0.0)), "ceiling" => std.f64.ceil(x), "floor" => std.f64.floor(x), "round" => std.f64.round(x),
+                    "truncate" | "cvi" => std.num.clamp(x, -1000000000.0, 1000000000.0).to_i64().to_f64(), "not" => if x == 0.0 { 1.0 } else { 0.0 },
+                    "sin" => std.f64.sin(x * std.f64.PI / 180.0), "cos" => std.f64.cos(x * std.f64.PI / 180.0), _ => x,
+                })
+            },
+            _ => {
+                let y = take_num(mut s)
+                let x = take_num(mut s)
+                s.push(match op {
+                    "add" => x + y, "sub" => x - y, "mul" => x * y, "div" => if y == 0.0 { 0.0 } else { x / y },
+                    "exp" => std.f64.pow(x, y), "eq" => truth(x == y), "ne" => truth(x != y), "gt" => truth(x > y), "ge" => truth(x >= y), "lt" => truth(x < y), "le" => truth(x <= y),
+                    "and" => truth(x != 0.0 && y != 0.0), "or" => truth(x != 0.0 || y != 0.0), _ => 0.0,
+                })
+            },
+        }
+    }
+}
+priv fn truth(t: bool) -> f64 { if t { 1.0 } else { 0.0 } }
+
+/// More pixels than this are not read, whatever the PDF says.
+priv const MOST_PIXELS: u64 = 40000000
+
+/// A picture as the bytes of a PNG or a JPEG. `ink` paints a stencil. Nothing when its kind is not read.
+pub fn PdfFile.picture(f: PdfFile, dict: PVal, packed: [u8], spaces: PVal, ink: Color) -> Option<Vec<u8>> {
+    let (data, left) = f.unpack(dict, packed)
+    let w = f.count(dict, "Width", 0.0)
+    let h = f.count(dict, "Height", 0.0)
+    if w == 0 || h == 0 || w * h > MOST_PIXELS { return .None }
+    let stencil = if f.field(dict, "ImageMask") is .Bool(b) { b } else { false }
+    let decode = f.nums(dict, "Decode")
+    let veil = f.veil(dict, w, h)
+    let has_key = f.field(dict, "Mask") is .Arr(_)
+    let pixels: Vec<u8> = []
+    if left == "DCTDecode" || left == "DCT" {
+        if veil.is_empty() && decode.is_empty() { return .Some(data) }
+        let img = image.decode(data, image.Caps.default()) catch { _ => return .None }
+        if img.w.to_u64() != w || img.h.to_u64() != h { return .Some(data) }
+        pixels = img.pixels.clone()
+    } else {
+        if !left.is_empty() { return .None }
+        let bits = if stencil { 1 } else { f.count(dict, "BitsPerComponent", 8.0) }
+        if bits != 1 && bits != 2 && bits != 4 && bits != 8 && bits != 16 { return .None }
+        let tones = if stencil || dict.raw("ColorSpace") is .None { Tones.Gray } else { f.tones(f.field(dict, "ColorSpace"), spaces, 0) }
+        let n = std.num.max(tones.count(), 1)
+        let row = (w * n * bits + 7) / 8
+        let most = ((1u64 << std.num.min(bits, 8)) - 1).to_f64()
+        let listed = tones is .Indexed(_)
+        let key = f.nums(dict, "Mask")
+        pixels = Vec.with_capacity(w * h * 4)
+        // Neighbours are often alike, so the last colour is kept.
+        let last: Vec<u64> = []
+        let color = Color.black()
+        let part: Vec<u64> = []
+        for y in 0..h {
+            for x in 0..w {
+                part.clear()
+                for k in 0..n {
+                    let i = x * n + k
+                    let v: u64 = if bits >= 8 { read_wide(data, y * row + i * (bits / 8), 1) } else { (read_wide(data, y * row + i * bits / 8, 1) >> (8 - bits - (i * bits) % 8)) & ((1 << bits) - 1) }
+                    part.push(v)
+                }
+                if stencil {
+                    let paint = (part[0] == 0) == (decode.is_empty() || decode[0] == 0.0)
+                    for v in [ink.r, ink.g, ink.b, if paint { 255 } else { 0 }] { pixels.push(v) }
+                    continue
+                }
+                if part != last {
+                    let nums: Vec<f64> = []
+                    for k in 0..n {
+                        let v = part[k].to_f64()
+                        let u = if listed { v } else if k * 2 + 1 < decode.len() { decode[k * 2] + v / most * (decode[k * 2 + 1] - decode[k * 2]) } else if tones is .Lab { if k == 0 { v / most * 100.0 } else { v - 128.0 } } else { v / most }
+                        nums.push(u)
+                    }
+                    color = f.mix(tones, nums, 0)
+                    if has_key {
+                        let inside = key.len() >= n * 2
+                        for k in 0..n { if inside && (part[k].to_f64() < key[k * 2] || part[k].to_f64() > key[k * 2 + 1]) { inside = false } }
+                        color.a = if inside { 0 } else { 255 }
+                    }
+                    last = part.clone()
+                }
+                for v in [color.r, color.g, color.b, color.a] { pixels.push(v) }
+            }
+        }
+    }
+    if !veil.is_empty() { for i in 0..w * h { pixels[i * 4 + 3] = veil[i] } }
+    let made = image.png_encode(image.Image { w: w.to_u32(), h: h.to_u32(), pixels }) catch { _ => return .None }
+    .Some(made)
+}
+
+/// How solid each pixel of a picture is, from a second picture. Nothing when it is solid everywhere.
+priv fn PdfFile.veil(f: PdfFile, dict: PVal, w: u64, h: u64) -> Vec<u8> {
+    let soft = dict.raw("SMask") is .Some(.Ref(_))
+    let .Some(.Ref(num)) = dict.raw(if soft { "SMask" } else { "Mask" }) else { return [] }
+    let .Some(at) = f.index.lookup(num) else { return [] }
+    let own = f.objs[at].val.clone()
+    let (data, left) = f.stream(at)
+    let (mw, mh) = (f.count(own, "Width", 0.0), f.count(own, "Height", 0.0))
+    if mw == 0 || mh == 0 || mw * mh > MOST_PIXELS { return [] }
+    let bits = if soft { f.count(own, "BitsPerComponent", 8.0) } else { 1 }
+    let gray: Vec<u8> = []
+    if left == "DCTDecode" {
+        let img = image.decode(data, image.Caps.default()) catch { _ => return [] }
+        if img.w.to_u64() != mw || img.h.to_u64() != mh { return [] }
+        for i in 0..mw * mh { gray.push(img.pixels[i * 4]) }
+    } else if !left.is_empty() || (bits != 1 && bits != 8 && bits != 2 && bits != 4) { return [] }
+    let decode = f.nums(own, "Decode")
+    let turned = !decode.is_empty() && decode[0] == 1.0
+    let row = (mw * bits + 7) / 8
+    let out: Vec<u8> = Vec.with_capacity(w * h)
+    for y in 0..h {
+        for x in 0..w {
+            let (sx, sy) = (x * mw / w, y * mh / h)
+            let v: u64 = if !gray.is_empty() { gray[sy * mw + sx].to_u64() } else if bits == 8 { read_wide(data, sy * row + sx, 1) }
+                else { ((read_wide(data, sy * row + sx * bits / 8, 1) >> (8 - bits - (sx * bits) % 8)) & ((1 << bits) - 1)) * 255 / ((1 << bits) - 1) }
+            // A stencil covers where it is 1. A soft one is solid where it is 1.
+            out.push((if turned == soft { 255 - v } else { v }).to_u8())
+        }
+    }
+    out
+}

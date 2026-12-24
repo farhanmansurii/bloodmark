@@ -21,6 +21,21 @@ const pdf = engine.pdf(document, { files });       // a Uint8Array
 
 `files` holds the images and fonts that the template names in `src`. To show a page, `readPicture(engine.render(document, files))` reads the drawing and `paintPage(canvas, picture, page, scale)` paints it.
 
+## With a PDF that you already have
+
+```js
+import { findBlanks, makeTemplate } from "@bloodmark/core";
+
+const { ok, document, notes, message } = engine.importPdf(pdf);           // the PDF as a document
+const { template, data } = makeTemplate(document, findBlanks(document), engine.allBounds(document));
+data.total = "$ 99.00";
+const next = engine.pdf(engine.fill(template, data).document);
+```
+
+`importPdf` reads the texts, shapes, pictures and fonts. `notes` says what it had to leave out, and a PDF that it cannot read gives `ok: false` with a `message`. `findBlanks` guesses what changes from one PDF to the next. You can also give your own list: `{ id, from, to, name }` is a part of one text. The boxes of `allBounds` let `makeTemplate` keep amounts on their right edge and repeat the rows of a table.
+
+`engine.pdfInfo(pdf)` gives the sizes of the pages. `engine.pdfPages([one, two], [{ file: 1, page: 0, turn: 90 }])` makes a new PDF from pages of others. It copies them as they are.
+
 ## On a server
 
 The command line program is the fastest way. A page takes a few milliseconds, and no browser is involved.

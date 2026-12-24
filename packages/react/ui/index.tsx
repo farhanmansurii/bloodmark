@@ -192,7 +192,8 @@ export function Toaster() {
       {list.map((t) => <ToastCard key={t.id} toast={t} />)}
     </div>
   );
-  return front ? createPortal(messages, front) : messages;
+  // A window can go away without closing first.
+  return front?.isConnected ? createPortal(messages, front) : messages;
 }
 
 /** One tooltip for the whole page. Any element with `data-tip` gets it, `data-key` adds a shortcut. */

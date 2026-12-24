@@ -2,6 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { formatJson, readPicture, type Box, type Files, type Picture, type Problem } from "@bloodmark/core";
+import { takeOver } from "../handoff";
 import type { Answer, Ask, Drawn, Work } from "./engine.worker";
 import { EXAMPLES } from "./examples";
 import { liftFiles } from "./lift";
@@ -289,6 +290,8 @@ export async function start() {
   ask({ do: "start", url: new URL("engine.wasm", document.baseURI).href });
   const wanted = new URLSearchParams(location.search).get("example");
   if (wanted) history.replaceState(null, "", location.pathname);
+  const handed = await takeOver("bloodmark:template").catch(() => null);
+  if (handed) return open(JSON.parse(handed));
   const work = wanted ? null : saved();
   if (!work) return openExample(wanted ?? EXAMPLES[0].id).catch((error: Error) => set({ ready: true, broken: error.message }));
   change({ ...work, files: await storedFiles() });

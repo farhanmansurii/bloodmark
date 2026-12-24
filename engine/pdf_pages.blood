@@ -1,0 +1,273 @@
+namespace bloodmark
+
+// Makes a new PDF from pages of other ones: split, merge, reorder, turn, and print one page over another.
+// The pages themselves are copied as they are, so nothing on them changes.
+
+/// One page of the new file. `turn` counts quarter turns to the right, and each of `over` is printed on top of it.
+pub struct Pick {
+    pub file: u64
+    pub page: u64
+    pub turn: u64
+    pub over: Vec<(u64, u64)>
+}
+
+struct Copier {
+    out: std.bytes.Bytes
+    /// Where object `i + 1` starts. 0 until it is written.
+    offsets: Vec<u64>
+    /// For each file: its object numbers and theirs in the new file.
+    known: Vec<Map<u64, u64>>
+    /// Objects that are named already but not written yet: file, old number, new number.
+    waiting: Vec<(u64, u64, u64)>
+}
+
+priv fn Copier.fresh(mut c: Copier) -> u64 { c.offsets.push(0); c.offsets.len() }
+
+priv fn Copier.begin(mut c: Copier, id: u64) { c.offsets[id - 1] = c.out.len(); c.out.push_str("$id 0 obj\n") }
+
+priv fn put_name(mut out: std.bytes.Bytes, name: str) {
+    out.push_byte('/')
+    for b in std.bytes.of_str(name) {
+        if is_break(b) || b == '#' || b < 33 || b > 126 { out.push_byte('#'); push_hex_byte(mut out, b) } else { out.push_byte(b) }
+    }
+}
+
+priv fn push_hex_byte(mut out: std.bytes.Bytes, b: u8) {
+    for d in [b >> 4, b & 15] { out.push_byte(if d < 10 { '0' + d } else { 'A' + (d - 10) }) }
+}
+
+priv fn put_plain_num(mut out: std.bytes.Bytes, n: f64) {
+    let s = ""
+    let whole = n.to_i64()
+    if whole.to_f64() == n { std.text.push_i64(mut s, whole) } else { std.text.push_f64_trimmed(mut s, n, 6) }
+    out.push_str(s)
+}
+
+/// Writes a value of file `at` with the numbers of the new file.
+priv fn Copier.put(mut c: Copier, v: PVal, at: u64, f: PdfFile) {
+    match v {
+        .Null => c.out.push_str("null"),
+        .Bool(b) => c.out.push_str(if b { "true" } else { "false" }),
+        .Num(n) => put_plain_num(mut c.out, n),
+        .Name(n) => put_name(mut c.out, n),
+        .Str(s) => { c.out.push_byte('<'); for b in s { push_hex_byte(mut c.out, b) }; c.out.push_byte('>') },
+        .Arr(items) => {
+            c.out.push_byte('[')
+            for x in items { c.put(x, at, f); c.out.push_byte(' ') }
+            c.out.push_byte(']')
+        },
+        .Dict(fields) => { c.out.push_str("<<"); c.put_fields(fields, "", at, f); c.out.push_str(">>") },
+        .Ref(num) => {
+            if c.known[at].lookup(num) is .Some(id) { c.out.push_str("$id 0 R"); return }
+            // A page that is not taken along must not come in through a link to it.
+            if f.page_nums.contains(num) || !f.index.contains(num) { c.out.push_str("null"); return }
+            let id = c.fresh()
+            c.known[at].insert(num, id)
+            c.waiting.push((at, num, id))
+            c.out.push_str("$id 0 R")
+        },
+        .Op(_) => c.out.push_str("null"),
+    }
+}
+
+priv fn Copier.put_fields(mut c: Copier, fields: [PField], without: str, at: u64, f: PdfFile) {
+    for x in fields {
+        if has_word(without, x.key) { continue }
+        put_name(mut c.out, x.key)
+        c.out.push_byte(' ')
+        c.put(x.val, at, f)
+        c.out.push_byte('\n')
+    }
+}
+
+priv fn Copier.stream(mut c: Copier, head: str, data: [u8]) -> u64 {
+    let id = c.fresh()
+    c.begin(id)
+    c.out.push_str("<< $head /Length ${data.len()} >>\nstream\n")
+    c.out.push_bytes(data)
+    c.out.push_str("\nendstream\nendobj\n")
+    id
+}
+
+/// Writes everything that the pages need, and what that needs in turn.
+priv fn Copier.finish_waiting(mut c: Copier, files: Vec<PdfFile>) {
+    let next: u64 = 0
+    while next < c.waiting.len() {
+        let (at, num, id) = c.waiting[next]
+        next += 1
+        let o = files[at].index.lookup(num) ?? 0
+        let from = files[at].objs[o].from
+        let to = files[at].objs[o].to
+        c.begin(id)
+        if to == 0 { c.put(files[at].objs[o].val, at, files[at]) }
+        else if files[at].objs[o].val is .Dict(fields) {
+            c.out.push_str("<<")
+            c.put_fields(fields, "Length", at, files[at])
+            c.out.push_str("/Length ${to - from} >>\nstream\n")
+            c.out.push_bytes(files[at].bytes[from..to])
+            c.out.push_str("\nendstream")
+        }
+        c.out.push_str("\nendobj\n")
+    }
+}
+
+pub fn Matrix.inverse(m: Matrix) -> Option<Matrix> {
+    let d = m.a * m.d - m.b * m.c
+    if std.f64.abs(d) < 0.000000000001 { return .None }
+    .Some(Matrix { a: m.d / d, b: 0.0 - m.b / d, c: 0.0 - m.c / d, d: m.a / d, e: (m.c * m.f - m.d * m.e) / d, f: (m.b * m.e - m.a * m.f) / d })
+}
+
+priv fn push_matrix(mut out: std.bytes.Bytes, m: Matrix) {
+    for n in [m.a, m.b, m.c, m.d, m.e, m.f] { let s = ""; std.text.push_f64_trimmed(mut s, n, 6); out.push_str(s); out.push_byte(' ') }
+}
+
+/// A page of another file as one drawing.
+priv fn Copier.drawing(mut c: Copier, files: Vec<PdfFile>, file: u64, page: u64) -> u64 {
+    let f = files[file]
+    let s = f.sheet(f.pages[page])
+    let data = f.content(f.pages[page])
+    let id = c.fresh()
+    c.begin(id)
+    c.out.push_str("<< /Type /XObject /Subtype /Form /BBox [")
+    for n in [s.x, s.y, s.x + s.w, s.y + s.h] { put_plain_num(mut c.out, n); c.out.push_byte(' ') }
+    c.out.push_str("] /Resources ")
+    c.put(f.field(f.pages[page], "Resources"), file, f)
+    c.out.push_str(" /Length ${data.len()} >>\nstream\n")
+    c.out.push_bytes(data)
+    c.out.push_str("\nendstream\nendobj\n")
+    id
+}
+
+priv const OWN_PAGE_KEYS: str = "Type Parent Contents Resources Rotate StructParents B Tabs Metadata"
+
+priv fn Copier.put_page(mut c: Copier, files: Vec<PdfFile>, pick: Pick, id: u64) {
+    let f = files[pick.file]
+    let page = f.pages[pick.page].clone()
+    let s = f.sheet(page)
+    s.turn = (s.turn + pick.turn) % 4
+    let over: Vec<u64> = []
+    let marks = std.bytes.Bytes.new()
+    marks.push_str("Q\n")
+    for i in 0..pick.over.len() {
+        let (file, sheet) = pick.over[i]
+        over.push(c.drawing(files, file, sheet))
+        let o = files[file].sheet(files[file].pages[sheet])
+        let place = (s.to_top_left().inverse() ?? Matrix.identity()).mul(o.to_top_left())
+        marks.push_str("q\n")
+        push_matrix(mut marks, place)
+        marks.push_str("cm\n/BloodmarkOver$i Do\nQ\n")
+    }
+    let before = if over.is_empty() { 0 } else { c.stream("", b"q") }
+    let after = if over.is_empty() { 0 } else { c.stream("", marks.view_of()) }
+    c.begin(id)
+    c.out.push_str("<< /Type /Page /Parent 2 0 R /Rotate ${s.turn * 90}\n")
+    if page is .Dict(fields) { c.put_fields(fields, OWN_PAGE_KEYS, pick.file, f) }
+    c.out.push_str("/Contents [")
+    if before > 0 { c.out.push_str("$before 0 R ") }
+    let contents: Vec<PVal> = match page.raw("Contents") {
+        .Some(.Arr(items)) => items.clone(),
+        .Some(v) => if f.follow(v) is .Arr(items) { items.clone() } else { [v.to_owned()] },
+        .None => [],
+    }
+    for part in contents { c.put(part, pick.file, f); c.out.push_byte(' ') }
+    if after > 0 { c.out.push_str("$after 0 R") }
+    c.out.push_str("]\n/Resources ")
+    if over.is_empty() { if page.raw("Resources") is .Some(r) { c.put(r, pick.file, f) } else { c.out.push_str("<< >>") } }
+    else {
+        let own = f.field(page, "Resources")
+        c.out.push_str("<<")
+        if own is .Dict(fields) { c.put_fields(fields, "XObject", pick.file, f) }
+        c.out.push_str("/XObject <<")
+        if f.field(own, "XObject") is .Dict(fields) { c.put_fields(fields, "", pick.file, f) }
+        for i in 0..over.len() { c.out.push_str("/BloodmarkOver$i ${over[i]} 0 R\n") }
+        c.out.push_str(">> >>")
+    }
+    c.out.push_str(" >>\nendobj\n")
+}
+
+/// Fails when a page is not there.
+pub fn make_pages(files: Vec<PdfFile>, picks: Vec<Pick>) -> Vec<u8> fails { PdfTrouble } {
+    if picks.is_empty() { fail .BadPlan }
+    let known: Vec<Map<u64, u64>> = []
+    for _ in files { known.push(Map.new()) }
+    let c = Copier { out: std.bytes.Bytes.new(), offsets: [0, 0], known, waiting: [] }
+    c.out.push_str("%PDF-1.7\n")
+    c.out.push_bytes([37, 226, 227, 207, 211, 10])
+    let ids: Vec<u64> = []
+    let one_file = true
+    for pick in picks {
+        if pick.file >= files.len() || pick.page >= files[pick.file].pages.len() { fail .NoSuchPage }
+        for (file, page) in pick.over { if file >= files.len() || page >= files[file].pages.len() { fail .NoSuchPage } }
+        if pick.file != picks[0].file { one_file = false }
+        let id = c.fresh()
+        ids.push(id)
+        let num = files[pick.file].page_nums[pick.page]
+        // A link to a page that is there twice leads to the first one.
+        if num > 0 && !c.known[pick.file].contains(num) { c.known[pick.file].insert(num, id) }
+    }
+    for i in 0..picks.len() { c.put_page(files, picks[i], ids[i]) }
+    c.begin(1)
+    c.out.push_str("<< /Type /Catalog /Pages 2 0 R\n")
+    // The fields of a form and the layers of a drawing belong to the whole file, so they stay when the pages come from one.
+    if one_file {
+        let at = picks[0].file
+        for key in ["AcroForm", "OCProperties"] {
+            if files[at].root.raw(key) is .Some(v) { put_name(mut c.out, key); c.out.push_byte(' '); c.put(v, at, files[at]); c.out.push_byte('\n') }
+        }
+    }
+    c.out.push_str(">>\nendobj\n")
+    c.begin(2)
+    c.out.push_str("<< /Type /Pages /Count ${ids.len()} /Kids [")
+    for id in ids { c.out.push_str("$id 0 R ") }
+    c.out.push_str("] >>\nendobj\n")
+    c.finish_waiting(files)
+    let at = c.out.len()
+    c.out.push_str("xref\n0 ${c.offsets.len() + 1}\n0000000000 65535 f \n")
+    for off in c.offsets {
+        let s = "$off"
+        for _ in s.len()..10 { c.out.push_byte('0') }
+        c.out.push_str("$s 00000 n \n")
+    }
+    c.out.push_str("trailer\n<< /Size ${c.offsets.len() + 1} /Root 1 0 R >>\nstartxref\n$at\n%%EOF\n")
+    (move c.out).into_vec()
+}
+
+/// Reads `{"files":[1200,800],"pages":[{"file":0,"page":2,"turn":90,"over":[{"file":1,"page":0}]}]}`. `files` are the lengths of the PDFs in `bytes`, one after the other.
+pub fn pages_from_plan(plan: [u8], bytes: [u8]) -> Vec<u8> fails { PdfTrouble } {
+    let root = load_json_tree(plan) catch { _ => fail .BadPlan }
+    let files: Vec<PdfFile> = []
+    let at: u64 = 0
+    for size in j_items(root, "files") ?? [] {
+        let .Num(n) = size else { fail .BadPlan }
+        if n < 0.0 || at + n.to_u64() > bytes.len() { fail .BadPlan }
+        files.push(open_pdf(bytes[at..at + n.to_u64()])?)
+        at += n.to_u64()
+    }
+    let picks: Vec<Pick> = []
+    for p in j_items(root, "pages") ?? [] {
+        let over: Vec<(u64, u64)> = []
+        for o in j_items(p, "over") ?? [] { over.push((plan_num(o, "file"), plan_num(o, "page"))) }
+        let turn = ((plan_float(p, "turn") / 90.0).to_i64() % 4 + 4) % 4
+        picks.push(Pick { file: plan_num(p, "file"), page: plan_num(p, "page"), turn: turn.to_u64(), over })
+    }
+    make_pages(files, picks)?
+}
+
+priv fn plan_float(v: JVal, key: str) -> f64 { if j_view(v, key) is .Some(.Num(n)) { n } else { 0.0 } }
+priv fn plan_num(v: JVal, key: str) -> u64 { std.num.clamp(plan_float(v, key), 0.0, 1000000.0).to_u64() }
+
+priv fn trouble_json(t: PdfTrouble) -> Vec<u8> {
+    let (message, hint) = t.words()
+    dump_json(.Obj([JField { key: "ok", val: .Bool(false) }, JField { key: "message", val: .Str(message) }, JField { key: "hint", val: .Str(hint) }]))
+}
+
+/// The pages of a PDF and their sizes as people see them, or why it cannot be used.
+pub fn pdf_info(bytes: [u8]) -> Vec<u8> {
+    let f = open_pdf(bytes) catch { t => return trouble_json(t) }
+    let pages: Vec<JVal> = []
+    for p in f.pages {
+        let (w, h) = f.sheet(p).seen()
+        pages.push(.Obj([JField { key: "w", val: .Num(w) }, JField { key: "h", val: .Num(h) }]))
+    }
+    dump_json(.Obj([JField { key: "ok", val: .Bool(true) }, JField { key: "pages", val: .Arr(pages) }]))
+}

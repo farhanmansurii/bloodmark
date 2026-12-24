@@ -201,6 +201,18 @@ priv fn collect_boxes(els: Vec<Element>, parent: Matrix, prefix: str, faces: Vec
 pub fn element_bounds(input: [u8], page: u64) -> str fails { Error } {
     let p = drawable(input)?
     if page >= p.doc.pages.len() { return "[]" }
+    std.text.from_utf8_lossy(dump_json(page_boxes(p, page)))
+}
+
+/// A list with the boxes of each page.
+pub fn all_bounds(input: [u8]) -> str fails { Error } {
+    let p = drawable(input)?
+    let out: Vec<JVal> = []
+    for page in 0..p.doc.pages.len() { out.push(page_boxes(p, page)) }
+    std.text.from_utf8_lossy(dump_json(.Arr(out)))
+}
+
+priv fn page_boxes(p: Prepared, page: u64) -> JVal {
     let boxes: Vec<(str, Box)> = []
     collect_boxes(p.doc.pages[page].every, Matrix.identity(), "every", p.faces, mut boxes)
     collect_boxes(p.doc.pages[page].elements, Matrix.identity(), "p$page", p.faces, mut boxes)
@@ -209,5 +221,5 @@ pub fn element_bounds(input: [u8], page: u64) -> str fails { Error } {
         let b = if found.is_none() { Box { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 } } else { found }
         out.push(.Obj([JField { key: "id", val: .Str(name.clone()) }, JField { key: "x", val: .Num(b.left) }, JField { key: "y", val: .Num(b.top) }, JField { key: "w", val: .Num(b.right - b.left) }, JField { key: "h", val: .Num(b.bottom - b.top) }]))
     }
-    std.text.from_utf8_lossy(dump_json(.Arr(out)))
+    .Arr(out)
 }

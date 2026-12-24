@@ -1,0 +1,84 @@
+namespace bloodmark
+
+// The names that fonts in a PDF give to their letters.
+
+priv const ASCII_NAMES: str = "space exclam quotedbl numbersign dollar percent ampersand quotesingle parenleft parenright asterisk plus comma hyphen period slash zero one two three four five six seven eight nine colon semicolon less equal greater question at A B C D E F G H I J K L M N O P Q R S T U V W X Y Z bracketleft backslash bracketright asciicircum underscore grave a b c d e f g h i j k l m n o p q r s t u v w x y z braceleft bar braceright asciitilde"
+priv const LATIN_NAMES: str = "exclamdown cent sterling currency yen brokenbar section dieresis copyright ordfeminine guillemotleft logicalnot softhyphen registered macron degree plusminus twosuperior threesuperior acute mu paragraph periodcentered cedilla onesuperior ordmasculine guillemotright onequarter onehalf threequarters questiondown Agrave Aacute Acircumflex Atilde Adieresis Aring AE Ccedilla Egrave Eacute Ecircumflex Edieresis Igrave Iacute Icircumflex Idieresis Eth Ntilde Ograve Oacute Ocircumflex Otilde Odieresis multiply Oslash Ugrave Uacute Ucircumflex Udieresis Yacute Thorn germandbls agrave aacute acircumflex atilde adieresis aring ae ccedilla egrave eacute ecircumflex edieresis igrave iacute icircumflex idieresis eth ntilde ograve oacute ocircumflex otilde odieresis divide oslash ugrave uacute ucircumflex udieresis yacute thorn ydieresis"
+/// Pairs of a name and its letter.
+priv const MORE_NAMES: str = "quoteright ’ quoteleft ‘ quotedblleft “ quotedblright ” quotesinglbase ‚ quotedblbase „ endash – emdash — bullet • ellipsis … dagger † daggerdbl ‡ perthousand ‰ guilsinglleft ‹ guilsinglright › fraction ⁄ florin ƒ fi ﬁ fl ﬂ ff ﬀ ffi ﬃ ffl ﬄ trademark ™ Euro € minus − OE Œ oe œ Scaron Š scaron š Zcaron Ž zcaron ž Ydieresis Ÿ Lslash Ł lslash ł dotlessi ı dotlessj ȷ circumflex ˆ tilde ˜ breve ˘ dotaccent ˙ ring ˚ hungarumlaut ˝ ogonek ˛ caron ˇ Aogonek Ą aogonek ą Cacute Ć cacute ć Ccaron Č ccaron č Dcaron Ď dcaron ď Dcroat Đ dcroat đ Eogonek Ę eogonek ę Ecaron Ě ecaron ě Gbreve Ğ gbreve ğ Idotaccent İ Nacute Ń nacute ń Ncaron Ň ncaron ň Ohungarumlaut Ő ohungarumlaut ő Racute Ŕ racute ŕ Rcaron Ř rcaron ř Sacute Ś sacute ś Scedilla Ş scedilla ş Tcaron Ť tcaron ť Uring Ů uring ů Uhungarumlaut Ű uhungarumlaut ű Zacute Ź zacute ź Zdotaccent Ż zdotaccent ż Amacron Ā amacron ā Emacron Ē emacron ē Imacron Ī imacron ī Omacron Ō omacron ō Umacron Ū umacron ū Alpha Α Beta Β Gamma Γ Delta Δ Epsilon Ε Zeta Ζ Eta Η Theta Θ Iota Ι Kappa Κ Lambda Λ Mu Μ Nu Ν Xi Ξ Omicron Ο Pi Π Rho Ρ Sigma Σ Tau Τ Upsilon Υ Phi Φ Chi Χ Psi Ψ Omega Ω alpha α beta β gamma γ delta δ epsilon ϵ epsilon1 ε zeta ζ eta η theta θ theta1 ϑ iota ι kappa κ lambda λ nu ν xi ξ omicron ο pi π rho ρ sigma σ sigma1 ς tau τ upsilon υ phi ϕ phi1 φ chi χ psi ψ omega ω partialdiff ∂ summation ∑ product ∏ radical √ infinity ∞ integral ∫ approxequal ≈ notequal ≠ lessequal ≤ greaterequal ≥ lozenge ◊ arrowleft ← arrowup ↑ arrowright → arrowdown ↓ arrowboth ↔ arrowdblright ⇒ element ∈ intersection ∩ union ∪ similar ∼ equivalence ≡ asteriskmath ∗ periodmath ⋅ dotmath ⋅ prime ′ gradient ∇ existential ∃ universal ∀ emptyset ∅ bardbl ∥ angbracketleft ⟨ angbracketright ⟩ ell ℓ star ⋆ openbullet ◦ circle ○ square □ filledbox ■ check ✓ a3 ✓ a4 ✔ a19 ✓ a20 ✔ a71 ● a73 ■ nbspace \u{A0} nonbreakingspace \u{A0} sfthyphen \u{AD} overscore ¯ middot · Delta1 ∆ increment ∆ Omega1 Ω mu1 µ"
+/// From 128 on.
+priv const MAC_LETTERS: str = "ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»…\u{A0}ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔ\u{F8FF}ÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ"
+/// The old standard order from 161 on. "-" is an empty place.
+priv const STANDARD_NAMES: str = "exclamdown cent sterling fraction yen florin section currency quotesingle quotedblleft guillemotleft guilsinglleft guilsinglright fi fl - endash dagger daggerdbl periodcentered - paragraph bullet quotesinglbase quotedblbase quotedblright guillemotright ellipsis perthousand - questiondown - grave acute circumflex tilde macron breve dotaccent dieresis - ring cedilla - hungarumlaut ogonek caron emdash - - - - - - - - - - - - - - - - AE - ordfeminine - - - - Lslash Oslash OE ordmasculine - - - - - ae - - - dotlessi - - lslash oslash oe germandbls"
+/// The names that every CFF font knows by number, from 150 on. The ones before it follow the standard order.
+priv const CFF_NAMES: str = "onesuperior logicalnot mu trademark Eth onehalf plusminus Thorn onequarter divide brokenbar degree thorn threequarters twosuperior registered minus eth multiply threesuperior copyright Aacute Acircumflex Adieresis Agrave Aring Atilde Ccedilla Eacute Ecircumflex Edieresis Egrave Iacute Icircumflex Idieresis Igrave Ntilde Oacute Ocircumflex Odieresis Ograve Otilde Scaron Uacute Ucircumflex Udieresis Ugrave Yacute Ydieresis Zcaron aacute acircumflex adieresis agrave aring atilde ccedilla eacute ecircumflex edieresis egrave iacute icircumflex idieresis igrave ntilde oacute ocircumflex odieresis ograve otilde scaron uacute ucircumflex udieresis ugrave yacute ydieresis zcaron"
+
+/// Every table once, so that a file with forty fonts does not read them forty times.
+pub struct Names {
+    pub letters: Map<str, u32>
+    pub names: Map<u32, str>
+    /// The name at each place of the standard order.
+    pub standard: Vec<str>
+    pub cff: Vec<str>
+    pub mac: Vec<u32>
+}
+
+pub fn Names.new() -> Names {
+    let n = Names { letters: Map.new(), names: Map.new(), standard: [], cff: [""], mac: [] }
+    let cp: u32 = 32
+    for name in ASCII_NAMES.split(" ") { n.add(name, cp); cp += 1 }
+    cp = 161
+    for name in LATIN_NAMES.split(" ") { n.add(name, cp); cp += 1 }
+    let words = MORE_NAMES.split(" ")
+    let i: u64 = 0
+    while i + 1 < words.len() { n.add(words[i], std.text.decode_char(words[i + 1], 0).c); i += 2 }
+    for code in 0..128 {
+        let name = if code < 32 || code == 127 { "" } else if code == 39 { "quoteright" } else if code == 96 { "quoteleft" } else { n.name(code.to_u32()) }
+        if !name.is_empty() { n.cff.push(name.clone()) }
+        n.standard.push(name)
+    }
+    for _ in 128..161 { n.standard.push("") }
+    for name in STANDARD_NAMES.split(" ") {
+        if name != "-" { n.cff.push(name.clone()) }
+        n.standard.push(if name == "-" { "" } else { name.clone() })
+    }
+    while n.standard.len() < 256 { n.standard.push("") }
+    for name in CFF_NAMES.split(" ") { n.cff.push(name.clone()) }
+    for c in 0..128 { n.mac.push(c.to_u32()) }
+    let at: u64 = 0
+    while at < MAC_LETTERS.len() { let d = std.text.decode_char(MAC_LETTERS, at); let c: u32 = d.c; n.mac.push(c); at += d.len }
+    n
+}
+
+priv fn Names.add(mut n: Names, name: str, cp: u32) {
+    if !n.names.contains(cp) { n.names.insert(cp, name.clone()) }
+    n.letters.insert(name.clone(), cp)
+}
+
+pub fn Names.name(n: Names, cp: u32) -> str { n.names.lookup(cp) ?? "" }
+
+/// The letter behind a name such as "Aacute", "uni00C1", "u1F600" or "a.sc". 0 when nobody knows.
+pub fn Names.letter(n: Names, name: str) -> u32 {
+    if n.letters.lookup(name) is .Some(cp) { return cp }
+    let dot = name.find(".") catch { _ => name.len() }
+    if dot > 0 && dot < name.len() { return n.letter(name[0..dot]) }
+    for start in ["uni", "u"] {
+        if !name.starts_with(start) || name.len() < start.len() + 4 { continue }
+        let cp: u32 = 0
+        let ok = true
+        for i in start.len()..std.num.min(name.len(), start.len() + if start == "u" { 6 } else { 4 }) {
+            if hex_of(name.byte(i)) is .Some(h) { cp = cp * 16 + h.to_u32() } else { ok = false }
+        }
+        if ok { return cp }
+    }
+    0
+}
+
+test "glyph names lead to letters and back" {
+    let n = Names.new()
+    assert n.letter("A") == 'A' && n.letter("germandbls") == 0xDF && n.letter("uni20AC") == 0x20AC && n.letter("a.sc") == 'a'
+    assert n.name(0x20AC) == "Euro" && n.letter("nothing at all") == 0
+    // Places that the CFF specification names.
+    assert n.cff[1] == "space" && n.cff[34] == "A" && n.cff[109] == "fi" && n.cff[149] == "germandbls" && n.cff[228] == "zcaron"
+    assert n.standard[0xFB] == "germandbls" && n.standard[0xD0] == "emdash" && n.mac.len() == 256 && n.mac[0xDE] == 0xFB01
+}

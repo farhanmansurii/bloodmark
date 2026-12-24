@@ -1,0 +1,590 @@
+namespace bloodmark
+
+// Reads any PDF: its objects, its packed data and its pages. What the pages show is read in `pdf_import`.
+
+/// A value in a PDF. `Op` is a bare word: a command of a page, or a bracket that ends a list.
+pub enum PVal {
+    Null
+    Bool(bool)
+    Num(f64)
+    Name(str)
+    Str(Vec<u8>)
+    Arr(Vec<PVal>)
+    Dict(Vec<PField>)
+    Ref(u64)
+    Op(str)
+}
+
+pub struct PField {
+    pub key: str
+    pub val: PVal
+}
+
+/// An object of the file. The packed data of a stream lies between `from` and `to`.
+pub struct PObj {
+    pub num: u64
+    pub val: PVal
+    pub from: u64
+    pub to: u64
+}
+
+pub struct PdfFile {
+    pub bytes: Vec<u8>
+    pub objs: Vec<PObj>
+    pub index: Map<u64, u64>
+    pub root: PVal
+    /// Each page with everything that it takes over from the groups above it.
+    pub pages: Vec<PVal>
+    /// The object numbers of the pages.
+    pub page_nums: Vec<u64>
+}
+
+/// Why a PDF cannot be used.
+@derive(Copy, Eq, Show)
+pub enum PdfTrouble {
+    NotPdf
+    Locked
+    NoPages
+    NoSuchPage
+    BadPlan
+}
+
+pub fn PdfTrouble.words(t: PdfTrouble) -> (str, str) {
+    match t {
+        .NotPdf => ("This file is not a PDF, or it is damaged.", "Open it in a PDF reader and save it again."),
+        .Locked => ("This PDF is locked.", "Open it in a PDF reader, print it to a new PDF, and use that one."),
+        .NoPages => ("This PDF has no pages.", "Use another file."),
+        .NoSuchPage => ("One of the pages is not in the file.", "Look at how many pages the file has."),
+        .BadPlan => ("The list of pages cannot be read.", "Give at least one page."),
+    }
+}
+
+/// A PDF of a stranger can ask for any amount of memory. More than this is not unpacked.
+priv const MOST_UNPACKED: u64 = 256000000
+priv const DEEPEST: u64 = 64
+
+priv fn is_blank(b: u8) -> bool { b == ' ' || b == '\n' || b == '\r' || b == '\t' || b == 0 || b == 12 }
+priv fn is_break(b: u8) -> bool { is_blank(b) || b == '/' || b == '<' || b == '>' || b == '[' || b == ']' || b == '(' || b == ')' || b == '{' || b == '}' || b == '%' }
+
+priv fn hex_of(b: u8) -> Option<u8> {
+    if is_digit(b) { .Some(b - '0') } else if b >= 'a' && b <= 'f' { .Some(b - 'a' + 10) } else if b >= 'A' && b <= 'F' { .Some(b - 'A' + 10) } else { .None }
+}
+
+priv fn skip_blank(b: [u8], mut at: u64) {
+    while at < b.len() {
+        if is_blank(b[at]) { at += 1 }
+        else if b[at] == '%' { while at < b.len() && b[at] != '\n' && b[at] != '\r' { at += 1 } }
+        else { return }
+    }
+}
+
+priv fn word_at(b: [u8], at: u64, word: str) -> bool {
+    if at + word.len() > b.len() { return false }
+    for i in 0..word.len() { if b[at + i] != word.byte(i) { return false } }
+    true
+}
+
+priv fn read_number(b: [u8], mut at: u64) -> f64 {
+    let minus = false
+    while at < b.len() && (b[at] == '+' || b[at] == '-') { if b[at] == '-' { minus = true }; at += 1 }
+    let n: f64 = 0.0
+    while at < b.len() && is_digit(b[at]) { n = n * 10.0 + (b[at] - '0').to_u64().to_f64(); at += 1 }
+    if at < b.len() && b[at] == '.' {
+        at += 1
+        let part = 0.1
+        while at < b.len() && is_digit(b[at]) { n += (b[at] - '0').to_u64().to_f64() * part; part = part / 10.0; at += 1 }
+    }
+    // Some programs write "12-3". A reader takes the first part.
+    while at < b.len() && (b[at] == '-' || b[at] == '.' || is_digit(b[at])) { at += 1 }
+    if minus { 0.0 - n } else { n }
+}
+
+/// A whole number at a place, or nothing.
+priv fn whole_at(b: [u8], mut at: u64) -> Option<u64> {
+    let start = at
+    let n: u64 = 0
+    while at < b.len() && is_digit(b[at]) && at - start < 15 { n = n * 10 + (b[at] - '0').to_u64(); at += 1 }
+    if at == start { .None } else { .Some(n) }
+}
+
+priv fn pdf_name(b: [u8], mut at: u64) -> str {
+    at += 1
+    let raw: Vec<u8> = []
+    while at < b.len() && !is_break(b[at]) {
+        if b[at] == '#' && at + 2 < b.len() && hex_of(b[at + 1]) is .Some(hi) && hex_of(b[at + 2]) is .Some(lo) { raw.push(hi * 16 + lo); at += 3 }
+        else { raw.push(b[at]); at += 1 }
+    }
+    std.text.from_utf8_lossy(raw)
+}
+
+priv fn read_string(b: [u8], mut at: u64) -> Vec<u8> {
+    at += 1
+    let out: Vec<u8> = []
+    let depth: u64 = 1
+    while at < b.len() {
+        let c = b[at]
+        at += 1
+        if c == '(' { depth += 1 }
+        if c == ')' { depth -= 1; if depth == 0 { break } }
+        if c != '\\' || at >= b.len() { out.push(c); continue }
+        let e = b[at]
+        at += 1
+        match e {
+            'n' => out.push('\n'),
+            'r' => out.push('\r'),
+            't' => out.push('\t'),
+            'b' => out.push(8),
+            'f' => out.push(12),
+            '\n' => (),
+            '\r' => { if at < b.len() && b[at] == '\n' { at += 1 } },
+            _ => {
+                if e < '0' || e > '7' { out.push(e); continue }
+                let n = (e - '0').to_u32()
+                let count: u64 = 1
+                while count < 3 && at < b.len() && b[at] >= '0' && b[at] <= '7' { n = n * 8 + (b[at] - '0').to_u32(); at += 1; count += 1 }
+                out.push((n & 255).to_u8())
+            },
+        }
+    }
+    out
+}
+
+priv fn read_hex(b: [u8], mut at: u64) -> Vec<u8> {
+    at += 1
+    let out: Vec<u8> = []
+    let high: Option<u8> = .None
+    while at < b.len() && b[at] != '>' {
+        if hex_of(b[at]) is .Some(h) {
+            if high is .Some(first) { out.push(first * 16 + h); high = .None } else { high = .Some(h) }
+        }
+        at += 1
+    }
+    if high is .Some(first) { out.push(first * 16) }
+    at += 1
+    out
+}
+
+/// The next value, or nothing at the end.
+pub fn read_pval(b: [u8], mut at: u64, depth: u64) -> Option<PVal> {
+    skip_blank(b, mut at)
+    if at >= b.len() { return .None }
+    let c = b[at]
+    if c == '/' { return .Some(.Name(pdf_name(b, mut at))) }
+    if c == '(' { return .Some(.Str(read_string(b, mut at))) }
+    if c == '<' && at + 1 < b.len() && b[at + 1] == '<' {
+        at += 2
+        let fields: Vec<PField> = []
+        while depth < DEEPEST {
+            let key = read_pval(b, mut at, depth + 1)
+            let .Some(.Name(name)) = key else {
+                if key is .Some(.Op(end)) && end != ">>" { continue }
+                break
+            }
+            let val = read_pval(b, mut at, depth + 1) ?? PVal.Null
+            if val is .Op(end) && end == ">>" { break }
+            fields.push(PField { key: name.clone(), val })
+        }
+        return .Some(.Dict(fields))
+    }
+    if c == '<' { return .Some(.Str(read_hex(b, mut at))) }
+    if c == '>' && at + 1 < b.len() && b[at + 1] == '>' { at += 2; return .Some(.Op(">>")) }
+    if c == '[' {
+        at += 1
+        let items: Vec<PVal> = []
+        while depth < DEEPEST {
+            let item = read_pval(b, mut at, depth + 1)
+            let .Some(v) = move item else { break }
+            if v is .Op(end) && (end == "]" || end == ">>") { break }
+            items.push(v)
+        }
+        return .Some(.Arr(items))
+    }
+    if is_digit(c) || c == '+' || c == '-' || c == '.' {
+        // "12 0 R" is a reference.
+        if is_digit(c) {
+            let look = at
+            if whole_at(b, mut look) is .Some(num) && look < b.len() && is_blank(b[look]) {
+                skip_blank(b, mut look)
+                if whole_at(b, mut look) is .Some(_) && look < b.len() && is_blank(b[look]) {
+                    skip_blank(b, mut look)
+                    if look < b.len() && b[look] == 'R' && (look + 1 == b.len() || is_break(b[look + 1])) { at = look + 1; return .Some(.Ref(num)) }
+                }
+            }
+        }
+        return .Some(.Num(read_number(b, mut at)))
+    }
+    if is_break(c) { at += 1; let s = ""; s.push_byte(if c < 128 { c } else { '?' }); return .Some(.Op(s)) }
+    let start = at
+    while at < b.len() && !is_break(b[at]) { at += 1 }
+    let word = std.text.from_utf8_lossy(b[start..at])
+    match word { "true" => .Some(.Bool(true)), "false" => .Some(.Bool(false)), "null" => .Some(.Null), _ => .Some(.Op(word)) }
+}
+
+/// A field of a dictionary as it stands there, without following it.
+pub fn PVal.raw(v: PVal, key: str) -> Option<view PVal> {
+    match v { .Dict(fields) => field_of(fields, key), _ => .None }
+}
+
+priv fn field_of(fields: [PField], key: str) -> Option<view PVal> {
+    for i in 0..fields.len() { if fields[i].key == key { return .Some(fields[i].val) } }
+    .None
+}
+
+pub fn PVal.num_of(v: PVal) -> Option<f64> { if v is .Num(n) { .Some(n) } else { .None } }
+
+/// Follows a reference to its object. A copy, because most values are small.
+pub fn PdfFile.follow(f: PdfFile, v: PVal) -> PVal {
+    let now = v.clone()
+    for _ in 0..16 {
+        let .Ref(num) = now else { return now }
+        now = if f.index.lookup(num) is .Some(at) { f.objs[at].val.clone() } else { PVal.Null }
+    }
+    .Null
+}
+
+/// A field, with its reference followed.
+pub fn PdfFile.field(f: PdfFile, v: PVal, key: str) -> PVal { if v.raw(key) is .Some(x) { f.follow(x) } else { .Null } }
+
+pub fn PdfFile.num(f: PdfFile, v: PVal, key: str) -> Option<f64> { f.field(v, key).num_of() }
+
+/// A whole number in a field, never less than 0 and never absurdly large.
+pub fn PdfFile.count(f: PdfFile, v: PVal, key: str, other: f64) -> u64 { std.num.clamp(f.num(v, key) ?? other, 0.0, 1000000.0).to_u64() }
+
+pub fn PdfFile.name(f: PdfFile, v: PVal, key: str) -> str { if f.field(v, key) is .Name(n) { n.clone() } else { "" } }
+
+/// The numbers of a list field.
+pub fn PdfFile.nums(f: PdfFile, v: PVal, key: str) -> Vec<f64> {
+    let out: Vec<f64> = []
+    if f.field(v, key) is .Arr(items) { for x in items { if f.follow(x) is .Num(n) { out.push(n) } } }
+    out
+}
+
+priv fn undo_ascii85(b: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let group: Vec<u64> = []
+    for c in b {
+        if c == '~' { break }
+        if c == 'z' && group.is_empty() { for _ in 0..4 { out.push(0) }; continue }
+        if c < '!' || c > 'u' { continue }
+        group.push((c - '!').to_u64())
+        if group.len() == 5 { push_group85(mut out, group, 4); group.clear() }
+    }
+    if group.len() > 1 {
+        let keep = group.len() - 1
+        while group.len() < 5 { group.push(84) }
+        push_group85(mut out, group, keep)
+    }
+    out
+}
+
+priv fn push_group85(mut out: Vec<u8>, group: [u64], keep: u64) {
+    let n: u64 = 0
+    for d in group { n = n * 85 + d }
+    for i in 0..keep { out.push(((n >> (24 - i * 8)) & 255).to_u8()) }
+}
+
+priv fn undo_run_length(b: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    while at < b.len() && b[at] != 128 && out.len() < MOST_UNPACKED {
+        let n = b[at].to_u64()
+        at += 1
+        if n < 128 { for _ in 0..n + 1 { if at < b.len() { out.push(b[at]); at += 1 } } }
+        else if at < b.len() { for _ in 0..257 - n { out.push(b[at]) }; at += 1 }
+    }
+    out
+}
+
+/// `early` is 1 when the codes get longer one step before they have to, which is the usual way.
+priv fn undo_lzw(b: [u8], early: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    // Each word is a piece of what is already written.
+    let starts: Vec<u64> = []
+    let sizes: Vec<u64> = []
+    let bits: u64 = 9
+    let held: u64 = 0
+    let have: u64 = 0
+    let last: Option<(u64, u64)> = .None
+    for c in b {
+        held = ((held << 8) | c.to_u64()) & 0xFFFFFFFF
+        have += 8
+        if have < bits { continue }
+        let code = (held >> (have - bits)) & ((1 << bits) - 1)
+        have -= bits
+        if code == 257 || out.len() > MOST_UNPACKED { break }
+        if code == 256 { starts.clear(); sizes.clear(); bits = 9; last = .None; continue }
+        let from = out.len()
+        if code < 256 { out.push(code.to_u8()) }
+        else if code - 258 < starts.len() { for i in 0..sizes[code - 258] { out.push(out[starts[code - 258] + i]) } }
+        else if last is .Some((at, size)) { for i in 0..size { out.push(out[at + i]) }; out.push(out[at]) }
+        else { break }
+        // The new word is the last one with the first letter of this one, and that is what stands in `out`.
+        if last is .Some((at, size)) && starts.len() < 3838 { starts.push(at); sizes.push(size + 1) }
+        last = .Some((from, out.len() - from))
+        let next = 258 + starts.len() + early
+        // The word that this code starts is one step behind.
+        bits = if next + 1 > 2048 { 12 } else if next + 1 > 1024 { 11 } else if next + 1 > 512 { 10 } else { 9 }
+    }
+    out
+}
+
+/// Takes back the differences between neighbours, which make data pack better.
+priv fn undo_predictor(b: Vec<u8>, kind: u64, colors: u64, depth: u64, columns: u64) -> Vec<u8> {
+    if kind < 2 { return b.clone() }
+    let step = std.num.max((colors * depth + 7) / 8, 1)
+    let wide = (columns * colors * depth + 7) / 8
+    if wide == 0 { return b.clone() }
+    let out: Vec<u8> = Vec.with_capacity(b.len())
+    if kind == 2 {
+        for i in 0..b.len() {
+            let left: u8 = if i % wide >= step && depth == 8 { out[i - step] } else { 0 }
+            out.push(b[i].wrapping_add(left))
+        }
+        return out
+    }
+    let row: u64 = 0
+    while row * (wide + 1) + 1 < b.len() {
+        let at = row * (wide + 1)
+        let how = b[at]
+        for i in 0..wide {
+            let x: u8 = if at + 1 + i < b.len() { b[at + 1 + i] } else { 0 }
+            let left: u8 = if i >= step { out[row * wide + i - step] } else { 0 }
+            let up: u8 = if row > 0 { out[(row - 1) * wide + i] } else { 0 }
+            let corner: u8 = if row > 0 && i >= step { out[(row - 1) * wide + i - step] } else { 0 }
+            let add: u8 = match how {
+                1 => left,
+                2 => up,
+                3 => ((left.to_u32() + up.to_u32()) / 2).to_u8(),
+                4 => paeth(left, up, corner),
+                _ => 0,
+            }
+            out.push(x.wrapping_add(add))
+        }
+        row += 1
+    }
+    out
+}
+
+priv fn paeth(a: u8, b: u8, c: u8) -> u8 {
+    let p = a.to_i32() + b.to_i32() - c.to_i32()
+    let da = far(p, a)
+    let db = far(p, b)
+    let dc = far(p, c)
+    if da <= db && da <= dc { a } else if db <= dc { b } else { c }
+}
+priv fn far(p: i32, x: u8) -> i32 { let d = p - x.to_i32(); if d < 0 { 0 - d } else { d } }
+
+/// The data of a stream without its packing, and the name of the packing that is left: a JPEG stays a JPEG.
+pub fn PdfFile.unpack(f: PdfFile, val: PVal, packed: [u8]) -> (Vec<u8>, str) {
+    let data = packed.to_vec()
+    let kinds: Vec<PVal> = match f.field(val, "Filter") { .Arr(items) => items.clone(), .Name(n) => [.Name(n.clone())], _ => [] }
+    let how: Vec<PVal> = match f.field(val, "DecodeParms") { .Arr(items) => items.clone(), .Dict(d) => [.Dict(d.clone())], _ => [] }
+    for i in 0..kinds.len() {
+        let .Name(kind) = f.follow(kinds[i]) else { return (data, "?") }
+        let parms = if i < how.len() { f.follow(how[i]) } else { PVal.Null }
+        match kind {
+            "FlateDecode" | "Fl" => data = undo_flate(data),
+            "LZWDecode" | "LZW" => data = undo_lzw(data, (f.num(parms, "EarlyChange") ?? 1.0).to_u64()),
+            "ASCII85Decode" | "A85" => data = undo_ascii85(data),
+            "ASCIIHexDecode" | "AHx" => { let at: u64 = 0; let text: Vec<u8> = ['<']; for c in data { text.push(c) }; data = read_hex(text, mut at) },
+            "RunLengthDecode" | "RL" => data = undo_run_length(data),
+            _ => return (data, kind.clone()),
+        }
+        data = undo_predictor(data, f.count(parms, "Predictor", 1.0), f.count(parms, "Colors", 1.0), f.count(parms, "BitsPerComponent", 8.0), f.count(parms, "Columns", 1.0))
+    }
+    (data, "")
+}
+
+/// Unpacks as much as there is. A cut off file still shows what it has.
+priv fn undo_flate(b: Vec<u8>) -> Vec<u8> {
+    let options = std.compress.deflate.Options { max_out: MOST_UNPACKED, ..std.compress.deflate.Options.default() }
+    let out: Vec<u8> = []
+    let _ = try { std.compress.deflate.inflate_zlib_into(b, options, mut out)? } catch { _ => {
+        out.clear()
+        if b.len() > 2 { try { std.compress.deflate.inflate_into(b[2..], options, mut out)? } catch { _ => 0 } } else { 0 }
+    } }
+    out
+}
+
+pub fn PdfFile.stream(f: PdfFile, at: u64) -> (Vec<u8>, str) { f.unpack(f.objs[at].val, f.bytes[f.objs[at].from..f.objs[at].to]) }
+
+/// The data of the stream that a value leads to.
+pub fn PdfFile.stream_of(f: PdfFile, v: PVal) -> Vec<u8> {
+    let .Ref(num) = v else { return [] }
+    if f.index.lookup(num) is .Some(at) { let (data, _) = f.stream(at); data } else { [] }
+}
+
+/// Where the data of a stream ends. The length in the file can be wrong.
+priv fn stream_end(b: [u8], from: u64, length: Option<f64>) -> u64 {
+    if length is .Some(n) && n >= 0.0 && from + n.to_u64() <= b.len() {
+        let end = from + n.to_u64()
+        let look = end
+        while look < b.len() && is_blank(b[look]) && look < end + 4 { look += 1 }
+        if word_at(b, look, "endstream") { return end }
+    }
+    let end = find_bytes(b, "endstream", from) ?? b.len()
+    if end > from && b[end - 1] == '\n' { end -= 1 }
+    if end > from && b[end - 1] == '\r' { end -= 1 }
+    end
+}
+
+/// Finds every object by reading the file from front to back. A later object with the same number replaces an earlier one.
+/// That reads files with a broken table of contents too.
+priv fn find_objects(mut f: PdfFile, mut trailers: Vec<PVal>) {
+    let at: u64 = 0
+    while at < f.bytes.len() {
+        let c = f.bytes[at]
+        if c == 't' && word_at(f.bytes, at, "trailer") {
+            at += 7
+            if read_pval(f.bytes, mut at, 0) is .Some(t) { trailers.push(t.clone()) }
+            continue
+        }
+        if !is_digit(c) || (at > 0 && !is_break(f.bytes[at - 1])) { at += 1; continue }
+        let look = at
+        let num = whole_at(f.bytes, mut look) ?? 0
+        let gap = look
+        skip_blank(f.bytes, mut look)
+        let second = look
+        let ok = look > gap && whole_at(f.bytes, mut look) is .Some(_) && look > second
+        skip_blank(f.bytes, mut look)
+        if !ok || !word_at(f.bytes, look, "obj") { at = gap; continue }
+        look += 3
+        let val = read_pval(f.bytes, mut look, 0) ?? PVal.Null
+        let from: u64 = 0
+        let to: u64 = 0
+        let after = look
+        skip_blank(f.bytes, mut after)
+        if val is .Dict(_) && word_at(f.bytes, after, "stream") {
+            from = after + 6
+            if from < f.bytes.len() && f.bytes[from] == '\r' { from += 1 }
+            if from < f.bytes.len() && f.bytes[from] == '\n' { from += 1 }
+            from = std.num.min(from, f.bytes.len())
+            to = stream_end(f.bytes, from, f.num(val, "Length"))
+            look = to
+            if val.raw("Type") is .Some(.Name(kind)) && kind == "XRef" { trailers.push(val.clone()) }
+        }
+        f.index.insert(num, f.objs.len())
+        f.objs.push(PObj { num, val, from, to })
+        at = look
+    }
+}
+
+/// Opens the objects that are packed together in one stream.
+priv fn open_packed(mut f: PdfFile) {
+    let count = f.objs.len()
+    for i in 0..count {
+        if f.objs[i].to == 0 || f.name(f.objs[i].val, "Type") != "ObjStm" || f.index.lookup(f.objs[i].num) != .Some(i) { continue }
+        let (data, _) = f.stream(i)
+        let first = (f.num(f.objs[i].val, "First") ?? 0.0).to_u64()
+        let n = std.num.min((f.num(f.objs[i].val, "N") ?? 0.0).to_u64(), 100000)
+        let at: u64 = 0
+        for _ in 0..n {
+            let .Some(.Num(num)) = read_pval(data, mut at, 0) else { break }
+            let .Some(.Num(place)) = read_pval(data, mut at, 0) else { break }
+            let start = first + std.num.max(place, 0.0).to_u64()
+            // An object that stands later in the file is newer.
+            if f.index.lookup(num.to_u64()) is .Some(old) && old < count && f.objs[old].num == num.to_u64() && old > i { continue }
+            let val = read_pval(data, mut start, 0) ?? PVal.Null
+            f.index.insert(num.to_u64(), f.objs.len())
+            f.objs.push(PObj { num: num.to_u64(), val, from: 0, to: 0 })
+        }
+    }
+}
+
+priv const FROM_ABOVE: str = "Resources MediaBox CropBox Rotate"
+
+/// Walks down to the pages. `above` holds what the groups give to their pages.
+priv fn find_pages(mut f: PdfFile, node: PVal, above: Vec<PField>, mut seen: Set<u64>) {
+    let num: u64 = 0
+    if node is .Ref(n) { num = n; if !seen.insert(n) { return } }
+    let val = f.follow(node)
+    let .Dict(fields) = val else { return }
+    let given = above.clone()
+    for key in FROM_ABOVE.split(" ") {
+        if field_of(fields, key) is .Some(own) {
+            given = given.filter({ g => g.key != key })
+            given.push(PField { key: key.clone(), val: own.to_owned() })
+        }
+    }
+    if f.field(val, "Kids") is .Arr(kids) && f.name(val, "Type") != "Page" {
+        for kid in kids { find_pages(mut f, kid, given, mut seen) }
+        return
+    }
+    let page: Vec<PField> = []
+    for x in fields { if !has_word(FROM_ABOVE, x.key) { page.push(x.clone()) } }
+    for g in given { page.push(g.clone()) }
+    f.pages.push(.Dict(page))
+    f.page_nums.push(num)
+}
+
+pub fn open_pdf(bytes: [u8]) -> PdfFile fails { PdfTrouble } {
+    let head = find_bytes(bytes[0..std.num.min(bytes.len(), 1024)], "%PDF-", 0)
+    if head is .None { fail .NotPdf }
+    let f = PdfFile { bytes: bytes.to_vec(), objs: [], index: Map.new(), root: .Null, pages: [], page_nums: [] }
+    let trailers: Vec<PVal> = []
+    find_objects(mut f, mut trailers)
+    for t in trailers { if t.raw("Encrypt") is .Some(_) { fail .Locked } }
+    open_packed(mut f)
+    for t in trailers { if f.field(t, "Root") is .Dict(d) { f.root = .Dict(d.clone()) } }
+    if f.root is .Null { for i in 0..f.objs.len() { if f.name(f.objs[i].val, "Type") == "Catalog" { f.root = f.objs[i].val.clone() } } }
+    let top = if f.root.raw("Pages") is .Some(p) { p.to_owned() } else { PVal.Null }
+    let seen: Set<u64> = Set.new()
+    find_pages(mut f, top, [], mut seen)
+    if f.pages.is_empty() {
+        // The tree of pages is broken, so take the pages in the order of the file.
+        for i in 0..f.objs.len() { if f.name(f.objs[i].val, "Type") == "Page" && f.index.lookup(f.objs[i].num) == .Some(i) { find_pages(mut f, .Ref(f.objs[i].num), [], mut seen) } }
+    }
+    if f.pages.is_empty() { fail .NoPages }
+    f
+}
+
+/// What a page shows: left, bottom, width and height in its own numbers, and how far it is turned.
+@derive(Copy)
+pub struct Sheet {
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+    pub turn: u64
+}
+
+pub fn PdfFile.sheet(f: PdfFile, page: PVal) -> Sheet {
+    let full = f.nums(page, "MediaBox")
+    if full.len() != 4 { full = [0.0, 0.0, 612.0, 792.0] }
+    let crop = f.nums(page, "CropBox")
+    let b = if crop.len() == 4 { crop } else { full.clone() }
+    let left = std.f64.max(std.f64.min(b[0], b[2]), std.f64.min(full[0], full[2]))
+    let low = std.f64.max(std.f64.min(b[1], b[3]), std.f64.min(full[1], full[3]))
+    let right = std.f64.min(std.f64.max(b[0], b[2]), std.f64.max(full[0], full[2]))
+    let high = std.f64.min(std.f64.max(b[1], b[3]), std.f64.max(full[1], full[3]))
+    let turn = ((f.num(page, "Rotate") ?? 0.0) / 90.0).to_i64()
+    Sheet { x: left, y: low, w: std.f64.max(right - left, 1.0), h: std.f64.max(high - low, 1.0), turn: (((turn % 4) + 4) % 4).to_u64() }
+}
+
+/// From the numbers of the page to points from the top left of the page as people see it.
+pub fn Sheet.to_top_left(s: Sheet) -> Matrix {
+    match s.turn {
+        0 => Matrix { a: 1.0, b: 0.0, c: 0.0, d: -1.0, e: 0.0 - s.x, f: s.y + s.h },
+        1 => Matrix { a: 0.0, b: 1.0, c: 1.0, d: 0.0, e: 0.0 - s.y, f: 0.0 - s.x },
+        2 => Matrix { a: -1.0, b: 0.0, c: 0.0, d: 1.0, e: s.x + s.w, f: 0.0 - s.y },
+        _ => Matrix { a: 0.0, b: -1.0, c: -1.0, d: 0.0, e: s.y + s.h, f: s.x + s.w },
+    }
+}
+
+/// The size of the page as people see it.
+pub fn Sheet.seen(s: Sheet) -> (f64, f64) { if s.turn % 2 == 1 { (s.h, s.w) } else { (s.w, s.h) } }
+
+/// The commands of a page. Several streams count as one.
+pub fn PdfFile.content(f: PdfFile, page: PVal) -> Vec<u8> {
+    let parts: Vec<PVal> = match page.raw("Contents") {
+        .Some(.Arr(items)) => items.clone(),
+        .Some(v) => if f.follow(v) is .Arr(items) { items.clone() } else { [v.to_owned()] },
+        .None => [],
+    }
+    let out: Vec<u8> = []
+    for part in parts {
+        for b in f.stream_of(part) { out.push(b) }
+        out.push('\n')
+    }
+    out
+}

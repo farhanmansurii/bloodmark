@@ -885,6 +885,11 @@ pub fn subset_ttf(font: TtfFont, gids: Vec<u32>) -> Vec<u8> {
         bodies.push(body)
     }
 
+    write_sfnt(tables, bodies)
+}
+
+/// A font file from its tables, which stand in the order of their names.
+pub fn write_sfnt(tables: [str], bodies: Vec<Vec<u8>>) -> Vec<u8> {
     let n = tables.len()
     let out: Vec<u8> = []
     push_u32b(mut out, 0x00010000)
@@ -892,7 +897,7 @@ pub fn subset_ttf(font: TtfFont, gids: Vec<u32>) -> Vec<u8> {
     // searchRange fields
     push_u16(mut out, 128)
     push_u16(mut out, 3)
-    push_u16(mut out, 0)
+    push_u16(mut out, (n * 16 - 128).to_u32())
     let dir = out.len()
     for _ in 0..n {
         for _b in 0..16 { out.push(0) }

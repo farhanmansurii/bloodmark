@@ -15,4 +15,7 @@ for (const file of readdirSync(at("npm/dist/types"))) {
   writeFileSync(at(`npm/dist/types/${file}`), text);
 }
 copyFileSync(at("demo/public/engine.wasm"), at("npm/dist/engine.wasm"));
+copyFileSync(at("docs/agent-guide.md"), at("npm/dist/guide.md"));
+// The pages for `bloodmark tools`. `files` in package.json leaves out what is there twice.
+execFileSync(process.execPath, [at("node_modules/vite/bin/vite.js"), "build", "--outDir", at("npm/dist/site"), "--emptyOutDir", "--logLevel", "warn"], { stdio: "inherit", cwd: at("demo") });
 copyFileSync(at("LICENSE"), at("npm/LICENSE"));

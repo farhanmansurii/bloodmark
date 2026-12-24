@@ -4,6 +4,7 @@ import { lineAt, mapJson } from "./json.ts";
 
 export { pdfToJson, pdfToJsonBestEffort } from "./pdf.ts";
 export { formatJson, lineAt, mapJson, pathAt, type Spot } from "./json.ts";
+export { findBlanks, isName, makeTemplate, nameFrom, placeBlanks, textsOf, type Blank, type Words } from "./template.ts";
 export { paintPage, readPicture, type Picture } from "./paint.ts";
 
 export type Problem = {
@@ -27,6 +28,13 @@ export type Caret = { x: number; y: number; h: number; index: number; len: numbe
  * `amount` is the left end of the amount in each footer line without cells. `fit` is how wide each column must be so that nothing breaks.
  */
 export type TableParts = { x: number[]; y: number[]; amount: (number | null)[]; fit: number[] };
+/** Why a PDF cannot be used, and what to do. */
+export type BadPdf = { ok: false; message: string; hint: string };
+export type PdfInfo = { ok: true; pages: { w: number; h: number }[] } | BadPdf;
+/** `file` and `page` count from 0. `turn` goes to the right in steps of 90. Each of `over` is printed on top, from its top left corner. */
+export type PagePick = { file: number; page: number; turn?: number; over?: { file: number; page: number }[] };
+/** `fonts` are those that came out of the PDF. They often hold only the letters that it prints, and `like` is the built-in font for the others. */
+export type PdfImport = { ok: true; document: Record<string, unknown>; fonts: { name: string; like: string }[]; notes: { message: string; pages: number[] }[] } | BadPdf;
 /** File name, as used in `src`, to a `data:` URI. */
 export type Files = Record<string, string>;
 type Json = string | object;
@@ -109,7 +117,7 @@ export class Engine {
     }
   }
 
-  #json<T>(name: string, inputs: string[], args: number[] = []): T | null {
+  #json<T>(name: string, inputs: string[] | Uint8Array[], args: number[] = []): T | null {
     const bytes = this.#run(name, inputs, args);
     return bytes?.length ? (JSON.parse(decoder.decode(bytes)) as T) : null;
   }
@@ -145,6 +153,24 @@ export class Engine {
     return pdf;
   }
 
+  /** The pages of any PDF, and how large people see them. */
+  pdfInfo(pdf: Uint8Array): PdfInfo {
+    return this.#json<PdfInfo>("engine_pdf_info", [pdf])!;
+  }
+
+  /** Makes a PDF out of pages of other ones. The pages are copied as they are. Null when a file or a page cannot be used. */
+  pdfPages(files: Uint8Array[], pages: PagePick[]): Uint8Array | null {
+    const all = new Uint8Array(files.reduce((sum, file) => sum + file.length, 0));
+    let at = 0;
+    for (const file of files) { all.set(file, at); at += file.length; }
+    return this.#run("engine_pdf_pages", [encoder.encode(JSON.stringify({ files: files.map((file) => file.length), pages })), all]);
+  }
+
+  /** Makes a document out of any PDF, with texts, shapes and pictures that people can change. `notes` says what it had to leave out. */
+  importPdf(pdf: Uint8Array): PdfImport {
+    return this.#json<PdfImport>("engine_pdf_import", [pdf])!;
+  }
+
   /** The id of the top element at a point, in points from the top left. Empty when there is none. */
   hit(document: Json, page: number, x: number, y: number, files?: Files): string {
     const id = this.#run("engine_hit", [withFiles(document, files)], [page, Math.round(x * 1000), Math.round(y * 1000)]);
@@ -154,6 +180,11 @@ export class Engine {
   /** The printed box of every element on a page. */
   bounds(document: Json, page: number, files?: Files): Box[] {
     return this.#json<Box[]>("engine_bounds", [withFiles(document, files)], [page]) ?? [];
+  }
+
+  /** The boxes of all pages, faster than one page after the other. */
+  allBounds(document: Json, files?: Files): Box[][] {
+    return this.#json<Box[][]>("engine_bounds", [withFiles(document, files)], [-1]) ?? [];
   }
 
   /** Null when the document has no table with this id. */

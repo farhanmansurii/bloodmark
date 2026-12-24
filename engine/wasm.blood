@@ -333,15 +333,18 @@ pub fn engine_hit(doc: [u8], page: i32, x_milli: i32, y_milli: i32, mut out: [u8
     write_bytes(std.bytes.of_str(id), mut out)
 }
 
+/// Page -1 stands for all of them.
+priv fn bounds_of(doc: [u8], page: i32) -> str fails { Error } { if page < 0 { all_bounds(doc)? } else { element_bounds(doc, page.to_u64())? } }
+
 @export("engine_bounds_len")
 pub fn engine_bounds_len(doc: [u8], page: i32) -> i32 {
-    let text = element_bounds(doc, page.to_u64()) catch { _ => return -1 }
+    let text = bounds_of(doc, page) catch { _ => return -1 }
     text.len().to_i32()
 }
 
 @export("engine_bounds")
 pub fn engine_bounds(doc: [u8], page: i32, mut out: [u8]) -> i32 {
-    let text = element_bounds(doc, page.to_u64()) catch { _ => return -1 }
+    let text = bounds_of(doc, page) catch { _ => return -1 }
     write_bytes(std.bytes.of_str(text), mut out)
 }
 
@@ -422,3 +425,29 @@ pub fn engine_cache_misses(input: [u8], mut cache: [u8]) -> i32 {
     store_cache(dl.cache, mut cache)
     misses.to_i32()
 }
+
+@export("engine_pdf_info")
+pub fn engine_pdf_info(pdf: [u8], mut out: [u8]) -> i32 { write_bytes(pdf_info(pdf), mut out) }
+
+@export("engine_pdf_info_len")
+pub fn engine_pdf_info_len(pdf: [u8]) -> i32 { pdf_info(pdf).len().to_i32() }
+
+/// `plan` says which pages of the PDFs in `files` go into the new one. -1 when that cannot be done.
+@export("engine_pdf_pages")
+pub fn engine_pdf_pages(plan: [u8], files: [u8], mut out: [u8]) -> i32 {
+    let pdf = pages_from_plan(plan, files) catch { _ => return -1 }
+    write_bytes(pdf, mut out)
+}
+
+@export("engine_pdf_pages_len")
+pub fn engine_pdf_pages_len(plan: [u8], files: [u8]) -> i32 {
+    let pdf = pages_from_plan(plan, files) catch { _ => return -1 }
+    pdf.len().to_i32()
+}
+
+/// Any PDF as a document that can be changed, with its fonts and pictures inside.
+@export("engine_pdf_import")
+pub fn engine_pdf_import(pdf: [u8], mut out: [u8]) -> i32 { write_bytes(import_pdf(pdf), mut out) }
+
+@export("engine_pdf_import_len")
+pub fn engine_pdf_import_len(pdf: [u8]) -> i32 { import_pdf(pdf).len().to_i32() }

@@ -4,7 +4,7 @@
 
 **Makes PDFs, and stops the wrong ones.**
 
-[See it live](https://bloodmark-pdf.vercel.app) · [Editor](https://bloodmark-pdf.vercel.app/editor.html) · [Playground](https://bloodmark-pdf.vercel.app/playground.html) · [Guide](https://bloodmark-pdf.vercel.app/docs.html)
+[See it live](https://bloodmark-pdf.vercel.app) · [PDF tools](https://bloodmark-pdf.vercel.app/tools.html) · [Editor](https://bloodmark-pdf.vercel.app/editor.html) · [Playground](https://bloodmark-pdf.vercel.app/playground.html) · [Guide](https://bloodmark-pdf.vercel.app/docs.html)
 
 [![Thousands of wrong documents turn over and become right ones](docs/images/landing.jpg)](https://bloodmark-pdf.vercel.app)
 
@@ -21,10 +21,30 @@ Bloodmark is a PDF engine. A template and data go in, a correct PDF comes out: a
 - **Numbers you can trust.** Totals are exact and count every row, also when a table runs over three pages.
 - **Problems, not surprises.** A wrong name, a missing file or a letter that the font does not have is reported with its line and a way to fix it.
 - **The same page everywhere.** The browser, Node and the command line use one engine, so the preview is the PDF.
-- **No browser on the server.** It is one program of 2.5 MB. It prints the example report in about 0.02 seconds on an Apple M1.
+- **No browser on the server.** It is one program of 2.7 MB. It prints the example report in about 0.02 seconds on an Apple M1.
 
 > [!NOTE]
 > Bloodmark is new, and so is Blood, which is early pre-alpha. Try it, and look at your PDFs before you depend on them. The [JSON format](FORMAT.md) is the part that we promise to keep stable.
+
+## Already have a PDF?
+
+[![An invoice that became a template: its blanks are marked on the page and listed beside it](docs/images/tools.jpg)](https://bloodmark-pdf.vercel.app/tools.html)
+
+Drop a PDF on [the tools page](https://bloodmark-pdf.vercel.app/tools.html). Your browser does the work, so the file is not uploaded. There are no ads, no account and no watermark.
+
+- **Make it a template.** Your old invoice becomes a form. Type new values and save a new PDF with the same look, or take the template with you.
+- **Split and join** PDFs, and **reorder, turn or remove** pages. The pages are copied as they are, so nothing gets blurred.
+- **Sign** with your mouse or finger.
+
+To run the same page on your own computer, also without internet:
+
+```sh
+npx bloodmark tools
+```
+
+**With your ChatGPT plan.** Bloodmark finds most blanks by itself. ChatGPT can find more and give them better names. OpenAI allows this only for a program on your own computer, so it works after `npx bloodmark tools` and not on the website. It sends the words of the PDF to OpenAI, never the file, and only when you press the button.
+
+A new PDF looks very close to the old one, not always the same to the last pixel. These parts are left out, and the page tells you when that happens: emoji fonts, soft shadows, some old kinds of pictures, and PDFs with a password. A scan is one picture, so it has no words to change. The fonts come out of your PDF and still belong to their makers. The signature is a drawing of your name, not a digital certificate.
 
 ## How it works
 
@@ -124,6 +144,21 @@ bloodmark render examples/report.template.json --data examples/report.data.json 
 
 Give your agent [docs/agent-guide.md](docs/agent-guide.md). It is one page. The site has the same text at [`/llms.txt`](https://bloodmark-pdf.vercel.app/llms.txt), and an agent in the browser can drive the page with `window.bloodmark`.
 
+An agent can also call Bloodmark as a tool, and use a PDF that you already have as the example:
+
+```sh
+claude mcp add bloodmark -- npx -y bloodmark mcp   # Claude Code
+codex mcp add bloodmark -- npx -y bloodmark mcp    # Codex
+```
+
+Other programs, such as Cursor, take the same command as JSON:
+
+```json
+{ "mcpServers": { "bloodmark": { "command": "npx", "args": ["-y", "bloodmark", "mcp"] } } }
+```
+
+Then ask: "Make an invoice for Zoë Berg that looks like `old-invoice.pdf`." The agent turns the old PDF into a template, changes the data, checks it and prints the new one. This is for agents that run on your computer. A chat on a website cannot reach it.
+
 ## In your app
 
 ```js
@@ -138,13 +173,13 @@ More in [the package](npm/README.md) and in [docs/sdk.md](docs/sdk.md), also for
 
 ## Built with Blood
 
-[Blood](https://github.com/anomalyco/blood) is a new systems language by [Anomaly](https://github.com/anomalyco). Its compiler became public in December 2026. Bloodmark shows what a whole program in it looks like: about 13,600 lines of Blood that read fonts, set text, divide tables over pages, and write PDF files.
+[Blood](https://github.com/anomalyco/blood) is a new systems language by [Anomaly](https://github.com/anomalyco). Its compiler became public in December 2026. Bloodmark shows what a whole program in it looks like: about 16,900 lines of Blood that read fonts, set text, divide tables over pages, and read and write PDF files.
 
 What Blood gives us:
 
-- **One engine, two homes.** The same code becomes a native command and the WebAssembly file that draws the page in your browser, 1.2 MB with gzip.
+- **One engine, two homes.** The same code becomes a native command and the WebAssembly file that draws the page in your browser, 1.5 MB with gzip.
 - **Services in the signature.** A function lists what it uses, such as the file system. So the browser and the tests can put something else in its place.
-- **Tests next to the code.** The engine has more than 500, and `blood test` repeats only those whose result can have changed.
+- **Tests next to the code.** The engine has 129, and `blood test` repeats only those whose result can have changed.
 - **Libraries in the box.** The engine uses Blood's own `image` package, and no other library.
 
 If you are curious about Blood, start with [the engine](engine) and the [architecture](ARCHITECTURE.md).

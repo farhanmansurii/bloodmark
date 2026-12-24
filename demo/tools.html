@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en" class="bm">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>PDF tools without uploads or ads | Bloodmark</title>
+    <meta name="description" content="Split, join, reorder and sign PDFs, or turn a PDF into a template that you fill again. Free, no account, and your files stay on your computer." />
+    <link rel="canonical" href="https://bloodmark-pdf.vercel.app/tools.html" />
+    <meta property="og:title" content="PDF tools without uploads or ads" />
+    <meta property="og:description" content="Split, join, reorder and sign PDFs, or turn a PDF into a template that you fill again. Your files stay on your computer." />
+    <meta property="og:url" content="https://bloodmark-pdf.vercel.app/tools.html" />
+    <meta property="og:image" content="https://raw.githubusercontent.com/farhanmansurii/bloodmark/main/docs/images/tools.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#e6e8ea" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#343638" />
+    <link rel="icon" href="./mark.svg" type="image/svg+xml" />
+    <link rel="preload" href="./engine.wasm" as="fetch" crossorigin />
+    <script>
+      const theme = localStorage.getItem("bloodmark:theme");
+      if (theme) document.documentElement.dataset.theme = theme;
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>The PDF tools run in your browser, so they need JavaScript.</noscript>
+    <script type="module" src="/src/tools/tools.tsx"></script>
+  </body>
+</html>
