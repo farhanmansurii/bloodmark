@@ -117,7 +117,13 @@ pub struct PathEl {
     pub rule: FillRule
     /// Drawn with a `path`, such as a signature. The other shapes are backgrounds and rules.
     pub free: bool = false
+    pub start: Tip = .None
+    pub end: Tip = .None
 }
+
+/// What stands on an end of a line.
+@derive(Copy)
+pub enum Tip { None, Arrow, Triangle, Dot, Bar }
 
 /// `file` is the place of the image in the file table, counted from 1. 0 is an image that could not be loaded.
 pub struct ImageEl {

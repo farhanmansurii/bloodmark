@@ -23,6 +23,8 @@ pub struct PField {
 /// An object of the file. The packed data of a stream lies between `from` and `to`.
 pub struct PObj {
     pub num: u64
+    /// How often the number was given again.
+    pub gen: u64
     pub val: PVal
     pub from: u64
     pub to: u64
@@ -37,6 +39,10 @@ pub struct PdfFile {
     pub pages: Vec<PVal>
     /// The object numbers of the pages.
     pub page_nums: Vec<u64>
+    /// Its owner had set limits on what people may do with it.
+    pub was_locked: bool
+    /// Some of its objects came packed together.
+    pub was_packed: bool
 }
 
 /// Why a PDF cannot be used.
@@ -52,7 +58,7 @@ pub enum PdfTrouble {
 pub fn PdfTrouble.words(t: PdfTrouble) -> (str, str) {
     match t {
         .NotPdf => ("This file is not a PDF, or it is damaged.", "Open it in a PDF reader and save it again."),
-        .Locked => ("This PDF is locked.", "Open it in a PDF reader, print it to a new PDF, and use that one."),
+        .Locked => ("This PDF needs a password.", "Open it in a PDF reader with the password, print it to a new PDF, and use that one."),
         .NoPages => ("This PDF has no pages.", "Use another file."),
         .NoSuchPage => ("One of the pages is not in the file.", "Look at how many pages the file has."),
         .BadPlan => ("The list of pages cannot be read.", "Give at least one page."),
@@ -64,7 +70,7 @@ priv const MOST_UNPACKED: u64 = 256000000
 priv const DEEPEST: u64 = 64
 
 priv fn is_blank(b: u8) -> bool { b == ' ' || b == '\n' || b == '\r' || b == '\t' || b == 0 || b == 12 }
-priv fn is_break(b: u8) -> bool { is_blank(b) || b == '/' || b == '<' || b == '>' || b == '[' || b == ']' || b == '(' || b == ')' || b == '{' || b == '}' || b == '%' }
+priv fn is_break(b: u8) -> bool { if (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || b == '.' || b == '-' { return false }; is_blank(b) || b == '/' || b == '<' || b == '>' || b == '[' || b == ']' || b == '(' || b == ')' || b == '{' || b == '}' || b == '%' }
 
 priv fn hex_of(b: u8) -> Option<u8> {
     if is_digit(b) { .Some(b - '0') } else if b >= 'a' && b <= 'f' { .Some(b - 'a' + 10) } else if b >= 'A' && b <= 'F' { .Some(b - 'A' + 10) } else { .None }
@@ -87,12 +93,18 @@ priv fn word_at(b: [u8], at: u64, word: str) -> bool {
 priv fn read_number(b: [u8], mut at: u64) -> f64 {
     let minus = false
     while at < b.len() && (b[at] == '+' || b[at] == '-') { if b[at] == '-' { minus = true }; at += 1 }
+    // Up to 15 digits are exact, and more do not show on a page.
+    let (all, size) = (0u64, 0u64)
     let n: f64 = 0.0
-    while at < b.len() && is_digit(b[at]) { n = n * 10.0 + (b[at] - '0').to_u64().to_f64(); at += 1 }
+    while at < b.len() && is_digit(b[at]) {
+        if size < 15 { all = all * 10 + (b[at] - '0').to_u64(); size += 1; n = all.to_f64() } else { n = n * 10.0 }
+        at += 1
+    }
     if at < b.len() && b[at] == '.' {
         at += 1
-        let part = 0.1
-        while at < b.len() && is_digit(b[at]) { n += (b[at] - '0').to_u64().to_f64() * part; part = part / 10.0; at += 1 }
+        let part: u64 = 1
+        while at < b.len() && is_digit(b[at]) { if size < 15 { all = all * 10 + (b[at] - '0').to_u64(); size += 1; part = part * 10 }; at += 1 }
+        if part > 1 { n = all.to_f64() / part.to_f64() }
     }
     // Some programs write "12-3". A reader takes the first part.
     while at < b.len() && (b[at] == '-' || b[at] == '.' || is_digit(b[at])) { at += 1 }
@@ -165,7 +177,10 @@ priv fn read_hex(b: [u8], mut at: u64) -> Vec<u8> {
 }
 
 /// The next value, or nothing at the end.
-pub fn read_pval(b: [u8], mut at: u64, depth: u64) -> Option<PVal> {
+pub fn read_pval(b: [u8], mut at: u64, depth: u64) -> Option<PVal> { read_part(b, mut at, depth, true) }
+
+/// `refs` is false for the commands of a page, which never lead to another object.
+pub fn read_part(b: [u8], mut at: u64, depth: u64, refs: bool) -> Option<PVal> {
     skip_blank(b, mut at)
     if at >= b.len() { return .None }
     let c = b[at]
@@ -175,12 +190,12 @@ pub fn read_pval(b: [u8], mut at: u64, depth: u64) -> Option<PVal> {
         at += 2
         let fields: Vec<PField> = []
         while depth < DEEPEST {
-            let key = read_pval(b, mut at, depth + 1)
+            let key = read_part(b, mut at, depth + 1, refs)
             let .Some(.Name(name)) = key else {
                 if key is .Some(.Op(end)) && end != ">>" { continue }
                 break
             }
-            let val = read_pval(b, mut at, depth + 1) ?? PVal.Null
+            let val = read_part(b, mut at, depth + 1, refs) ?? PVal.Null
             if val is .Op(end) && end == ">>" { break }
             fields.push(PField { key: name.clone(), val })
         }
@@ -192,7 +207,7 @@ pub fn read_pval(b: [u8], mut at: u64, depth: u64) -> Option<PVal> {
         at += 1
         let items: Vec<PVal> = []
         while depth < DEEPEST {
-            let item = read_pval(b, mut at, depth + 1)
+            let item = read_part(b, mut at, depth + 1, refs)
             let .Some(v) = move item else { break }
             if v is .Op(end) && (end == "]" || end == ">>") { break }
             items.push(v)
@@ -201,7 +216,7 @@ pub fn read_pval(b: [u8], mut at: u64, depth: u64) -> Option<PVal> {
     }
     if is_digit(c) || c == '+' || c == '-' || c == '.' {
         // "12 0 R" is a reference.
-        if is_digit(c) {
+        if refs && is_digit(c) {
             let look = at
             if whole_at(b, mut look) is .Some(num) && look < b.len() && is_blank(b[look]) {
                 skip_blank(b, mut look)
@@ -383,27 +398,29 @@ pub fn PdfFile.unpack(f: PdfFile, val: PVal, packed: [u8]) -> (Vec<u8>, str) {
         let .Name(kind) = f.follow(kinds[i]) else { return (data, "?") }
         let parms = if i < how.len() { f.follow(how[i]) } else { PVal.Null }
         match kind {
-            "FlateDecode" | "Fl" => data = undo_flate(data),
+            "FlateDecode" | "Fl" => data = inflate(data, MOST_UNPACKED),
             "LZWDecode" | "LZW" => data = undo_lzw(data, (f.num(parms, "EarlyChange") ?? 1.0).to_u64()),
             "ASCII85Decode" | "A85" => data = undo_ascii85(data),
             "ASCIIHexDecode" | "AHx" => { let at: u64 = 0; let text: Vec<u8> = ['<']; for c in data { text.push(c) }; data = read_hex(text, mut at) },
             "RunLengthDecode" | "RL" => data = undo_run_length(data),
+            "Crypt" => continue,
+            "JBIG2Decode" => {
+                let shared: Vec<u8> = if parms.raw("JBIG2Globals") is .Some(v) { f.stream_of(v) } else { [] }
+                let .Some(dots) = read_jbig2(shared, data.clone()) else { return (data, kind.clone()) }
+                data = dots.packed()
+                continue
+            },
+            "CCITTFaxDecode" | "CCF" => {
+                let shape = FaxShape { k: (f.num(parms, "K") ?? 0.0).to_i64(), wide: f.count(parms, "Columns", 1728.0), high: std.num.min(std.num.max(f.count(parms, "Rows", 0.0), f.count(val, "Height", 0.0)), 100000), aligned: f.field(parms, "EncodedByteAlign") is .Bool(true) }
+                data = undo_fax(data, shape, f.field(parms, "BlackIs1") is .Bool(true))
+                continue
+            },
             _ => return (data, kind.clone()),
         }
-        data = undo_predictor(data, f.count(parms, "Predictor", 1.0), f.count(parms, "Colors", 1.0), f.count(parms, "BitsPerComponent", 8.0), f.count(parms, "Columns", 1.0))
+        let how = f.count(parms, "Predictor", 1.0)
+        if how > 1 { data = undo_predictor(data, how, f.count(parms, "Colors", 1.0), f.count(parms, "BitsPerComponent", 8.0), f.count(parms, "Columns", 1.0)) }
     }
     (data, "")
-}
-
-/// Unpacks as much as there is. A cut off file still shows what it has.
-priv fn undo_flate(b: Vec<u8>) -> Vec<u8> {
-    let options = std.compress.deflate.Options { max_out: MOST_UNPACKED, ..std.compress.deflate.Options.default() }
-    let out: Vec<u8> = []
-    let _ = try { std.compress.deflate.inflate_zlib_into(b, options, mut out)? } catch { _ => {
-        out.clear()
-        if b.len() > 2 { try { std.compress.deflate.inflate_into(b[2..], options, mut out)? } catch { _ => 0 } } else { 0 }
-    } }
-    out
 }
 
 pub fn PdfFile.stream(f: PdfFile, at: u64) -> (Vec<u8>, str) { f.unpack(f.objs[at].val, f.bytes[f.objs[at].from..f.objs[at].to]) }
@@ -446,6 +463,8 @@ priv fn find_objects(mut f: PdfFile, mut trailers: Vec<PVal>) {
         skip_blank(f.bytes, mut look)
         let second = look
         let ok = look > gap && whole_at(f.bytes, mut look) is .Some(_) && look > second
+        let again = second
+        let gen = whole_at(f.bytes, mut again) ?? 0
         skip_blank(f.bytes, mut look)
         if !ok || !word_at(f.bytes, look, "obj") { at = gap; continue }
         look += 3
@@ -464,7 +483,7 @@ priv fn find_objects(mut f: PdfFile, mut trailers: Vec<PVal>) {
             if val.raw("Type") is .Some(.Name(kind)) && kind == "XRef" { trailers.push(val.clone()) }
         }
         f.index.insert(num, f.objs.len())
-        f.objs.push(PObj { num, val, from, to })
+        f.objs.push(PObj { num, gen, val, from, to })
         at = look
     }
 }
@@ -474,6 +493,7 @@ priv fn open_packed(mut f: PdfFile) {
     let count = f.objs.len()
     for i in 0..count {
         if f.objs[i].to == 0 || f.name(f.objs[i].val, "Type") != "ObjStm" || f.index.lookup(f.objs[i].num) != .Some(i) { continue }
+        f.was_packed = true
         let (data, _) = f.stream(i)
         let first = (f.num(f.objs[i].val, "First") ?? 0.0).to_u64()
         let n = std.num.min((f.num(f.objs[i].val, "N") ?? 0.0).to_u64(), 100000)
@@ -486,7 +506,7 @@ priv fn open_packed(mut f: PdfFile) {
             if f.index.lookup(num.to_u64()) is .Some(old) && old < count && f.objs[old].num == num.to_u64() && old > i { continue }
             let val = read_pval(data, mut start, 0) ?? PVal.Null
             f.index.insert(num.to_u64(), f.objs.len())
-            f.objs.push(PObj { num: num.to_u64(), val, from: 0, to: 0 })
+            f.objs.push(PObj { num: num.to_u64(), gen: 0, val, from: 0, to: 0 })
         }
     }
 }
@@ -517,13 +537,17 @@ priv fn find_pages(mut f: PdfFile, node: PVal, above: Vec<PField>, mut seen: Set
     f.page_nums.push(num)
 }
 
-pub fn open_pdf(bytes: [u8]) -> PdfFile fails { PdfTrouble } {
+pub fn open_pdf(bytes: [u8]) -> PdfFile fails { PdfTrouble } { open_pdf_with(bytes, "")? }
+
+pub fn open_pdf_with(bytes: [u8], password: str) -> PdfFile fails { PdfTrouble } {
     let head = find_bytes(bytes[0..std.num.min(bytes.len(), 1024)], "%PDF-", 0)
     if head is .None { fail .NotPdf }
-    let f = PdfFile { bytes: bytes.to_vec(), objs: [], index: Map.new(), root: .Null, pages: [], page_nums: [] }
+    let f = PdfFile { bytes: bytes.to_vec(), objs: [], index: Map.new(), root: .Null, pages: [], page_nums: [], was_locked: false, was_packed: false }
     let trailers: Vec<PVal> = []
     find_objects(mut f, mut trailers)
-    for t in trailers { if t.raw("Encrypt") is .Some(_) { fail .Locked } }
+    // A length that stands in an object of its own can come after its stream.
+    for i in 0..f.objs.len() { if f.objs[i].from > 0 && f.objs[i].val.raw("Length") is .Some(.Ref(_)) { f.objs[i].to = stream_end(f.bytes, f.objs[i].from, f.num(f.objs[i].val, "Length")) } }
+    for t in trailers { if f.field(t, "Encrypt") is .Dict(d) { if !f.unlock(.Dict(d.clone()), t, password) { fail .Locked }; break } }
     open_packed(mut f)
     for t in trailers { if f.field(t, "Root") is .Dict(d) { f.root = .Dict(d.clone()) } }
     if f.root is .Null { for i in 0..f.objs.len() { if f.name(f.objs[i].val, "Type") == "Catalog" { f.root = f.objs[i].val.clone() } } }
@@ -583,7 +607,7 @@ pub fn PdfFile.content(f: PdfFile, page: PVal) -> Vec<u8> {
     }
     let out: Vec<u8> = []
     for part in parts {
-        for b in f.stream_of(part) { out.push(b) }
+        out.push_bytes(f.stream_of(part))
         out.push('\n')
     }
     out

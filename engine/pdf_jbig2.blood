@@ -1,0 +1,747 @@
+namespace bloodmark
+
+// Unpacks JBIG2, the packing of black and white scans. It keeps each letter once and says where it stands.
+
+/// A black and white picture with one byte for each dot, where 1 is black.
+pub struct Dots { pub w: u64, pub h: u64, pub d: Vec<u8> }
+
+/// Bigger pictures than this are an attack.
+priv const MOST_DOTS: u64 = 100000000
+
+priv fn Dots.new(w: u64, h: u64) -> Dots { if w > 1000000 || h > 1000000 || w * h > MOST_DOTS { Dots { w: 0, h: 0, d: [] } } else { Dots { w, h, d: Vec.filled(w * h, 0) } } }
+priv fn Dots.get(p: Dots, x: i64, y: i64) -> u64 {
+    if x < 0 || y < 0 || x >= p.w.to_i64() || y >= p.h.to_i64() { 0 } else { p.d[y.to_u64() * p.w + x.to_u64()].to_u64() }
+}
+
+/// Puts a picture on another one: 0 or, 1 and, 2 xor, 3 the same, 4 in place of it.
+priv fn Dots.put(mut p: Dots, s: Dots, x: i64, y: i64, how: u64) {
+    // Work out the part inside once; the mixing is chosen outside the loops.
+    let (dw, dh, sw, sh) = (p.w.to_i64(), p.h.to_i64(), s.w.to_i64(), s.h.to_i64())
+    if s.w == 0 || s.h == 0 || p.w == 0 || p.h == 0 || x >= dw || y >= dh || x < 0 - sw || y < 0 - sh { return }
+    let (sx0, sy0) = (if x < 0 { 0 - x } else { 0 }, if y < 0 { 0 - y } else { 0 })
+    let (dx0, dy0) = (if x < 0 { 0 } else { x }, if y < 0 { 0 } else { y })
+    let (wide, high) = (std.num.min(sw - sx0, dw - dx0), std.num.min(sh - sy0, dh - dy0))
+    let (sx, sy, dx, dy) = (sx0.to_u64(), sy0.to_u64(), dx0.to_u64(), dy0.to_u64())
+    let (cw, ch) = (wide.to_u64(), high.to_u64())
+    // Each row is taken as a view of exactly `cw` dots, so the inner loops need no bound work.
+    if how == 0 {
+        for j in 0..ch {
+            let (dst, src) = ((dy + j) * p.w + dx, (sy + j) * s.w + sx)
+            let pd = p.d.slice_mut(dst, dst + cw)
+            let ps = s.d[src..src + cw]
+            for i in 0..cw { pd[i] = pd[i] | ps[i] }
+        }
+        return
+    }
+    if how == 2 {
+        for j in 0..ch {
+            let (dst, src) = ((dy + j) * p.w + dx, (sy + j) * s.w + sx)
+            let pd = p.d.slice_mut(dst, dst + cw)
+            let ps = s.d[src..src + cw]
+            for i in 0..cw { pd[i] = pd[i] ^ ps[i] }
+        }
+        return
+    }
+    if how == 3 {
+        for j in 0..ch {
+            let (dst, src) = ((dy + j) * p.w + dx, (sy + j) * s.w + sx)
+            let pd = p.d.slice_mut(dst, dst + cw)
+            let ps = s.d[src..src + cw]
+            for i in 0..cw { pd[i] = 1 - (pd[i] ^ ps[i]) }
+        }
+        return
+    }
+    if how == 1 {
+        for j in 0..ch {
+            let (dst, src) = ((dy + j) * p.w + dx, (sy + j) * s.w + sx)
+            let pd = p.d.slice_mut(dst, dst + cw)
+            let ps = s.d[src..src + cw]
+            for i in 0..cw { pd[i] = pd[i] & ps[i] }
+        }
+        return
+    }
+    // 4 or more puts the picture in place, as before.
+    for j in 0..ch {
+        let (dst, src) = ((dy + j) * p.w + dx, (sy + j) * s.w + sx)
+        p.d.copy_from_slice(dst, s.d.view_of(), src, cw)
+    }
+}
+
+/// One bit for each dot, where 0 is black, as a PDF wants it.
+pub fn Dots.packed(p: Dots) -> Vec<u8> {
+    let row = (p.w + 7) / 8
+    let out: Vec<u8> = Vec.filled(row * p.h, 255)
+    // Build each byte at once: a black dot clears its bit, the rest stay 1.
+    for y in 0..p.h {
+        let base = y * p.w
+        let x: u64 = 0
+        while x < p.w {
+            let byte: u8 = 0
+            for i in 0..8 {
+                if x + i < p.w { if p.d[base + x + i] == 1 { byte = byte | (128u8 >> i.to_u8()) } }
+            }
+            out[y * row + x / 8] = 255u8 ^ byte
+            x += 8
+        }
+    }
+    out
+}
+
+priv fn Dots.piece(p: Dots, x: i64, y: i64, w: u64, h: u64) -> Dots {
+    let out = Dots.new(w, h)
+    for j in 0..out.h { for i in 0..out.w { out.d[j * w + i] = p.get(x + i.to_i64(), y + j.to_i64()).to_u8() } }
+    out
+}
+
+/// The tables of the standard, as "lowest number, length of the code, bits that follow". L goes down without an end, U goes up, O is the end of a list.
+const HUFFMAN: [str; 15] = [
+    "0,1,4 16,2,8 272,3,16 65808,3,U",
+    "0,1,0 1,2,0 2,3,0 3,4,3 11,5,6 75,6,U 0,6,O",
+    "-256,8,8 0,1,0 1,2,0 2,3,0 3,4,3 11,5,6 -257,8,L 75,7,U 0,6,O",
+    "1,1,0 2,2,0 3,3,0 4,4,3 12,5,6 76,5,U",
+    "-255,7,8 1,1,0 2,2,0 3,3,0 4,4,3 12,5,6 -256,7,L 76,6,U",
+    "-2048,5,10 -1024,4,9 -512,4,8 -256,4,7 -128,5,6 -64,5,5 -32,4,5 0,2,7 128,3,7 256,3,8 512,4,9 1024,4,10 -2049,6,L 2048,6,U",
+    "-1024,4,9 -512,3,8 -256,4,7 -128,5,6 -64,5,5 -32,4,5 0,4,5 32,5,5 64,5,6 128,4,7 256,3,8 512,3,9 1024,3,10 -1025,5,L 2048,5,U",
+    "-15,8,3 -7,9,1 -5,8,1 -3,9,0 -2,7,0 -1,4,0 0,2,1 2,5,0 3,6,0 4,3,4 20,6,1 22,4,4 38,4,5 70,5,6 134,5,7 262,6,7 390,7,8 646,6,10 -16,9,L 1670,9,U 0,2,O",
+    "-31,8,4 -15,9,2 -11,8,2 -7,9,1 -5,7,1 -3,4,1 -1,3,1 1,3,1 3,5,1 5,6,1 7,3,5 39,6,2 43,4,5 75,4,6 139,5,7 267,5,8 523,6,8 779,7,9 1291,6,11 -32,9,L 3339,9,U 0,2,O",
+    "-21,7,4 -5,8,0 -4,7,0 -3,5,0 -2,2,2 2,5,0 3,6,0 4,7,0 5,8,0 6,2,6 70,5,5 102,6,5 134,6,6 198,6,7 326,6,8 582,6,9 1094,6,10 2118,7,11 -22,8,L 4166,8,U 0,2,O",
+    "1,1,0 2,2,1 4,4,0 5,4,1 7,5,1 9,5,2 13,6,2 17,7,2 21,7,3 29,7,4 45,7,5 77,7,6 141,7,U",
+    "1,1,0 2,2,0 3,3,1 5,5,0 6,5,1 8,6,1 10,7,0 11,7,1 13,7,2 17,7,3 25,7,4 41,8,5 73,8,U",
+    "1,1,0 2,3,0 3,4,0 4,5,0 5,4,1 7,3,3 15,6,1 17,6,2 21,6,3 29,6,4 45,6,5 77,7,6 141,7,U",
+    "-2,3,0 -1,3,0 0,1,0 1,3,0 2,3,0",
+    "-24,7,4 -8,6,2 -4,5,1 -2,4,0 -1,3,0 0,1,0 1,3,0 2,4,0 3,5,1 5,6,2 9,7,4 -25,7,L 25,7,U",
+]
+
+@derive(Copy)
+struct CodeLine { low: i64, size: u64, bits: u64, kind: u8, code: u64 }
+
+/// Gives each line its code: shorter codes first, then in order.
+priv fn coded(lines: Vec<CodeLine>) -> Vec<CodeLine> {
+    let out = lines.clone()
+    let code: u64 = 0
+    for size in 1..65 {
+        code = (code & 0x3FFFFFFFFFFFFFFF) << 1
+        for i in 0..out.len() { if out[i].size == size { out[i].code = code; code += 1 } }
+    }
+    out
+}
+
+priv fn standard_table(k: u64) -> Vec<CodeLine> {
+    let out: Vec<CodeLine> = []
+    for item in HUFFMAN[k - 1].split(" ") {
+        let part = item.split(",")
+        let kind: u8 = if part[2] == "L" { 1 } else if part[2] == "O" { 2 } else { 0 }
+        out.push(CodeLine { low: std.num.parse_i64(part[0]) catch { _ => 0 }, size: std.num.parse_u64(part[1]) catch { _ => 0 }, bits: if part[2] == "L" || part[2] == "U" { 32 } else if part[2] == "O" { 0 } else { std.num.parse_u64(part[2]) catch { _ => 0 } }, kind, code: 0 })
+    }
+    coded(out)
+}
+
+/// Reads bits and whole numbers.
+struct Taker { b: Vec<u8>, at: u64 }
+
+priv fn Taker.bits(mut t: Taker, n: u64) -> u64 {
+    let out: u64 = 0
+    for _ in 0..n {
+        let i = t.at / 8
+        out = ((out & 0x7FFFFFFFFFFFFFFF) << 1) | (if i < t.b.len() { (t.b[i].to_u64() >> (7 - t.at % 8)) & 1 } else { 0 })
+        t.at += 1
+    }
+    out
+}
+priv fn Taker.done(t: Taker) -> bool { t.at >= t.b.len() * 8 }
+priv fn Taker.whole(mut t: Taker) -> u64 { t.at = (t.at + 7) / 8 * 8; t.at / 8 }
+priv fn Taker.signed(mut t: Taker) -> i64 { let v = t.bits(32).to_i64(); if v >= 2147483648 { v - 4294967296 } else { v } }
+priv fn Taker.small(mut t: Taker) -> i64 { let v = t.bits(8).to_i64(); if v > 127 { v - 256 } else { v } }
+
+/// A number by its table. Nothing at the end of a list.
+priv fn Taker.number(mut t: Taker, table: Vec<CodeLine>) -> Option<i64> {
+    let code: u64 = 0
+    for size in 1..65 {
+        code = ((code & 0x3FFFFFFFFFFFFFFF) << 1) | t.bits(1)
+        for x in table {
+            if x.size != size || x.code != code { continue }
+            if x.kind == 2 { return .None }
+            let more = t.bits(x.bits).to_i64()
+            return .Some(if x.kind == 1 { x.low - more } else { x.low + more })
+        }
+    }
+    .None
+}
+
+/// What the arithmetic decoder has learned: one list for each kind of number.
+struct Learned { nums: Vec<Vec<u8>>, ids: Vec<u8>, dots: Vec<u8>, fine: Vec<u8> }
+
+priv fn Learned.new(id_bits: u64) -> Learned {
+    let nums: Vec<Vec<u8>> = []
+    for _ in 0..13 { nums.push(Vec.filled(512, 0)) }
+    Learned { nums, ids: Vec.filled(1u64 << std.num.min(id_bits + 1, 24), 0), dots: Vec.filled(65536, 0), fine: Vec.filled(8192, 0) }
+}
+
+// The places of the kinds in `nums`.
+priv const DH: u64 = 0
+priv const DW: u64 = 1
+priv const EX: u64 = 2
+priv const AI: u64 = 3
+priv const DT: u64 = 4
+priv const FS: u64 = 5
+priv const DS: u64 = 6
+priv const IT: u64 = 7
+priv const RI: u64 = 8
+priv const RDW: u64 = 9
+priv const RDH: u64 = 10
+priv const RDX: u64 = 11
+priv const RDY: u64 = 12
+
+priv fn Mq.number(mut d: Mq, mut cx: Vec<u8>) -> Option<i64> {
+    let before: u64 = 1
+    let minus = mq_next(mut d, mut cx, mut before)
+    let (bits, add): (u64, u64) = (32, 4436)
+    for (b, a) in [(2u64, 0u64), (4, 4), (6, 20), (8, 84), (12, 340)] { if bits == 32 && add == 4436 && mq_next(mut d, mut cx, mut before) == 0 { bits = b; add = a } }
+    let v: u64 = 0
+    for _ in 0..bits { v = (v << 1) | mq_next(mut d, mut cx, mut before) }
+    let n = (v + add).to_i64()
+    if minus == 0 { .Some(n) } else if n == 0 { .None } else { .Some(0 - n) }
+}
+
+priv fn mq_next(mut d: Mq, mut cx: Vec<u8>, mut before: u64) -> u64 {
+    let b = d.bit(mut cx, before).to_u64()
+    before = if before < 256 { (before << 1) | b } else { (((before << 1) | b) & 511) | 256 }
+    b
+}
+
+/// The places of the free dots around a dot.
+priv fn usual_spots(form: u64) -> Vec<(i64, i64)> {
+    match form { 0 => [(3, -1), (-3, -1), (2, -2), (-2, -2)], 1 => [(3, -1)], _ => [(2, -1)] }
+}
+
+/// Reads a picture dot by dot. The dots above and to the left say what is likely.
+priv fn read_dots(mut d: Mq, mut cx: Vec<u8>, w: u64, h: u64, form: u64, typical: bool, spots: Vec<(i64, i64)>, skip: Dots) -> Dots {
+    let p = Dots.new(w, h)
+    // For each form: dots taken from this row, then for the two rows above how many and how far to the right.
+    let (own, n1, r1, n2, r2): (u64, u64, u64, u64, u64) = match form { 0 => (4, 5, 2, 3, 1), 1 => (3, 5, 2, 4, 2), 2 => (2, 4, 1, 3, 1), _ => (4, 5, 1, 0, 0) }
+    // The free dots mostly stand right beside the others, and then each row is one piece.
+    let usual = spots == usual_spots(form)
+    if usual { match form { 0 => { n1 = 7; r1 = 3; n2 = 5; r2 = 2 }, 1 => { n1 = 6; r1 = 3 }, 2 => { n1 = 5; r1 = 2 }, _ => { n1 = 6; r1 = 2 } } }
+    let above = if usual { own + n1 } else { 0 }
+    let (m0, m1, m2) = ((1u64 << own) - 1, (1u64 << n1) - 1, (1u64 << n2) - 1)
+    let same = false
+    for y in 0..p.h {
+        if typical {
+            if d.bit(mut cx, match form { 0 => 0x9B25, 1 => 0x0795, 2 => 0x00E5, _ => 0x0195 }) == 1 { same = !same }
+            if same { if y > 0 { for x in 0..w { p.d[y * w + x] = p.d[(y - 1) * w + x] } }; continue }
+        }
+        let (row, up, top) = (y * w, if y > 0 { (y - 1) * w } else { 0 }, if y > 1 { (y - 2) * w } else { 0 })
+        let (a, b, c): (u64, u64, u64) = (0, 0, 0)
+        if y > 0 { for x in 0..r1 { b = (b << 1) | (if x < w { p.d[up + x].to_u64() } else { 0 }) } }
+        if y > 1 { for x in 0..r2 { c = (c << 1) | (if x < w { p.d[top + x].to_u64() } else { 0 }) } }
+        for x in 0..w {
+            b = ((b << 1) | (if y > 0 && x + r1 < w { p.d[up + x + r1].to_u64() } else { 0 })) & m1
+            c = ((c << 1) | (if y > 1 && x + r2 < w { p.d[top + x + r2].to_u64() } else { 0 })) & m2
+            let bit: u64 = 0
+            if skip.w == 0 || skip.d[row + x] == 0 {
+                let (ix, iy) = (x.to_i64(), y.to_i64())
+                let f0 = if usual { 0 } else { p.get(ix + spots[0].0, iy + spots[0].1) }
+                let at = if usual { a | (b << own) | (c << above) } else { match form {
+                    0 => a | (f0 << 4) | (b << 5) | (p.get(ix + spots[1].0, iy + spots[1].1) << 10) | (p.get(ix + spots[2].0, iy + spots[2].1) << 11) | (c << 12) | (p.get(ix + spots[3].0, iy + spots[3].1) << 15),
+                    1 => a | (f0 << 3) | (b << 4) | (c << 9),
+                    2 => a | (f0 << 2) | (b << 3) | (c << 7),
+                    _ => a | (f0 << 4) | (b << 5),
+                } }
+                bit = d.bit(mut cx, at).to_u64()
+                p.d[row + x] = bit.to_u8()
+            }
+            a = ((a << 1) | bit) & m0
+        }
+    }
+    p
+}
+
+/// Reads a picture that is almost like `r`, which stands `dx` and `dy` further on.
+priv fn read_changes(mut d: Mq, mut cx: Vec<u8>, w: u64, h: u64, form: u64, r: Dots, dx: i64, dy: i64, typical: bool, spots: Vec<(i64, i64)>) -> Dots {
+    let p = Dots.new(w, h)
+    let same = false
+    // Sliding 3-bit windows over the row above in `p` and the three rows of `r` (bits: left, centre, right).
+    for j in 0..p.h {
+        if typical && d.bit(mut cx, if form == 0 { 0x100 } else { 0x80 }) == 1 { same = !same }
+        let (y, ry) = (j.to_i64(), j.to_i64() - dy)
+        let rx0 = 0 - dx
+        let left: u64 = 0
+        let wp: u64 = if j > 0 { (p.get(-1, y - 1) << 2) | (p.get(0, y - 1) << 1) | p.get(1, y - 1) } else { 0 }
+        let (wup, wmid, wdown) = ((r.get(rx0 - 1, ry - 1) << 2) | (r.get(rx0, ry - 1) << 1) | r.get(rx0 + 1, ry - 1), (r.get(rx0 - 1, ry) << 2) | (r.get(rx0, ry) << 1) | r.get(rx0 + 1, ry), (r.get(rx0 - 1, ry + 1) << 2) | (r.get(rx0, ry + 1) << 1) | r.get(rx0 + 1, ry + 1))
+        for i in 0..w {
+            let x = i.to_i64()
+            let rx = x - dx
+            let bit: u64 = 0
+            let shortcut = false
+            if same {
+                let sum = (wup & 1) + ((wup >> 1) & 1) + ((wup >> 2) & 1) + (wmid & 1) + ((wmid >> 1) & 1) + ((wmid >> 2) & 1) + (wdown & 1) + ((wdown >> 1) & 1) + ((wdown >> 2) & 1)
+                if sum == 0 || sum == 9 { bit = sum / 9; shortcut = true }
+            }
+            if shortcut {
+                p.d[j * w + i] = bit.to_u8()
+                left = bit
+            } else {
+                let at = left | ((wp & 1) << 1) | (((wp >> 1) & 1) << 2)
+                let at = if form == 0 {
+                    at | (p.get(x + spots[0].0, y + spots[0].1) << 3) | ((wdown & 1) << 4) | (((wdown >> 1) & 1) << 5) | (((wdown >> 2) & 1) << 6) | ((wmid & 1) << 7) | (((wmid >> 1) & 1) << 8) | (((wmid >> 2) & 1) << 9) | ((wup & 1) << 10) | (((wup >> 1) & 1) << 11) | (r.get(rx + spots[1].0, ry + spots[1].1) << 12)
+                } else {
+                    at | (((wp >> 2) & 1) << 3) | ((wdown & 1) << 4) | (((wdown >> 1) & 1) << 5) | ((wmid & 1) << 6) | (((wmid >> 1) & 1) << 7) | (((wmid >> 2) & 1) << 8) | (((wup >> 1) & 1) << 9)
+                }
+                bit = d.bit(mut cx, at).to_u64()
+                p.d[j * w + i] = bit.to_u8()
+                left = bit
+            }
+            wp = if j > 0 { ((wp << 1) | p.get(x + 2, y - 1)) & 7 } else { 0 }
+            wup = ((wup << 1) | r.get(rx + 2, ry - 1)) & 7
+            wmid = ((wmid << 1) | r.get(rx + 2, ry)) & 7
+            wdown = ((wdown << 1) | r.get(rx + 2, ry + 1)) & 7
+        }
+    }
+    p
+}
+
+/// A picture packed like a fax. Returns how many bytes it took.
+priv fn read_fax_dots(b: [u8], w: u64, h: u64) -> (Dots, u64) {
+    let p = Dots.new(w, h)
+    if p.w == 0 || p.h == 0 { return (p, 0) }
+    let bits = FaxBits.new(b)
+    let rows = bits.rows(FaxShape { k: -1, wide: w, high: h, aligned: false })
+    for y in 0..std.num.min(rows.len(), h) {
+        let i: u64 = 0
+        while i < rows[y].len() {
+            let end = if i + 1 < rows[y].len() { rows[y][i + 1] } else { w }
+            for x in rows[y][i]..std.num.max(end, rows[y][i]) { p.d[y * w + x] = 1 }
+            i += 2
+        }
+    }
+    // The mark at the end can be there or not.
+    if bits.look(24) == 0x1001 { bits.at += 24 }
+    (p, (bits.at + 7) / 8)
+}
+
+/// Everything that places letters: which ones, in which corner and order, and with which tables.
+struct Placing {
+    huff: bool
+    fine: bool
+    w: u64
+    h: u64
+    count: u64
+    strip_bits: u64
+    id_bits: u64
+    corner: u64
+    turned: bool
+    how: u64
+    black: bool
+    gap: i64
+    form: u64
+    spots: Vec<(i64, i64)>
+    ids: Vec<CodeLine>
+    /// First place, next place, line, and the four changes of a letter with their size in bytes.
+    tables: Vec<Vec<CodeLine>>
+}
+
+/// The bits come from tables or from the arithmetic decoder, never from both.
+struct Source { t: Taker, d: Mq }
+
+priv fn Source.num(mut s: Source, mut l: Learned, q: Placing, kind: u64, table: u64) -> Option<i64> {
+    if q.huff { s.t.number(q.tables[table]) } else { s.d.number(mut l.nums[kind]) }
+}
+
+priv fn Source.id(mut s: Source, mut l: Learned, q: Placing) -> u64 {
+    if q.huff { return if q.ids.is_empty() { s.t.bits(q.id_bits) } else { (s.t.number(q.ids) ?? 0).to_u64() } }
+    let at: u64 = 1
+    for _ in 0..q.id_bits { at = (at << 1) | s.d.bit(mut l.ids, at).to_u64() }
+    at - (1 << q.id_bits)
+}
+
+priv fn place_letters(mut s: Source, mut l: Learned, q: Placing, letters: Vec<Dots>) -> Dots {
+    let p = Dots.new(q.w, q.h)
+    if q.black { for i in 0..p.d.len() { p.d[i] = 1 } }
+    let strips = (1u64 << q.strip_bits).to_i64()
+    let line = 0 - (s.num(mut l, q, DT, 2) ?? 0) * strips
+    let first: i64 = 0
+    let n: u64 = 0
+    while n < q.count {
+        if (q.huff && s.t.done()) || (!q.huff && s.d.at > s.d.end + 1000) { break }
+        line += (s.num(mut l, q, DT, 2) ?? 0) * strips
+        first += s.num(mut l, q, FS, 0) ?? 0
+        let place = first
+        let begun = false
+        while n < q.count + 1 {
+            if begun {
+                let .Some(next) = s.num(mut l, q, DS, 1) else { break }
+                place += next + q.gap
+            }
+            begun = true
+            if n >= q.count { break }
+            n += 1
+            let across = line
+            if strips > 1 { across += if q.huff { s.t.bits(q.strip_bits).to_i64() } else { s.d.number(mut l.nums[IT]) ?? 0 } }
+            let id = s.id(mut l, q)
+            let changed = q.fine && (if q.huff { s.t.bits(1) == 1 } else { (s.d.number(mut l.nums[RI]) ?? 0) == 1 })
+            if id >= letters.len() { continue }
+            let letter = letters[id].clone()
+            if changed { letter = s.change(mut l, q, letter) }
+            let (w, h) = (letter.w.to_i64(), letter.h.to_i64())
+            // 0 bottom left, 1 top left, 2 bottom right, 3 top right.
+            if !q.turned && q.corner > 1 { place += w - 1 }
+            if q.turned && q.corner % 2 == 0 { place += h - 1 }
+            let (x, y) = if q.turned { (across, place) } else { (place, across) }
+            p.put(letter, if q.corner > 1 { x - w + 1 } else { x }, if q.corner % 2 == 0 { y - h + 1 } else { y }, q.how)
+            if !q.turned && q.corner < 2 { place += w - 1 }
+            if q.turned && q.corner % 2 == 1 { place += h - 1 }
+        }
+    }
+    p
+}
+
+/// A letter that differs a little from the one in the list.
+priv fn Source.change(mut s: Source, mut l: Learned, q: Placing, letter: Dots) -> Dots {
+    let dw = s.num(mut l, q, RDW, 3) ?? 0
+    let dh = s.num(mut l, q, RDH, 4) ?? 0
+    let dx = s.num(mut l, q, RDX, 5) ?? 0
+    let dy = s.num(mut l, q, RDY, 6) ?? 0
+    let (w, h) = (std.num.clamp(letter.w.to_i64() + dw, 0, 100000).to_u64(), std.num.clamp(letter.h.to_i64() + dh, 0, 100000).to_u64())
+    let (x, y) = ((dw >> 1) + dx, (dh >> 1) + dy)
+    if !q.huff { return read_changes(mut s.d, mut l.fine, w, h, q.form, letter, x, y, false, q.spots) }
+    let size = std.num.max(s.t.number(q.tables[7]) ?? 0, 0).to_u64()
+    let from = s.t.whole()
+    let d = Mq.new(s.t.b.clone(), from, from + size)
+    let out = read_changes(mut d, mut l.fine, w, h, q.form, letter, x, y, false, q.spots)
+    s.t.at = (from + size) * 8
+    out
+}
+
+priv fn bits_for(n: u64) -> u64 { let k: u64 = 0; while k < 40 && (1u64 << k) < n { k += 1 }; k }
+
+/// One part of the file with what later parts need of it.
+struct Part {
+    num: u64
+    letters: Vec<Dots>
+    /// The picture of a part that others change or that patterns come from.
+    dots: Option<Dots>
+    table: Vec<CodeLine>
+    learned: Option<Learned>
+}
+
+struct Region { w: u64, h: u64, x: i64, y: i64, how: u64 }
+
+priv fn Taker.region(mut t: Taker) -> Region {
+    let (w, h, x, y) = (t.bits(32), t.bits(32), t.signed(), t.signed())
+    Region { w, h, x, y, how: t.bits(8) & 7 }
+}
+
+priv fn Taker.spots(mut t: Taker, n: u64) -> Vec<(i64, i64)> { let out: Vec<(i64, i64)> = []; for _ in 0..n { let x = t.small(); out.push((x, t.small())) }; out }
+
+/// Picks the next table: one of the standard, or the next one that this part brings.
+priv fn pick_table(which: u64, standard: [u64], own: Vec<Vec<CodeLine>>, mut used: u64) -> Vec<CodeLine> {
+    if which < standard.len() { return standard_table(standard[which]) }
+    used += 1
+    if used <= own.len() { own[used - 1].clone() } else { standard_table(1) }
+}
+
+/// Reads a list of letters.
+priv fn read_letters(move b: Vec<u8>, given: Vec<Dots>, own: Vec<Vec<CodeLine>>, before: Option<Learned>) -> Part {
+    let t = Taker { b, at: 0 }
+    let flags = t.bits(16)
+    let (huff, fine) = ((flags & 1) == 1, (flags & 2) > 0)
+    let form = (flags >> 10) & 3
+    let fine_form = (flags >> 12) & 1
+    let used: u64 = 0
+    let heights = pick_table((flags >> 2) & 3, [4, 5], own, mut used)
+    let widths = pick_table((flags >> 4) & 3, [2, 3], own, mut used)
+    let sizes = pick_table((flags >> 6) & 1, [1], own, mut used)
+    let counts = pick_table((flags >> 7) & 1, [1], own, mut used)
+    let spots = if huff { usual_spots(0) } else { t.spots(if form == 0 { 4 } else { 1 }) }
+    let fine_spots: Vec<(i64, i64)> = if fine && fine_form == 0 { t.spots(2) } else { [] }
+    let shown = t.bits(32)
+    let fresh = t.bits(32)
+    let letters = given.clone()
+    let all = given.len() + std.num.min(fresh, 1000000)
+    let id_bits = if huff { std.num.max(bits_for(all), 1) } else { bits_for(all) }
+    let l = Learned.new(id_bits)
+    if (flags & 256) > 0 && before is .Some(old) { l.dots = old.dots.clone(); l.fine = old.fine.clone() }
+    let from = t.whole()
+    let s = Source { t: Taker { b: t.b.clone(), at: t.at }, d: Mq.new(t.b.clone(), from, t.b.len()) }
+    let tables: Vec<Vec<CodeLine>> = []
+    if huff { for k in [6u64, 8, 11, 15, 15, 15, 15, 1] { tables.push(standard_table(k)) } }
+    let q = Placing { huff, fine: true, w: 0, h: 0, count: 0, strip_bits: 0, id_bits, corner: 1, turned: false, how: 0, black: false, gap: 0, form: fine_form, spots: fine_spots.clone(), ids: [], tables: tables.clone() }
+    let none = Dots { w: 0, h: 0, d: [] }
+    let high: i64 = 0
+    while letters.len() < all {
+        if (huff && s.t.done()) || (!huff && s.d.at > s.d.end + 1000) { break }
+        high += (if huff { s.t.number(heights) } else { s.d.number(mut l.nums[DH]) }) ?? 0
+        if high < 0 || high > 65535 { break }
+        let h = high.to_u64()
+        let wide: i64 = 0
+        let row: Vec<u64> = []
+        let total: u64 = 0
+        while letters.len() + row.len() <= all {
+            let .Some(more) = (if huff { s.t.number(widths) } else { s.d.number(mut l.nums[DW]) }) else { break }
+            if letters.len() + row.len() == all { break }
+            wide += more
+            if wide < 0 || wide > 65535 { return Part { num: 0, letters: [], dots: .None, table: [], learned: .None } }
+            let w = wide.to_u64()
+            total += w
+            if huff && !fine { row.push(w); continue }
+            if !fine { letters.push(read_dots(mut s.d, mut l.dots, w, h, form, false, spots, none)); continue }
+            let parts = (if huff { s.t.number(counts) } else { s.d.number(mut l.nums[AI]) }) ?? 1
+            q.w = w
+            q.h = h
+            if parts != 1 {
+                q.count = std.num.clamp(parts, 0, 100000).to_u64()
+                letters.push(place_letters(mut s, mut l, q, letters))
+                continue
+            }
+            let id = s.id(mut l, q)
+            let dx = s.num(mut l, q, RDX, 5) ?? 0
+            let dy = s.num(mut l, q, RDY, 6) ?? 0
+            let base = if id < letters.len() { letters[id].clone() } else { Dots.new(w, h) }
+            if !huff { letters.push(read_changes(mut s.d, mut l.fine, w, h, fine_form, base, dx, dy, false, fine_spots)); continue }
+            let size = std.num.max(s.t.number(tables[7]) ?? 0, 0).to_u64()
+            let at = s.t.whole()
+            let d = Mq.new(s.t.b.clone(), at, at + size)
+            letters.push(read_changes(mut d, mut l.fine, w, h, fine_form, base, dx, dy, false, fine_spots))
+            s.t.at = (at + size) * 8
+        }
+        if huff && !fine {
+            // All letters of one height stand side by side in one picture.
+            let size = std.num.max(s.t.number(sizes) ?? 0, 0).to_u64()
+            let at = std.num.min(s.t.whole(), s.t.b.len())
+            let sheet = Dots.new(total, h)
+            if size == 0 {
+                for y in 0..sheet.h { for x in 0..sheet.w { sheet.d[y * total + x] = s.t.bits(1).to_u8() }; let _ = s.t.whole() }
+            } else {
+                let (made, _) = read_fax_dots(s.t.b[at..std.num.min(at + size, s.t.b.len())], total, h)
+                sheet = made
+                s.t.at = (at + size) * 8
+            }
+            let x: i64 = 0
+            for w in row { letters.push(sheet.piece(x, 0, w, h)); x += w.to_i64() }
+        }
+    }
+    // Which letters others may use: runs of no and yes.
+    let out: Vec<Dots> = []
+    let i: u64 = 0
+    let on = false
+    let empty: u64 = 0
+    while i < letters.len() && empty < 1000 {
+        let run = std.num.max((if huff { s.t.number(standard_table(1)) } else { s.d.number(mut l.nums[EX]) }) ?? 0, 0).to_u64()
+        empty = if run == 0 { empty + 1 } else { 0 }
+        for _ in 0..run { if i < letters.len() { if on && out.len() < shown { out.push(letters[i].clone()) }; i += 1 } }
+        on = !on
+    }
+    Part { num: 0, letters: out, dots: .None, table: [], learned: if (flags & 512) > 0 { .Some(l) } else { .None } }
+}
+
+priv fn read_text_part(mut t: Taker, r: Region, letters: Vec<Dots>, own: Vec<Vec<CodeLine>>) -> Dots {
+    let flags = t.bits(16)
+    let (huff, fine) = ((flags & 1) == 1, (flags & 2) > 0)
+    let gap = ((flags >> 10) & 31).to_i64()
+    let id_bits = bits_for(letters.len())
+    let q = Placing { huff, fine, w: r.w, h: r.h, count: 0, strip_bits: (flags >> 2) & 3, id_bits, corner: (flags >> 4) & 3, turned: (flags & 64) > 0, how: (flags >> 7) & 3, black: (flags & 512) > 0, gap: if gap > 15 { gap - 32 } else { gap }, form: (flags >> 15) & 1, spots: [], ids: [], tables: [] }
+    if huff {
+        let which = t.bits(16)
+        let used: u64 = 0
+        q.tables.push(pick_table(which & 3, [6, 7], own, mut used))
+        q.tables.push(pick_table((which >> 2) & 3, [8, 9, 10], own, mut used))
+        q.tables.push(pick_table((which >> 4) & 3, [11, 12, 13], own, mut used))
+        for k in 0..4 { q.tables.push(pick_table((which >> (6 + k * 2)) & 3, [14, 15], own, mut used)) }
+        q.tables.push(pick_table((which >> 14) & 1, [1], own, mut used))
+    }
+    if fine && q.form == 0 { q.spots = t.spots(2) }
+    q.count = t.bits(32)
+    if huff {
+        // The lengths of the codes of the letters are packed with codes of their own.
+        let runs: Vec<CodeLine> = []
+        for k in 0i64..35 { runs.push(CodeLine { low: k, size: t.bits(4), bits: 0, kind: 0, code: 0 }) }
+        runs = coded(runs)
+        let sizes: Vec<u64> = []
+        while sizes.len() < letters.len() && !t.done() {
+            let k = (t.number(runs) ?? 0).to_u64()
+            let (size, again): (u64, u64) = if k < 32 { (k, 1) } else if k == 32 { (if sizes.is_empty() { 0 } else { sizes[sizes.len() - 1] }, 3 + t.bits(2)) } else if k == 33 { (0, 3 + t.bits(3)) } else { (0, 11 + t.bits(7)) }
+            for _ in 0..again { sizes.push(size) }
+        }
+        let _ = t.whole()
+        let ids: Vec<CodeLine> = []
+        for i in 0..std.num.min(sizes.len(), letters.len()) { ids.push(CodeLine { low: i.to_i64(), size: sizes[i], bits: 0, kind: 0, code: 0 }) }
+        q.ids = coded(ids)
+    }
+    let from = t.whole()
+    let s = Source { t: Taker { b: t.b.clone(), at: t.at }, d: Mq.new(t.b.clone(), from, t.b.len()) }
+    let l = Learned.new(id_bits)
+    place_letters(mut s, mut l, q, letters)
+}
+
+/// Gray made of patterns: a small picture says which pattern stands where.
+priv fn read_halftone(mut t: Taker, r: Region, patterns: Vec<Dots>) -> Dots {
+    let flags = t.bits(8)
+    let form = (flags >> 1) & 3
+    let (w, h) = (t.bits(32), t.bits(32))
+    let (x0, y0) = (t.signed(), t.signed())
+    let (dx, dy) = (t.bits(16).to_i64(), t.bits(16).to_i64())
+    let out = Dots.new(r.w, r.h)
+    if (flags & 128) > 0 { for i in 0..out.d.len() { out.d[i] = 1 } }
+    let skip = Dots { w: 0, h: 0, d: [] }
+    if patterns.is_empty() || Dots.new(w, h).w == 0 { return out }
+    let (pw, ph) = (patterns[0].w.to_i64(), patterns[0].h.to_i64())
+    if (flags & 8) > 0 {
+        skip = Dots.new(w, h)
+        for j in 0..h { for i in 0..w {
+            let (x, y) = ((x0 + j.to_i64() * dy + i.to_i64() * dx) >> 8, (y0 + j.to_i64() * dx - i.to_i64() * dy) >> 8)
+            if x + pw <= 0 || x >= r.w.to_i64() || y + ph <= 0 || y >= r.h.to_i64() { skip.d[j * w + i] = 1 }
+        } }
+    }
+    let spots = usual_spots(form)
+    if form > 0 { spots = [(if form == 1 { 3 } else { 2 }, -1)] }
+    let from = t.whole()
+    let d = Mq.new(t.b.clone(), from, t.b.len())
+    let cx: Vec<u8> = Vec.filled(65536, 0)
+    let grays: Vec<u64> = Vec.filled(w * h, 0)
+    let last = Dots.new(w, h)
+    for _ in 0..bits_for(patterns.len()) {
+        let plane = Dots { w: 0, h: 0, d: [] }
+        if (flags & 1) == 1 {
+            let (made, took) = read_fax_dots(t.b[std.num.min(from, t.b.len())..t.b.len()], w, h)
+            plane = made
+            from += took
+        } else { plane = read_dots(mut d, mut cx, w, h, form, false, spots, skip) }
+        for i in 0..w * h { plane.d[i] = plane.d[i] ^ last.d[i]; grays[i] = (grays[i] << 1) | plane.d[i].to_u64() }
+        last = plane
+    }
+    for j in 0..h { for i in 0..w {
+        let (x, y) = ((x0 + j.to_i64() * dy + i.to_i64() * dx) >> 8, (y0 + j.to_i64() * dx - i.to_i64() * dy) >> 8)
+        out.put(patterns[std.num.min(grays[j * w + i], patterns.len() - 1)], x, y, (flags >> 4) & 7)
+    } }
+    out
+}
+
+priv fn read_code_table(move b: Vec<u8>) -> Vec<CodeLine> {
+    let t = Taker { b, at: 0 }
+    let flags = t.bits(8)
+    let (size_bits, range_bits) = (((flags >> 1) & 7) + 1, ((flags >> 4) & 7) + 1)
+    let (low, high) = (t.signed(), t.signed())
+    let out: Vec<CodeLine> = []
+    let now = low
+    while now < high && !t.done() {
+        let size = t.bits(size_bits)
+        let bits = std.num.min(t.bits(range_bits), 32)
+        out.push(CodeLine { low: now, size, bits, kind: 0, code: 0 })
+        now += (1u64 << bits).to_i64()
+    }
+    out.push(CodeLine { low: low - 1, size: t.bits(size_bits), bits: 32, kind: 1, code: 0 })
+    out.push(CodeLine { low: now, size: t.bits(size_bits), bits: 32, kind: 0, code: 0 })
+    if (flags & 1) == 1 { out.push(CodeLine { low: 0, size: t.bits(size_bits), bits: 0, kind: 2, code: 0 }) }
+    coded(out)
+}
+
+/// The picture of a scan. `shared` holds the letters that several pages use. Nothing when it cannot be read.
+pub fn read_jbig2(move shared: Vec<u8>, move own: Vec<u8>) -> Option<Dots> {
+    let parts: Vec<Part> = []
+    let page: Option<Dots> = .None
+    let paper: u8 = 0
+    let grows = false
+    for file in [shared, own] {
+        let t = Taker { b: file.clone(), at: 0 }
+        // A file of its own has a head, and in a PDF it should not.
+        if file.len() > 13 && file[0] == 0x97 && file[1] == 'J' && file[2] == 'B' { t.at = if (file[8] & 2) > 0 { 72 } else { 104 } }
+        while t.at / 8 + 11 <= file.len() {
+            let num = t.bits(32)
+            let flags = t.bits(8)
+            let refs = t.bits(3)
+            if refs == 7 { refs = t.bits(29); if refs > file.len() { return page }; t.at += (refs + 8) / 8 * 8 } else { t.at += 5 }
+            let used: Vec<u64> = []
+            for _ in 0..refs { used.push(t.bits(if num <= 256 { 8 } else if num <= 65536 { 16 } else { 32 })) }
+            t.at += if (flags & 64) > 0 { 32 } else { 8 }
+            let size = t.bits(32)
+            let from = std.num.min(t.at / 8, file.len())
+            let kind = flags & 63
+            if size == 0xFFFFFFFF {
+                // Only dots can leave their size open. Two bytes mark the end, then comes the number of rows.
+                let fax = from + 17 < file.len() && (file[from + 17] & 1) == 1
+                let at = from + 18
+                while at + 6 < file.len() && !(if fax { file[at] == 0 && file[at + 1] == 0 } else { file[at] == 255 && file[at + 1] == 0xAC }) { at += 1 }
+                size = at + 6 - from
+            }
+            let end = std.num.min(from + size, file.len())
+            t.at = end * 8
+            let body = Taker { b: file[from..end].to_vec(), at: 0 }
+            let part = Part { num, letters: [], dots: .None, table: [], learned: .None }
+            let (letters, tables): (Vec<Dots>, Vec<Vec<CodeLine>>) = ([], [])
+            for p in parts { if used.contains(p.num) { for x in p.letters { letters.push(x.clone()) }; if !p.table.is_empty() { tables.push(p.table.clone()) } } }
+            let made: Option<Dots> = .None
+            let r = Region { w: 0, h: 0, x: 0, y: 0, how: 0 }
+            if kind == 48 {
+                let (w, h) = (body.bits(32), body.bits(32))
+                body.at += 64
+                let look = body.bits(8)
+                paper = if (look & 4) > 0 { 1 } else { 0 }
+                grows = h == 0xFFFFFFFF
+                let sheet = Dots.new(w, if grows { std.num.min(body.bits(16) & 0x7FFF, 1000) } else { h })
+                if sheet.w == 0 { return .None }
+                if paper == 1 { for i in 0..sheet.d.len() { sheet.d[i] = 1 } }
+                page = .Some(sheet)
+            }
+            else if kind == 0 {
+                let before: Option<Learned> = .None
+                for p in parts { if used.contains(p.num) && p.learned is .Some(l) { before = .Some(l.clone()) } }
+                let list = read_letters(body.b.clone(), letters, tables, before)
+                part.letters = list.letters.clone()
+                part.learned = list.learned.clone()
+            }
+            else if kind == 4 || kind == 6 || kind == 7 { r = body.region(); made = .Some(read_text_part(mut body, r, letters, tables)) }
+            else if kind == 16 {
+                let look = body.bits(8)
+                let (w, h, last) = (body.bits(8), body.bits(8), body.bits(32))
+                if last > 65535 || w == 0 || h == 0 { continue }
+                let form = (look >> 1) & 3
+                let wide = (last + 1) * w
+                let spots = usual_spots(form)
+                spots[0] = (0 - w.to_i64(), 0)
+                let sheet = Dots { w: 0, h: 0, d: [] }
+                if (look & 1) == 1 { let (x, _) = read_fax_dots(body.b[7..body.b.len()], wide, h); sheet = x }
+                else {
+                    let d = Mq.new(body.b.clone(), 7, body.b.len())
+                    let cx: Vec<u8> = Vec.filled(65536, 0)
+                    sheet = read_dots(mut d, mut cx, wide, h, form, false, spots, Dots { w: 0, h: 0, d: [] })
+                }
+                for i in 0..last + 1 { part.letters.push(sheet.piece((i * w).to_i64(), 0, w, h)) }
+            }
+            else if kind == 20 || kind == 22 || kind == 23 { r = body.region(); made = .Some(read_halftone(mut body, r, letters)) }
+            else if kind == 36 || kind == 38 || kind == 39 {
+                r = body.region()
+                let look = body.bits(8)
+                let form = (look >> 1) & 3
+                if (look & 1) == 1 { let (x, _) = read_fax_dots(body.b[std.num.min(18u64, body.b.len())..body.b.len()], r.w, r.h); made = .Some(x) }
+                else {
+                    let spots = body.spots(if form == 0 { 4 } else { 1 })
+                    let d = Mq.new(body.b.clone(), body.at / 8, body.b.len())
+                    let cx: Vec<u8> = Vec.filled(65536, 0)
+                    made = .Some(read_dots(mut d, mut cx, r.w, r.h, form, (look & 8) > 0, spots, Dots { w: 0, h: 0, d: [] }))
+                }
+            }
+            else if kind == 40 || kind == 42 || kind == 43 {
+                r = body.region()
+                let look = body.bits(8)
+                let spots: Vec<(i64, i64)> = if (look & 1) == 0 { body.spots(2) } else { [] }
+                let base = if page is .Some(sheet) { sheet.piece(r.x, r.y, r.w, r.h) } else { Dots.new(r.w, r.h) }
+                for p in parts { if used.contains(p.num) && p.dots is .Some(x) { base = x.clone() } }
+                let d = Mq.new(body.b.clone(), body.at / 8, body.b.len())
+                let cx: Vec<u8> = Vec.filled(8192, 0)
+                made = .Some(read_changes(mut d, mut cx, r.w, r.h, look & 1, base, 0, 0, (look & 2) > 0, spots))
+            }
+            else if kind == 53 { part.table = read_code_table(body.b.clone()) }
+            if move made is .Some(x) {
+                if kind == 4 || kind == 20 || kind == 36 || kind == 40 { part.dots = .Some(x) }
+                else if page is .Some(sheet) {
+                    let need = std.num.max(r.y, 0).to_u64() + r.h
+                    if grows && need > sheet.h && need < 200000 && need * sheet.w <= MOST_DOTS { while sheet.d.len() < need * sheet.w { sheet.d.push(paper) }; sheet.h = need }
+                    sheet.put(x, r.x, r.y, r.how)
+                    page = .Some(sheet)
+                } else { page = .Some(x) }
+            }
+            parts.push(part)
+        }
+    }
+    page
+}

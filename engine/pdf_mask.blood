@@ -1,0 +1,486 @@
+namespace bloodmark
+
+// Soft masks: a second drawing says how solid each spot of the first one is. The document has no such thing,
+// so a masked drawing becomes a picture. When the mask is even, the drawing stays as it is and only gets less solid.
+
+/// A soft mask as the PDF gives it.
+pub struct Veil {
+    /// Where the drawing of the mask is in the file, and where it stands on the page.
+    at: u64
+    m: Matrix
+    /// Does its brightness count, or how solid it is?
+    light: bool
+    /// The brightness outside of the drawing.
+    outside: Color
+    turn: Recipe
+}
+
+/// A piece of the page while it is painted. Each dot has red, green, blue and how solid it is.
+struct Canvas {
+    x: f64
+    y: f64
+    scale: f64
+    w: u64
+    h: u64
+    dots: Vec<u8>
+    /// The last clip and what it covers, because many shapes in a row stand in the same one.
+    clip: str
+    clipped: Vec<f64>
+}
+
+/// What a shape is filled with.
+enum Dye {
+    Flat(Color)
+    /// 257 colours along a line or from a middle. The numbers are those of the gradient in points.
+    Along(Vec<Color>, bool, Vec<f64>)
+    /// A picture, and the way from a dot of the canvas to its square from 0 to 1.
+    Picture(image.Image, Matrix)
+}
+
+priv fn Canvas.new(room: (f64, f64, f64, f64), back: Color) -> Canvas {
+    let (wide, high) = (room.2 - room.0, room.3 - room.1)
+    let scale = std.f64.min(4.0, std.f64.sqrt(700000.0 / (wide * high)))
+    let (w, h) = (std.num.clamp(std.f64.ceil(wide * scale), 1.0, 4000.0).to_u64(), std.num.clamp(std.f64.ceil(high * scale), 1.0, 4000.0).to_u64())
+    let c = Canvas { x: room.0, y: room.1, scale, w, h, dots: Vec.with_capacity(w * h * 4), clip: "", clipped: [] }
+    for _ in 0..w * h { for b in [back.r, back.g, back.b, back.a] { c.dots.push(b) } }
+    c
+}
+priv fn Canvas.place(c: Canvas) -> Matrix { Matrix { a: c.scale, b: 0.0, c: 0.0, d: c.scale, e: 0.0 - c.x * c.scale, f: 0.0 - c.y * c.scale } }
+
+/// A path as straight lines, in dots of the canvas.
+priv fn straight(path: Vec<PathCmd>, m: Matrix) -> Vec<Vec<(f64, f64)>> {
+    let out: Vec<Vec<(f64, f64)>> = []
+    let line: Vec<(f64, f64)> = []
+    let (px, py) = (0.0f64, 0.0f64)
+    for cmd in path {
+        match cmd {
+            .Move(x, y) => { if line.len() > 1 { out.push(line.clone()) }; line = [m.apply(x, y)]; px = x; py = y },
+            .Line(x, y) => { line.push(m.apply(x, y)); px = x; py = y },
+            .Cubic(x1, y1, x2, y2, x3, y3) => {
+                for i in 1..9 {
+                    let t = i.to_f64() / 8.0
+                    let k = bend_parts(t)
+                    line.push(m.apply(px * k[0] + x1 * k[1] + x2 * k[2] + x3 * k[3], py * k[0] + y1 * k[1] + y2 * k[2] + y3 * k[3]))
+                }
+                px = x3
+                py = y3
+            },
+            .Close => { if !line.is_empty() { line.push(line[0]) } },
+        }
+    }
+    if line.len() > 1 { out.push(line) }
+    out
+}
+
+priv fn straight_of(d: str, m: Matrix) -> Vec<Vec<(f64, f64)>> { let path = parse_path(d) catch { _ => return [] }; straight(path, m) }
+
+priv fn box_lines(x: f64, y: f64, w: f64, h: f64, m: Matrix) -> Vec<Vec<(f64, f64)>> {
+    [[m.apply(x, y), m.apply(x + w, y), m.apply(x + w, y + h), m.apply(x, y + h), m.apply(x, y)]]
+}
+
+/// The room that a line with a width takes: one box for each piece, all turned the same way round.
+priv fn thick_lines(lines: Vec<Vec<(f64, f64)>>, width: f64) -> Vec<Vec<(f64, f64)>> {
+    let out: Vec<Vec<(f64, f64)>> = []
+    let half = std.f64.max(width, 1.0) / 2.0
+    for line in lines { for i in 1..line.len() {
+        let (a, b) = (line[i - 1], line[i])
+        let last = line.len() - 1
+        let round = line[0] == line[last]
+        let long = std.f64.sqrt((b.0 - a.0) * (b.0 - a.0) + (b.1 - a.1) * (b.1 - a.1))
+        if long < 0.0001 { continue }
+        let (ux, uy) = ((b.0 - a.0) / long * half, (b.1 - a.1) / long * half)
+        // Where the line goes on, the corner is filled too.
+        if i > 1 || round { a = (a.0 - ux, a.1 - uy) }
+        if i < last || round { b = (b.0 + ux, b.1 + uy) }
+        out.push([(a.0 - uy, a.1 + ux), (b.0 - uy, b.1 + ux), (b.0 + uy, b.1 - ux), (a.0 + uy, a.1 - ux), (a.0 - uy, a.1 + ux)])
+    } }
+    out
+}
+
+priv fn clamp_f64(v: f64, lo: f64, hi: f64) -> f64 { if v < lo { lo } else if v > hi { hi } else { v } }
+priv fn min_f64(a: f64, b: f64) -> f64 { if b < a { b } else if a != a { b } else { a } }
+priv fn max_f64(a: f64, b: f64) -> f64 { if b > a { b } else if a != a { b } else { a } }
+
+/// How much of each dot a shape covers, from 0 to 1.
+priv fn Canvas.cover(c: Canvas, lines: Vec<Vec<(f64, f64)>>, odd: bool) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled(c.w * c.h, 0.0f64)
+    // Four thin rows for each row of dots. Each remembers where the lines cross it.
+    let rows: Vec<Vec<(f64, i64)>> = []
+    for _ in 0..c.h * 4 { rows.push([]) }
+    let most = (c.h * 4).to_f64()
+    for line in lines { for i in 1..line.len() {
+        let (a, b) = (line[i - 1], line[i])
+        let (y0, y1) = (a.1 * 4.0 - 0.5, b.1 * 4.0 - 0.5)
+        if y0 == y1 { continue }
+        let way: i64 = if y0 < y1 { 1 } else { -1 }
+        let from = clamp_f64(std.f64.ceil(min_f64(y0, y1)), 0.0, most).to_u64()
+        let to = clamp_f64(std.f64.ceil(max_f64(y0, y1)), 0.0, most).to_u64()
+        for r in from..to { rows[r].push((a.0 + (r.to_f64() - y0) / (y1 - y0) * (b.0 - a.0), way)) }
+    } }
+    let wide = c.w.to_f64()
+    for r in 0..rows.len() {
+        if rows[r].len() < 2 { continue }
+        let row = std.mem.take(mut rows[r])
+        row.sort_by({ p, q => if p.0 < q.0 { .Less } else if p.0 > q.0 { .Greater } else { .Equal } })
+        let inside: i64 = 0
+        let start = (r / 4) * c.w
+        for i in 0..row.len() - 1 {
+            inside += row[i].1
+            if (odd && i % 2 == 1) || (!odd && inside == 0) { continue }
+            let (left, right) = (clamp_f64(row[i].0, 0.0, wide), clamp_f64(row[i + 1].0, 0.0, wide))
+            if right <= left { continue }
+            let edge = std.f64.ceil(right).to_u64()
+            let stop = if edge < c.w { edge } else { c.w }
+            let first = left.to_u64()
+            if first >= stop { continue }
+            // The first and last dots of a span have partial cover; the ones between are whole.
+            let last = stop - 1
+            let p = min_f64(right, (first + 1).to_f64()) - max_f64(left, first.to_f64())
+            let cell = out[start + first] + p * 0.25
+            out[start + first] = if cell < 1.0 { cell } else { 1.0 }
+            for x in first + 1..last {
+                let full = out[start + x] + 0.25
+                out[start + x] = if full < 1.0 { full } else { 1.0 }
+            }
+            if last > first {
+                let p = min_f64(right, (last + 1).to_f64()) - max_f64(left, last.to_f64())
+                let cell = out[start + last] + p * 0.25
+                out[start + last] = if cell < 1.0 { cell } else { 1.0 }
+            }
+        }
+        rows[r] = move row
+    }
+    out
+}
+
+/// Lays a colour over what is there. `clip` and `cover` say how much of each dot it gets.
+priv fn Canvas.lay(mut c: Canvas, cover: Vec<f64>, clip: Vec<f64>, dye: Dye, solid: f64) {
+    let clipped = !clip.is_empty()
+    match dye {
+        .Flat(own) => for y in 0..c.h {
+            let row = y * c.w
+            let d = row * 4
+            for x in 0..c.w {
+                let i = row + x
+                let part = if clipped { cover[i] * solid * clip[i] } else { cover[i] * solid }
+                if part <= 0.0 { d += 4; continue }
+                c.put(d, part, own)
+                d += 4
+            }
+        },
+        .Along(shades, line, n) => {
+            let inv = if line { let (dx, dy) = (n[2] - n[0], n[3] - n[1]); max_f64(dx * dx + dy * dy, 0.000001) }
+                else { max_f64(n[2], 0.000001) }
+            for y in 0..c.h {
+                let row = y * c.w
+                let py = c.y + (y.to_f64() + 0.5) / c.scale
+                let py1 = py - n[1]
+                let (dx, dy, term): (f64, f64, f64) = if line { let (dx, dy) = (n[2] - n[0], n[3] - n[1]); (dx, dy, py1 * dy) }
+                    else { (0.0, 0.0, py1 * py1) }
+                let d = row * 4
+                for x in 0..c.w {
+                    let i = row + x
+                    let part = if clipped { cover[i] * solid * clip[i] } else { cover[i] * solid }
+                    if part <= 0.0 { d += 4; continue }
+                    let px = c.x + (x.to_f64() + 0.5) / c.scale
+                    let t = if line { ((px - n[0]) * dx + term) / inv }
+                        else { std.f64.sqrt((px - n[0]) * (px - n[0]) + term) / inv }
+                    c.put(d, part, shades[std.f64.round(clamp_f64(t, 0.0, 1.0) * 256.0).to_u64()])
+                    d += 4
+                }
+            }
+        },
+        .Picture(img, back) => {
+            let (w, h) = (img.w.to_u64(), img.h.to_u64())
+            let (wf, hf, wm, hm) = (w.to_f64(), h.to_f64(), w.to_f64() - 1.0, h.to_f64() - 1.0)
+            for y in 0..c.h {
+                let row = y * c.w
+                let yy = y.to_f64() + 0.5
+                let (cy, dy) = (back.c * yy, back.d * yy)
+                let d = row * 4
+                for x in 0..c.w {
+                    let i = row + x
+                    let part = if clipped { cover[i] * solid * clip[i] } else { cover[i] * solid }
+                    if part <= 0.0 { d += 4; continue }
+                    let xx = x.to_f64() + 0.5
+                    let u = back.a * xx + cy + back.e
+                    let v = back.b * xx + dy + back.f
+                    let at = (clamp_f64(v * hf, 0.0, hm).to_u64() * w + clamp_f64(u * wf, 0.0, wm).to_u64()) * 4
+                    c.put(d, part, Color { r: img.pixels[at], g: img.pixels[at + 1], b: img.pixels[at + 2], a: img.pixels[at + 3] })
+                    d += 4
+                }
+            }
+        },
+    }
+}
+@inline(always)
+priv fn Canvas.put(mut c: Canvas, d: u64, part: f64, color: Color) {
+    let over = part * color.a.to_f64() / 255.0
+    let under = c.dots[d + 3].to_f64() / 255.0 * (1.0 - over)
+    let all = over + under
+    if all <= 0.0 { return }
+    let old = (c.dots[d], c.dots[d + 1], c.dots[d + 2])
+    c.dots[d] = whole_byte((color.r.to_f64() * over + old.0.to_f64() * under) / all)
+    c.dots[d + 1] = whole_byte((color.g.to_f64() * over + old.1.to_f64() * under) / all)
+    c.dots[d + 2] = whole_byte((color.b.to_f64() * over + old.2.to_f64() * under) / all)
+    c.dots[d + 3] = whole_byte(all * 255.0)
+}
+priv fn whole_byte(v: f64) -> u8 {
+    let c = clamp_f64(v, 0.0, 255.0)
+    let w = std.f64.trunc(c)
+    let n = if c - w >= 0.5 { w + 1.0 } else { w }
+    n.to_u64().to_u8()
+}
+
+priv fn between(x: u8, y: u8, part: f64) -> u8 { whole_byte(x.to_f64() + (y.to_f64() - x.to_f64()) * part) }
+
+priv fn dye_of(v: JVal) -> Dye {
+    if v is .Str(s) { return .Flat(color_or(s, Color.black()) catch { _ => Color.black() }) }
+    let shades: Vec<Color> = []
+    let .Some(.Arr(stops)) = j_view(v, "stops") else { return .Flat(Color.black()) }
+    let k: u64 = 0
+    for i in 0..SHADES {
+        let t = i.to_f64() / (SHADES - 1).to_f64()
+        while k + 2 < stops.len() && num_in(stops[k + 1], "offset") < t { k += 1 }
+        let (a, b) = (stops[k].clone(), stops[std.num.min(k + 1, stops.len() - 1)].clone())
+        let (from, to) = (num_in(a, "offset"), num_in(b, "offset"))
+        let part = if to > from { std.num.clamp((t - from) / (to - from), 0.0, 1.0) } else { 1.0 }
+        let (.Flat(p), .Flat(q)) = (dye_of(js(j_text(a, "color"))), dye_of(js(j_text(b, "color")))) else { return .Flat(Color.black()) }
+        shades.push(Color { r: between(p.r, q.r, part), g: between(p.g, q.g, part), b: between(p.b, q.b, part), a: 255 })
+    }
+    if j_text(v, "type") == "linear" { .Along(shades, true, [num_in(v, "x1"), num_in(v, "y1"), num_in(v, "x2"), num_in(v, "y2")]) }
+    else { .Along(shades, false, [num_in(v, "cx"), num_in(v, "cy"), num_in(v, "r")]) }
+}
+
+priv fn num_or(v: JVal, key: str, other: f64) -> f64 { if j_view(v, key) is .Some(.Num(n)) { n } else { other } }
+priv fn matrix_in(v: JVal) -> Matrix {
+    let .Some(.Arr(n)) = j_view(v, "matrix") else { return Matrix.identity() }
+    let own = n.map({ x => if x is .Num(k) { k } else { 0.0 } })
+    if own.len() == 6 { Matrix { a: own[0], b: own[1], c: own[2], d: own[3], e: own[4], f: own[5] } } else { Matrix.identity() }
+}
+
+priv fn Canvas.clip_of(mut c: Canvas, el: JVal, over: Vec<f64>) -> Vec<f64> {
+    let .Some(clip) = j_view(el, "clip") else { return over.clone() }
+    let m = c.place()
+    let d = if j_text(clip, "type") == "path" { j_text(clip, "d") } else { "" }
+    if !d.is_empty() && d == c.clip && over.is_empty() { return c.clipped.clone() }
+    let lines = if !d.is_empty() { straight_of(d, m) } else { box_lines(num_in(clip, "x"), num_in(clip, "y"), num_in(clip, "w"), num_in(clip, "h"), m) }
+    let out = c.cover(lines, false)
+    if !d.is_empty() && over.is_empty() { c.clip = d.clone(); c.clipped = out.clone() }
+    if !over.is_empty() { for i in 0..out.len() { out[i] = out[i] * over[i] } }
+    out
+}
+
+/// Paints an element of the document. Texts are painted elsewhere.
+priv fn Canvas.element(mut c: Canvas, el: JVal, assets: Vec<JField>, over: Vec<f64>, solid: f64) {
+    let kind = j_text(el, "type")
+    let clip = c.clip_of(el, over)
+    let own = solid * num_or(el, "opacity", 1.0)
+    let m = c.place()
+    if kind == "group" { if j_view(el, "elements") is .Some(.Arr(list)) { for x in list { c.element(x, assets, clip, own) } }; return }
+    if kind == "image" {
+        let name = j_text(el, "src")
+        for a in assets {
+            if a.key != name { continue }
+            let bytes = decode_base64(j_text(a.val, "data")) catch { _ => return }
+            let img = image.decode(bytes, image.Caps.default()) catch { _ => return }
+            let (w, h) = (num_in(el, "w"), num_in(el, "h"))
+            let whole = m.mul(matrix_in(el)).mul(Matrix { a: w, b: 0.0, c: 0.0, d: h, e: num_in(el, "x"), f: num_in(el, "y") })
+            let .Some(back) = whole.inverse() else { return }
+            c.lay(c.cover(box_lines(0.0, 0.0, 1.0, 1.0, whole), false), clip, .Picture(img, back), own)
+            return
+        }
+        return
+    }
+    if kind != "path" && kind != "rect" { return }
+    let lines = if kind == "path" { straight_of(j_text(el, "d"), m) } else { box_lines(num_in(el, "x"), num_in(el, "y"), num_in(el, "w"), num_in(el, "h"), m) }
+    if j_view(el, "fill") is .Some(fill) { c.lay(c.cover(lines, j_text(el, "fill_rule") == "evenodd"), clip, dye_of(fill), own * num_or(el, "fill_opacity", 1.0)) }
+    if j_view(el, "stroke") is .Some(stroke) { c.lay(c.cover(thick_lines(lines, num_in(el, "stroke_width") * c.scale), false), clip, dye_of(stroke), own * num_or(el, "stroke_opacity", 1.0)) }
+}
+
+/// Where a text stands: a box, and the page of its own that it can have.
+priv fn Words.reach(w: Words) -> (f64, f64, f64, f64) {
+    let t = Trace.new()
+    t.box(w.turned ?? Matrix.identity(), w.x, w.base - w.size * 0.8, w.end - w.x, w.size)
+    (t.left, t.top, t.right, t.bottom)
+}
+
+/// The room that an element takes on the page.
+priv fn reach_of(el: JVal) -> (f64, f64, f64, f64) {
+    let none = (1000000000.0f64, 1000000000.0f64, -1000000000.0f64, -1000000000.0f64)
+    let kind = j_text(el, "type")
+    let m = matrix_in(el)
+    let edge = num_in(el, "stroke_width") / 2.0
+    let lines: Vec<Vec<(f64, f64)>> = if kind == "path" { straight_of(j_text(el, "d"), m) } else if kind == "group" { [] } else { box_lines(num_in(el, "x"), num_in(el, "y"), num_in(el, "w"), num_in(el, "h"), m) }
+    let out = none
+    if kind == "group" { if j_view(el, "elements") is .Some(.Arr(list)) { for x in list { out = around(out, reach_of(x)) } } }
+    for line in lines { for p in line { out = around(out, (p.0 - edge, p.1 - edge, p.0 + edge, p.1 + edge)) } }
+    out
+}
+priv fn around(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> (f64, f64, f64, f64) { (std.f64.min(a.0, b.0), std.f64.min(a.1, b.1), std.f64.max(a.2, b.2), std.f64.max(a.3, b.3)) }
+
+/// Reads the mask of a look. Nothing when the look switches it off.
+pub fn Importer.veil(mut im: Importer, f: PdfFile, mask: PVal, m: Matrix) -> Option<u64> {
+    let .Some(.Ref(num)) = mask.raw("G") else { return .None }
+    let .Some(at) = f.index.lookup(num) else { return .None }
+    let light = f.name(mask, "S") != "Alpha"
+    let tones = f.tones(f.field(f.field(f.objs[at].val, "Group"), "CS"), .Null, 0)
+    let back = f.nums(mask, "BC")
+    let outside = if back.is_empty() || !light { Color.black() } else { f.mix(tones, back, 0) }
+    let turn = if f.field(mask, "TR") is .Dict(_) { f.recipe(mask.raw("TR") ?? PVal.Null, 0) } else { Recipe.Unknown }
+    im.veils.push(Veil { at, m, light, outside, turn })
+    .Some(im.veils.len() - 1)
+}
+
+/// Paints the drawings from `from` on into a canvas. The texts go last.
+priv fn Importer.paint_all(im: Importer, mut c: Canvas, items: Vec<Drawn>, with_text: bool) {
+    for x in items {
+        match x {
+            .Other(el) => c.element(el, im.assets, [], 1.0),
+            .Text(w) => if with_text { im.paint_words(mut c, w) },
+        }
+    }
+}
+
+priv fn Importer.paint_words(im: Importer, mut c: Canvas, w: Words) {
+    let face = im.faces[w.face].clone()
+    face.finish()
+    face.write()
+    let font = parse_ttf(face.file) catch { _ => return }
+    let x = w.x
+    let path: Vec<PathCmd> = []
+    for cp in w.text.chars() {
+        let gid = glyph_index(font, cp)
+        path = add_glyph(font, gid, x, 0.0, w.size, move path)
+        x += units_to_pt(font, glyph_advance_units(font, gid).to_f64(), w.size)
+    }
+    let m = c.place().mul(w.turned ?? Matrix.identity()).mul(Matrix { a: 1.0, b: 0.0, c: 0.0, d: -1.0, e: 0.0, f: w.base })
+    c.lay(c.cover(straight(path, m), false), [], .Flat(w.color), w.solid)
+}
+
+/// Puts the mask over everything that was drawn from `from` on.
+pub fn Importer.cover_with(mut im: Importer, f: PdfFile, which: u64, page: Ink, from: u64, assets: u64, room: (f64, f64, f64, f64)) {
+    let kept = std.mem.take(mut im.items)
+    let mine = kept.slice(from, kept.len())
+    im.items = kept.slice(0, from)
+    let reach = (1000000000.0f64, 1000000000.0f64, -1000000000.0f64, -1000000000.0f64)
+    let texts = false
+    for x in mine { match x { .Other(el) => reach = around(reach, reach_of(el)), .Text(w) => { texts = true; reach = around(reach, w.reach()) } } }
+    reach = overlap(reach, room)
+    if reach.2 - reach.0 < 0.01 || reach.3 - reach.1 < 0.01 { return }
+    let veil = im.veils[which].clone()
+
+    // The mask is a drawing too. Its pictures are of no use later.
+    let (own_assets, own_pictures) = (im.assets.len(), im.pictures.clone())
+    let g = page.clone()
+    g.m = veil.m
+    im.form(f, g, f.objs[veil.at].val, veil.at, .Null, 6)
+    let drawn = std.mem.take(mut im.items)
+    // Other readers take a mask without anything in it for no mask.
+    if drawn.is_empty() { im.items = kept; return }
+    let mask = Canvas.new(reach, if veil.light { veil.outside } else { Color { r: 0, g: 0, b: 0, a: 0 } })
+    im.paint_all(mut mask, drawn, true)
+    im.assets = im.assets.slice(0, own_assets)
+    im.pictures = own_pictures
+    im.items = kept.slice(0, from)
+
+    let bent: Vec<f64> = []
+    for i in 0..256u64 { let v = i.to_f64() / 255.0; let made = veil.turn.work([v]); bent.push(if made.is_empty() { v } else { clamp_f64(made[0], 0.0, 1.0) }) }
+    let (low, high, sum) = (1.0f64, 0.0f64, 0.0f64)
+    let solid: Vec<f64> = Vec.with_capacity(mask.w * mask.h)
+    for i in 0..mask.w * mask.h {
+        let d = i * 4
+        let raw = if veil.light { mask.dots[d].to_f64() * 0.3 + mask.dots[d + 1].to_f64() * 0.59 + mask.dots[d + 2].to_f64() * 0.11 } else { mask.dots[d + 3].to_f64() }
+        let v = bent[whole_byte(raw)]
+        low = min_f64(low, v)
+        high = max_f64(high, v)
+        sum += v
+        solid.push(v)
+    }
+    if high < 0.004 { return }
+    let even = sum / solid.len().to_f64()
+    // An even mask, or one that lets everything through.
+    if high - low < 0.02 {
+        for x in mine {
+            if even > 0.98 { im.items.push(x.clone()); continue }
+            match x {
+                .Other(el) => im.items.push(.Other(.Obj([field("type", js("group")), field("opacity", jn(even)), field("elements", .Arr([el.clone()]))]))),
+                .Text(w) => { let less = w.clone(); less.solid = less.solid * even; im.items.push(.Text(less)) },
+            }
+        }
+        return
+    }
+    let c = Canvas.new(reach, Color { r: 0, g: 0, b: 0, a: 0 })
+    im.paint_all(mut c, mine, false)
+    // The plain pictures go again. A later use must read them anew, not look for them here.
+    if im.assets.len() > assets {
+        let gone: Set<str> = Set.new()
+        for one in im.assets.slice(assets, im.assets.len()) { let _ = gone.insert(one.key.clone()) }
+        let left: Map<u64, str> = Map.new()
+        im.pictures.for_each({ num, name => if !gone.contains(name) { left.insert(num, name.clone()) } })
+        im.pictures = left
+        im.assets = im.assets.slice(0, assets)
+    }
+    let seen = false
+    for i in 0..c.w * c.h {
+        let v = whole_byte(c.dots[i * 4 + 3].to_f64() * solid[i])
+        c.dots[i * 4 + 3] = v
+        if v > 0 { seen = true }
+    }
+    if seen {
+        let bytes = image.png_encode(image.Image { w: c.w.to_u32(), h: c.h.to_u32(), pixels: c.dots.clone() }) catch { _ => return }
+        let name = "pdf/picture-${im.pictures.len() + im.assets.len() + 1}.png"
+        im.assets.push(field(name, .Obj([field("data", .Str(std.enc.base64_str(bytes, .Standard)))])))
+        im.items.push(.Other(.Obj([field("type", js("image")), field("x", jn(reach.0)), field("y", jn(reach.1)), field("w", jn(reach.2 - reach.0)), field("h", jn(reach.3 - reach.1)), field("src", js(name)), field("fit", js("fill"))])))
+    }
+    if !texts { return }
+    // A text stays a text. It gets the mean of the mask where it stands.
+    im.note("A soft mask lies on a text. The text prints evenly instead.")
+    for x in mine {
+        let .Text(w) = x else { continue }
+        let r = overlap(w.reach(), reach)
+        let (all, count) = (0.0f64, 0.0f64)
+        let m = c.place()
+        let (x0, y0) = m.apply(r.0, r.1)
+        let (x1, y1) = m.apply(r.2, r.3)
+        for j in std.num.clamp(y0, 0.0, c.h.to_f64()).to_u64()..std.num.clamp(y1, 0.0, c.h.to_f64()).to_u64() {
+            for i in std.num.clamp(x0, 0.0, c.w.to_f64()).to_u64()..std.num.clamp(x1, 0.0, c.w.to_f64()).to_u64() { all += solid[j * c.w + i]; count += 1.0 }
+        }
+        let less = w.clone()
+        less.solid = less.solid * (if count > 0.0 { all / count } else { even })
+        if less.solid > 0.01 { im.items.push(.Text(less)) }
+    }
+}
+
+/// How a colour mixes with what is under it. The document only lays colours over each other,
+/// so darker and lighter ones become more or less see-through. For greys that is exact.
+@derive(Copy, Eq)
+pub enum Blend { Plain, Darker, Lighter }
+
+pub fn blend_of(name: str) -> Blend {
+    match name { "Multiply" | "Darken" | "ColorBurn" => .Darker, "Screen" | "Lighten" | "ColorDodge" => .Lighter, _ => .Plain }
+}
+
+/// The colour that has the same effect when it lies over white or over black, and how solid it is.
+pub fn Blend.color(b: Blend, c: Color) -> Color {
+    let (low, high) = (std.num.min(c.r, std.num.min(c.g, c.b)), std.num.max(c.r, std.num.max(c.g, c.b)))
+    let part = match b { .Plain => return c, .Darker => 255 - low, .Lighter => high }
+    if part == 0 { return Color { a: 0, ..c } }
+    let all = part.to_f64() / 255.0
+    let floor = if b == .Darker { low.to_f64() } else { 0.0 }
+    Color { r: whole_byte((c.r.to_f64() - floor) / all), g: whole_byte((c.g.to_f64() - floor) / all), b: whole_byte((c.b.to_f64() - floor) / all), a: whole_byte(c.a.to_f64() * all) }
+}
+
+/// The same for every dot of a picture. Nothing when it cannot be read.
+pub fn Blend.picture(b: Blend, bytes: Vec<u8>) -> Option<Vec<u8>> {
+    let img = image.decode(bytes, image.Caps.default()) catch { _ => return .None }
+    for i in 0..img.pixels.len() / 4 {
+        let c = b.color(Color { r: img.pixels[i * 4], g: img.pixels[i * 4 + 1], b: img.pixels[i * 4 + 2], a: img.pixels[i * 4 + 3] })
+        img.pixels[i * 4] = c.r
+        img.pixels[i * 4 + 1] = c.g
+        img.pixels[i * 4 + 2] = c.b
+        img.pixels[i * 4 + 3] = c.a
+    }
+    let made = image.png_encode(img) catch { _ => return .None }
+    .Some(made)
+}

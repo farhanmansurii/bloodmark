@@ -85,10 +85,8 @@ priv fn ttf_u32(b: [u8], at: u64) -> u32 {
 priv fn ttf_tag(b: [u8], at: u64) -> str {
     if at + 3 >= b.len() { return "" }
     let s = ""
-    s.push_byte(b[at])
-    s.push_byte(b[at + 1])
-    s.push_byte(b[at + 2])
-    s.push_byte(b[at + 3])
+    // A broken font can have any bytes here.
+    for k in 0..4 { s.push_byte(if b[at + k] < 128 { b[at + k] } else { '?' }) }
     s
 }
 

@@ -253,6 +253,7 @@ function sheets(kind: "template" | "document") {
       ...cells,
       align,
       span: value(z.number().int().min(1)).optional().describe("Columns that it covers."),
+      formula: text.describe("How the editor made `text`, such as `B2*C2`. It never prints."),
     }),
   ]);
   const line = {

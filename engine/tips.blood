@@ -1,0 +1,79 @@
+namespace bloodmark
+
+// What stands on the ends of a line: an arrow, a triangle, a dot or a bar. It has the colour of the line and grows with its width.
+
+/// The tip on the end at `x`, `y` of a line that comes from `from_x`, `from_y`. The line itself stops `short` before the end.
+priv fn tip_at(tip: Tip, line: Stroke, x: f64, y: f64, from_x: f64, from_y: f64) -> Option<(PathEl, f64)> {
+    let far = std.f64.sqrt((x - from_x) * (x - from_x) + (y - from_y) * (y - from_y))
+    if tip is .None || line.paint is .None || far < 0.001 { return .None }
+    let ux = (x - from_x) / far
+    let uy = (y - from_y) / far
+    let size = 3.0 + 3.0 * line.width
+    let half = line.width / 2.0
+    // Drawn around the end at 0, 0, for a line that comes from the left. `transform_path` turns y around, so the second row of `m` is negative.
+    let m = Matrix { a: ux, b: 0.0 - uy, c: 0.0 - uy, d: 0.0 - ux, e: x, f: 0.0 - y }
+    let wide = size * if tip is .Triangle { 0.45 } else { 0.55 }
+    let shape: Vec<PathCmd> = match tip {
+        .Dot => ellipse_path(size * -0.4, size * -0.4, size * 0.8, size * 0.8),
+        .Bar => [.Move(0.0, wide), .Line(0.0, 0.0 - wide)],
+        .Triangle => [.Move(0.0, 0.0), .Line(0.0 - size, wide), .Line(0.0 - size, 0.0 - wide), .Close],
+        _ => [.Move(0.0 - size, wide), .Line(0.0 - half, 0.0), .Line(0.0 - size, 0.0 - wide)],
+    }
+    let cmds = transform_path(shape, m, 0.0)
+    let short = match tip { .Arrow => half, .Triangle => size * 0.8, _ => 0.0 }
+    let look = if tip is .Dot | .Triangle { PathEl { cmds, fill: line.paint.clone(), stroke: Stroke.none(), rule: .Nonzero } } else { PathEl { cmds, fill: .None, stroke: Stroke { paint: line.paint.clone(), width: line.width, cap: .Round, join: .Round, ..Stroke.none() }, rule: .Nonzero } }
+    .Some((look, std.f64.min(short, far / 2.0)))
+}
+
+/// The points of a path in their order, with those that bend its curves.
+priv fn points_of(cmds: Vec<PathCmd>) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    for cmd in cmds {
+        match cmd {
+            .Move(x, y) | .Line(x, y) => out.push((x, y)),
+            .Cubic(a, b, c, d, x, y) => { out.push((a, b)); out.push((c, d)); out.push((x, y)) },
+            .Close => {},
+        }
+    }
+    out
+}
+
+/// The nearest point that is not on the end itself. It gives the direction.
+priv fn next_to(points: Vec<(f64, f64)>, last: bool) -> (f64, f64) {
+    let n = points.len()
+    let end = points[if last { n - 1 } else { 0 }]
+    for i in 1..n {
+        let p = points[if last { n - 1 - i } else { i }]
+        if std.f64.abs(p.0 - end.0) + std.f64.abs(p.1 - end.1) > 0.001 { return p }
+    }
+    end
+}
+
+/// The line, a bit shorter where a tip covers its end, and the tips. A closed path has no ends.
+pub fn PathEl.with_tips(p: PathEl) -> (Vec<PathCmd>, Vec<PathEl>) {
+    let cmds = p.cmds.clone()
+    let tips: Vec<PathEl> = []
+    if p.start is .None && p.end is .None { return (cmds, tips) }
+    for cmd in cmds { if cmd is .Close { return (p.cmds.clone(), tips) } }
+    let points = points_of(cmds)
+    if points.len() < 2 { return (cmds, tips) }
+    let (x, y) = points[0]
+    let (nx, ny) = next_to(points, false)
+    if tip_at(p.start, p.stroke, x, y, nx, ny) is .Some((tip, short)) {
+        tips.push(tip)
+        let k = short / std.f64.sqrt((nx - x) * (nx - x) + (ny - y) * (ny - y))
+        cmds[0] = .Move(x + (nx - x) * k, y + (ny - y) * k)
+    }
+    let last = points.len() - 1
+    let (ex, ey) = points[last]
+    let (fx, fy) = next_to(points, true)
+    if tip_at(p.end, p.stroke, ex, ey, fx, fy) is .Some((tip, short)) {
+        tips.push(tip)
+        let k = short / std.f64.sqrt((fx - ex) * (fx - ex) + (fy - ey) * (fy - ey))
+        let sx = ex + (fx - ex) * k
+        let sy = ey + (fy - ey) * k
+        let at = cmds.len() - 1
+        cmds[at] = match cmds[at] { .Cubic(a, b, c, d, _, _) => .Cubic(a, b, c, d, sx, sy), .Line(_, _) => .Line(sx, sy), other => other }
+    }
+    (cmds, tips)
+}

@@ -226,6 +226,8 @@ It holds only what is printed. The rows are text, and there is no formula:
 
 A cell is a text, or an object with a look: `{ "text": "24.5", "bold": true, "italic": true, "color": "#b3261e", "fill": "#fdf1f0", "align": "center" }`. With `runs` in place of `text` its words can differ. `"span": 2` makes it as wide as two columns, and the row then has one cell less. A cell wins over its column, and the column over the `stripe`. `"fill": "none"` takes a colour away.
 
+`"formula": "B2*C2"` beside the `text` says how the editor made that text. The engine prints the `text` and never works a formula out, so write both. Columns have letters, and row 1 is the first one below the header. The totals count on after the last row. `B*C` means the same row and `sum(D)` the whole column, without the totals. There are `+ - * / ( )`, `%`, comparisons, `sum`, `average`, `min`, `max`, `count`, `round`, `abs` and `if`.
+
 On a page that continues a table, `first_row` is the number of the first row there, so that the stripes go on.
 
 ## Graph in a template

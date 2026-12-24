@@ -1,0 +1,618 @@
+namespace bloodmark
+
+// Unpacks JPEG 2000 (`JPXDecode`), which scanners and Acrobat use for colour pages.
+
+/// The dots of each colour, one byte for each.
+pub struct JpxPicture { pub w: u64, pub h: u64, pub depth: u64, pub parts: Vec<Vec<u8>> }
+
+/// The colours of each dot side by side.
+pub fn JpxPicture.dots(p: JpxPicture) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(p.w * p.h * p.parts.len())
+    for i in 0..p.w * p.h { for part in p.parts { out.push(part[i]) } }
+    out
+}
+
+@derive(Copy)
+struct Span { x0: u64, y0: u64, x1: u64, y1: u64 }
+priv fn Span.w(s: Span) -> u64 { s.x1.saturating_sub(s.x0) }
+priv fn Span.h(s: Span) -> u64 { s.y1.saturating_sub(s.y0) }
+priv fn Span.over(s: Span, n: u64) -> Span { Span { x0: up(s.x0, n), y0: up(s.y0, n), x1: up(s.x1, n), y1: up(s.y1, n) } }
+priv fn up(a: u64, n: u64) -> u64 { (a + n - 1) / n }
+
+/// How one colour is packed.
+struct Coding {
+    levels: u64
+    /// The size of a block as powers of two.
+    bw: u64
+    bh: u64
+    style: u64
+    exact: bool
+    /// For each level the size of its precincts as powers of two.
+    grids: Vec<(u64, u64)>
+    /// 0 none, 1 one step for all, 2 a step for each band.
+    steps_kind: u64
+    steps: Vec<(u64, u64)>
+    guard: u64
+}
+
+struct Block {
+    at: Span
+    /// Whether anything of it was sent yet.
+    known: bool
+    zeros: u64
+    passes: u64
+    length_bits: u64
+    /// Where its bytes lie in the file, and how many passes each piece has.
+    pieces: Vec<(u64, u64, u64)>
+}
+
+/// A tree of small numbers: each node holds the lowest of the four below it.
+struct Tree { sizes: Vec<(u64, u64)>, vals: Vec<Vec<u64>>, low: Vec<Vec<u64>>, sure: Vec<Vec<bool>> }
+
+priv fn Tree.new(w: u64, h: u64) -> Tree {
+    let t = Tree { sizes: [], vals: [], low: [], sure: [] }
+    let (a, b) = (w, h)
+    while a > 0 && b > 0 {
+        t.sizes.push((a, b))
+        t.vals.push(Vec.filled(a * b, 0))
+        t.low.push(Vec.filled(a * b, 0))
+        t.sure.push(Vec.filled(a * b, false))
+        if a == 1 && b == 1 { break }
+        a = (a + 1) / 2
+        b = (b + 1) / 2
+    }
+    t
+}
+
+/// Reads until the number is known or is at least `most`. True when it is below `most`.
+priv fn Tree.read(mut t: Tree, mut b: Head, x: u64, y: u64, most: u64) -> bool {
+    let low: u64 = 0
+    let k = t.sizes.len()
+    while k > 0 {
+        k -= 1
+        let at = (y >> k) * t.sizes[k].0 + (x >> k)
+        if t.low[k][at] < low { t.low[k][at] = low }
+        while !t.sure[k][at] && t.low[k][at] < most { if b.bit() == 1 { t.sure[k][at] = true } else { t.low[k][at] += 1 } }
+        low = t.low[k][at]
+    }
+    t.sure[0][y * t.sizes[0].0 + x] && low < most
+}
+
+/// Reads the bits of a packet head. After a byte of 255 comes a bit that means nothing.
+struct Head { data: Vec<u8>, at: u64, end: u64, left: u64, last: u8 }
+priv fn Head.bit(mut b: Head) -> u64 {
+    if b.left == 0 {
+        let full = b.last == 255
+        b.last = if b.at < b.end && b.at < b.data.len() { b.data[b.at] } else { 0 }
+        b.at += 1
+        b.left = if full { 7 } else { 8 }
+    }
+    b.left -= 1
+    (b.last.to_u64() >> b.left) & 1
+}
+priv fn Head.bits(mut b: Head, n: u64) -> u64 { let v: u64 = 0; for _ in 0..n { v = (v << 1) | b.bit() }; v }
+priv fn Head.finish(mut b: Head) { if b.last == 255 { b.at += 1 }; b.left = 0; b.last = 0 }
+
+/// One precinct of one band: its blocks and the two trees that describe them.
+struct Precinct { across: u64, down: u64, blocks: Vec<Block>, seen: Tree, zeros: Tree }
+/// A band holds the small picture (0) or the fine changes to the right (1), down (2) or both (3).
+struct SubBand { kind: u64, at: Span, step: u64, cells: Vec<Precinct> }
+struct Level { at: Span, across: u64, down: u64, pw: u64, ph: u64, bands: Vec<SubBand> }
+struct Plane { at: Span, dx: u64, dy: u64, how: Coding, levels: Vec<Level> }
+
+struct Jpx {
+    data: Vec<u8>
+    x1: u64
+    y1: u64
+    x0: u64
+    y0: u64
+    tw: u64
+    th: u64
+    tx: u64
+    ty: u64
+    /// Depth, signed, and how far apart the dots of each colour stand.
+    kinds: Vec<(u64, bool, u64, u64)>
+    order: u64
+    layers: u64
+    mixes: bool
+    marks: u64
+    hows: Vec<Coding>
+}
+
+priv fn be(b: [u8], at: u64, n: u64) -> u64 { let v: u64 = 0; for i in 0..n { v = (v << 8) | (if at + i < b.len() { b[at + i].to_u64() } else { 0 }) }; v }
+
+/// Reads a part of the head that says how colours are packed.
+priv fn Jpx.setup(mut j: Jpx, kind: u64, at: u64, end: u64) {
+    let b = j.data.clone()
+    let n = j.kinds.len()
+    let wide: u64 = if n < 257 { 1 } else { 2 }
+    let which: Vec<u64> = []
+    let p = at
+    let style: u64 = 0
+    if kind == 0xFF52 { style = be(b, at, 1); j.marks = style; j.order = be(b, at + 1, 1); j.layers = be(b, at + 2, 2); j.mixes = be(b, at + 4, 1) == 1; p = at + 5 }
+    if kind == 0xFF53 { style = be(b, at + wide, 1); p = at + wide + 1 }
+    if kind == 0xFF5D { p = at + wide }
+    if kind == 0xFF53 || kind == 0xFF5D { which.push(be(b, at, wide)) } else { for i in 0..n { which.push(i) } }
+    for c in which {
+        if c >= n { continue }
+        if kind == 0xFF52 || kind == 0xFF53 {
+            j.hows[c].levels = std.num.min(be(b, p, 1), 32)
+            j.hows[c].bw = std.num.min((be(b, p + 1, 1) & 15) + 2, 10)
+            j.hows[c].bh = std.num.min((be(b, p + 2, 1) & 15) + 2, 10)
+            j.hows[c].style = be(b, p + 3, 1)
+            j.hows[c].exact = be(b, p + 4, 1) == 1
+            let grids: Vec<(u64, u64)> = []
+            for r in 0..j.hows[c].levels + 1 { let v = if (style & 1) == 1 { be(b, p + 5 + r, 1) } else { 255 }; grids.push((v & 15, v >> 4)) }
+            j.hows[c].grids = grids
+        } else {
+            let v = be(b, p, 1)
+            let kind = v & 31
+            let steps: Vec<(u64, u64)> = []
+            let i = p + 1
+            while i < end && steps.len() < 100 { if kind == 0 { steps.push((be(b, i, 1) >> 3, 0)); i += 1 } else { let s = be(b, i, 2); steps.push((s >> 11, s & 2047)); i += 2 } }
+            j.hows[c].steps_kind = kind
+            j.hows[c].steps = steps
+            j.hows[c].guard = v >> 5
+        }
+    }
+}
+
+/// The exponent and the fine part of the step of a band.
+priv fn Coding.step(h: Coding, i: u64, level: u64) -> (u64, u64) {
+    if h.steps.is_empty() { return (0, 0) }
+    if h.steps_kind == 1 { let (e, m) = h.steps[0]; return (e.saturating_sub(level.saturating_sub(1)), m) }
+    if i < h.steps.len() { h.steps[i] } else { (0, 0) }
+}
+
+priv fn plane_of(tile: Span, dx: u64, dy: u64, how: Coding) -> Plane {
+    let at = Span { x0: up(tile.x0, dx), y0: up(tile.y0, dy), x1: up(tile.x1, dx), y1: up(tile.y1, dy) }
+    let p = Plane { at, dx, dy, how: how.clone(), levels: [] }
+    for r in 0..how.levels + 1 {
+        let down = how.levels - r
+        let own = at.over(1u64 << down)
+        let (pw, ph) = how.grids[r]
+        let (px0, py0) = (own.x0 >> pw, own.y0 >> ph)
+        let (across, high) = (if own.w() == 0 { 0 } else { up(own.x1, 1u64 << pw) - px0 }, if own.h() == 0 { 0 } else { up(own.y1, 1u64 << ph) - py0 })
+        let level = Level { at: own, across, down: high, pw, ph, bands: [] }
+        for kind in (if r == 0 { 0u64 } else { 1 })..(if r == 0 { 1u64 } else { 4 }) {
+            let nb = if r == 0 { down } else { down + 1 }
+            let half: u64 = if nb == 0 { 0 } else { 1u64 << (nb - 1) }
+            let (ox, oy) = (if (kind & 1) == 1 { half } else { 0 }, if (kind & 2) == 2 { half } else { 0 })
+            let whole = 1u64 << nb
+            let s = Span { x0: up(at.x0.saturating_sub(ox), whole), y0: up(at.y0.saturating_sub(oy), whole), x1: up(at.x1.saturating_sub(ox), whole), y1: up(at.y1.saturating_sub(oy), whole) }
+            let band = SubBand { kind, at: s, step: if r == 0 { 0 } else { (r - 1) * 3 + kind }, cells: [] }
+            // Above the smallest level a precinct covers half as much of each band.
+            let (cw, ch) = (if r == 0 { pw } else { pw.saturating_sub(1) }, if r == 0 { ph } else { ph.saturating_sub(1) })
+            let (bw, bh) = (std.num.min(how.bw, cw), std.num.min(how.bh, ch))
+            for cy in 0..high { for cx in 0..across {
+                let c = Span { x0: std.num.max(s.x0, (px0 + cx) << cw), y0: std.num.max(s.y0, (py0 + cy) << ch), x1: std.num.min(s.x1, (px0 + cx + 1) << cw), y1: std.num.min(s.y1, (py0 + cy + 1) << ch) }
+                let blocks: Vec<Block> = []
+                let (nx, ny): (u64, u64) = (0, 0)
+                if c.w() > 0 && c.h() > 0 {
+                    let (bx0, by0) = (c.x0 >> bw, c.y0 >> bh)
+                    nx = up(c.x1, 1u64 << bw) - bx0
+                    ny = up(c.y1, 1u64 << bh) - by0
+                    for y in 0..ny { for x in 0..nx {
+                        let own = Span { x0: std.num.max(c.x0, (bx0 + x) << bw), y0: std.num.max(c.y0, (by0 + y) << bh), x1: std.num.min(c.x1, (bx0 + x + 1) << bw), y1: std.num.min(c.y1, (by0 + y + 1) << bh) }
+                        blocks.push(Block { at: own, known: false, zeros: 0, passes: 0, length_bits: 3, pieces: [] })
+                    } }
+                }
+                band.cells.push(Precinct { across: nx, down: ny, blocks, seen: Tree.new(nx, ny), zeros: Tree.new(nx, ny) })
+            } }
+            level.bands.push(band)
+        }
+        p.levels.push(level)
+    }
+    p
+}
+
+/// How many passes a packet brings for a block.
+priv fn Head.passes(mut b: Head) -> u64 {
+    if b.bit() == 0 { return 1 }
+    if b.bit() == 0 { return 2 }
+    let v = b.bits(2)
+    if v < 3 { return 3 + v }
+    v = b.bits(5)
+    if v < 31 { return 6 + v }
+    37 + b.bits(7)
+}
+
+priv fn log2_of(n: u64) -> u64 { let k: u64 = 0; while (n >> (k + 1)) > 0 { k += 1 }; k }
+
+/// Reads one packet: what one layer adds to one precinct.
+priv fn read_packet(mut b: Head, mut level: Level, cell: u64, layer: u64, style: u64, marks: u64) {
+    let end = b.end
+    if (marks & 2) > 0 && be(b.data, b.at, 2) == 0xFF91 { b.at += 6 }
+    let news: Vec<(u64, u64, u64, u64)> = []
+    if b.bit() == 1 {
+        for k in 0..level.bands.len() {
+            let c = std.mem.replace(mut level.bands[k].cells[cell], Precinct { across: 0, down: 0, blocks: [], seen: Tree.new(0, 0), zeros: Tree.new(0, 0) })
+            for i in 0..c.blocks.len() {
+                if b.at > end { break }
+                let (x, y) = (i % c.across, i / c.across)
+                let old = c.blocks[i].known
+                if !(if old { b.bit() == 1 } else { c.seen.read(mut b, x, y, layer + 1) }) { continue }
+                if !old {
+                    let z: u64 = 1
+                    while z < 80 && !c.zeros.read(mut b, x, y, z) { z += 1 }
+                    c.blocks[i].zeros = z - 1
+                    c.blocks[i].known = true
+                }
+                let n = b.passes()
+                while b.bit() == 1 && b.at <= end { c.blocks[i].length_bits += 1 }
+                // Some styles end the bytes after each pass, or after some of them. Then each piece has its own length.
+                let left = n
+                while left > 0 {
+                    let now = c.blocks[i].passes
+                    let take = if (style & 4) > 0 { 1 } else if (style & 1) > 0 && now >= 10 { if (now - 10) % 3 == 2 { 1 } else { 2 - (now - 10) % 3 } } else if (style & 1) > 0 { 10 - now } else { left }
+                    take = std.num.min(take, left)
+                    news.push((k, i, take, b.bits(std.num.min(c.blocks[i].length_bits + log2_of(take), 40))))
+                    c.blocks[i].passes += take
+                    left -= take
+                }
+            }
+            level.bands[k].cells[cell] = c
+        }
+    }
+    b.finish()
+    let at = b.at
+    if (marks & 4) > 0 && be(b.data, at, 2) == 0xFF92 { at += 2 }
+    for (k, i, passes, size) in news {
+        level.bands[k].cells[cell].blocks[i].pieces.push((std.num.min(at, end), std.num.min(at + size, end), passes))
+        at += size
+    }
+    b.at = at
+}
+
+// Marks of a dot while its block is unpacked.
+priv const BIG: u8 = 1
+priv const DONE: u8 = 2
+priv const FINER: u8 = 4
+
+/// The numbers of one block, a dot of room on each side. `nb` packs how many significant neighbours each dot has (2 bits across, 2 down, 3 diagonal); `sh`/`sv` sum their signs.
+struct Work { w: u64, h: u64, mark: Vec<u8>, minus: Vec<u8>, val: Vec<u32>, cx: Vec<u8>, kind: u64, below: bool, nb: Vec<u8>, sh: Vec<i64>, sv: Vec<i64> }
+
+priv fn fresh_situations() -> Vec<u8> { let cx: Vec<u8> = Vec.filled(19, 0); cx[0] = 8; cx[17] = 6; cx[18] = 92; cx }
+
+/// Which situation a dot is in, from its eight neighbours. The counts stand in `nb`; dots below the last row are on the border and never counted, so `last_row` needs no check.
+priv fn Work.near(k: Work, at: u64, last_row: bool) -> u64 {
+    let n = k.nb[at]
+    let h = (n & 3).to_u64()
+    let v = ((n >> 2) & 3).to_u64()
+    let d = (n >> 4).to_u64()
+    if k.kind == 3 {
+        let hv = h + v
+        return if d >= 3 { 8 } else if d == 2 { if hv >= 1 { 7 } else { 6 } } else if d == 1 { if hv >= 2 { 5 } else if hv == 1 { 4 } else { 3 } } else if hv >= 2 { 2 } else { hv }
+    }
+    let (h, v) = if k.kind == 1 { (v, h) } else { (h, v) }
+    if h == 2 { 8 } else if h == 1 { if v >= 1 { 7 } else if d >= 1 { 6 } else { 5 } } else if v == 2 { 4 } else if v == 1 { 3 } else if d >= 2 { 2 } else { d }
+}
+
+priv fn Work.set(mut k: Work, mut s: DotBits, at: u64, last_row: bool, bit: u32) {
+    let h = std.num.clamp(k.sh[at], -1, 1)
+    let v = std.num.clamp(k.sv[at], -1, 1)
+    // The signs of the neighbours say which sign is likely.
+    let turn = h < 0 || (h == 0 && v < 0)
+    let (a, b) = if turn { (0 - h, 0 - v) } else { (h, v) }
+    let which: u64 = if a == 1 { if b == 1 { 13 } else if b == 0 { 12 } else { 11 } } else if b == 1 { 10 } else { 9 }
+    let got = if s.raw { s.raw_bit() } else { s.d.bit(mut k.cx, which) ^ (if turn { 1u32 } else { 0 }) }
+    k.minus[at] = got.to_u8()
+    k.mark[at] = k.mark[at] | BIG
+    k.val[at] = k.val[at] | bit
+    // This dot is now significant (once only): count it and its sign at its neighbours.
+    let r = k.w + 2
+    let sgn: i64 = if got == 1 { -1 } else { 1 }
+    k.nb[at - 1] += 1
+    k.nb[at + 1] += 1
+    k.nb[at - r] += 4
+    k.nb[at + r] += 4
+    k.nb[at - r - 1] += 16
+    k.nb[at - r + 1] += 16
+    k.nb[at + r - 1] += 16
+    k.nb[at + r + 1] += 16
+    k.sh[at - 1] += sgn
+    k.sh[at + 1] += sgn
+    k.sv[at - r] += sgn
+    k.sv[at + r] += sgn
+}
+
+/// The bytes of a block, read by guesses or as plain bits.
+struct DotBits { d: Mq, raw: bool, plain: Head }
+priv fn DotBits.raw_bit(mut s: DotBits) -> u32 { s.plain.bit().to_u32() }
+
+/// Unpacks a block. Returns the numbers doubled, with a half step added where bits are missing.
+priv fn open_block(data: Vec<u8>, b: Block, kind: u64, style: u64, planes: u64) -> Work {
+    let (w, h) = (b.at.w(), b.at.h())
+    let room = (w + 2) * (h + 2)
+    let k = Work { w, h, mark: Vec.filled(room, 0), minus: Vec.filled(room, 0), val: Vec.filled(room, 0), cx: fresh_situations(), kind, below: (style & 8) > 0, nb: Vec.filled(room, 0), sh: Vec.filled(room, 0), sv: Vec.filled(room, 0) }
+    if b.passes == 0 || planes <= b.zeros || planes - b.zeros > 31 { return k }
+    let plane = planes - b.zeros
+    // Pieces that belong to one run of the decoder become one.
+    let first: u64 = 0
+    let bytes: Vec<u8> = []
+    let runs: Vec<(u64, u64, u64)> = []
+    for (from, to, passes) in b.pieces {
+        let at = bytes.len()
+        let hi = std.num.min(to, data.len())
+        bytes.push_bytes(data[std.num.min(from, hi)..hi])
+        let begins = first == 0 || (style & 4) > 0 || ((style & 1) > 0 && first >= 10 && (first - 10) % 3 != 1)
+        first += passes
+        if begins || runs.is_empty() { runs.push((at, bytes.len(), passes)) } else { let last = runs.len() - 1; runs[last] = (runs[last].0, bytes.len(), runs[last].2 + passes) }
+    }
+    let pass: u64 = 0
+    let form: u64 = 2
+    let r = w + 2
+    for (from, to, count) in runs {
+        // With the first style, two of three passes hold plain bits after the first ten.
+        let raw = (style & 1) > 0 && pass >= 10 && form != 2
+        let s = DotBits { d: Mq.new(bytes[from..to].to_vec(), 0, to - from), raw, plain: Head { data: if raw { bytes[from..to].to_vec() } else { [] }, at: 0, end: to - from, left: 0, last: 0 } }
+        for _ in 0..count {
+            if plane == 0 { return k }
+            let bit = 1u32 << plane.to_u32()
+            for top in 0..(h + 3) / 4 {
+                let end = std.num.min(top * 4 + 4, h)
+                for x in 0..w {
+                    let y = top * 4
+                    // Four quiet dots below each other can come as one.
+                    if form == 2 && end - y == 4 {
+                        let quiet = true
+                        for i in y..end { let at = (i + 1) * r + x + 1; if (k.mark[at] & (BIG | DONE)) != 0 || k.near(at, k.below && i + 1 == end) != 0 { quiet = false } }
+                        if quiet {
+                            if s.d.bit(mut k.cx, 17) == 0 { continue }
+                            let skip = s.d.bit(mut k.cx, 18).to_u64() * 2
+                            skip += s.d.bit(mut k.cx, 18).to_u64()
+                            y += skip
+                            k.set(mut s, (y + 1) * r + x + 1, k.below && y + 1 == end, bit)
+                            y += 1
+                        }
+                    }
+                    while y < end {
+                        let at = (y + 1) * r + x + 1
+                        let last = k.below && y + 1 == end
+                        y += 1
+                        let m = k.mark[at]
+                        if form == 0 {
+                            if (m & BIG) != 0 { continue }
+                            let near = k.near(at, last)
+                            if near == 0 { continue }
+                            k.mark[at] = m | DONE
+                            if (if raw { s.raw_bit() } else { s.d.bit(mut k.cx, near) }) == 1 { k.set(mut s, at, last, bit) }
+                        } else if form == 1 {
+                            if (m & BIG) == 0 || (m & DONE) != 0 { continue }
+                            let which: u64 = if (m & FINER) != 0 { 16 } else if k.near(at, last) > 0 { 15 } else { 14 }
+                            if (if raw { s.raw_bit() } else { s.d.bit(mut k.cx, which) }) == 1 { k.val[at] = k.val[at] | bit }
+                            k.mark[at] = m | FINER
+                        } else {
+                            if (m & (BIG | DONE)) != 0 { continue }
+                            let near = k.near(at, last)
+                            if s.d.bit(mut k.cx, near) == 1 { k.set(mut s, at, last, bit) }
+                        }
+                    }
+                }
+            }
+            if form == 2 {
+                if (style & 32) > 0 { for _ in 0..4 { let _ = s.d.bit(mut k.cx, 18) } }
+                for i in 0..room { k.mark[i] = k.mark[i] & (BIG | FINER) }
+                plane -= 1
+            }
+            if (style & 2) > 0 { k.cx = fresh_situations() }
+            form = (form + 1) % 3
+            pass += 1
+        }
+    }
+    // What was not sent is most likely in the middle.
+    let half = 1u32 << (if form == 0 { plane } else { plane - 1 }).to_u32()
+    for i in 0..room { if (k.mark[i] & BIG) != 0 { k.val[i] = k.val[i] | half } }
+    k
+}
+
+/// Puts the small picture and the fine changes of one line together again. `a` has 5 dots of room on each side.
+priv fn join_line(mut a: Vec<f64>, from: u64, n: u64, exact: bool) {
+    if n == 1 { if from % 2 == 1 { a[5] = a[5] / 2.0 }; return }
+    // Past its ends the line goes on like in a mirror.
+    for i in 0..5 {
+        a[4 - i] = a[5 + mirror(i + 1, 2 * (n - 1), n)]
+        a[5 + n + i] = a[5 + mirror(n + i, 2 * (n - 1), n)]
+    }
+    let end = n + 10
+    // Work on a view of exactly `end` dots, so each index check knows its bound.
+    let v = a.slice_mut(0, end)
+    // Even places hold the small picture. In `a` they are the ones that leave this rest.
+    let even = (from + 1) % 2
+    if exact {
+        let i = 2 - even
+        while i + 1 < end { v[i] -= std.f64.floor((v[i - 1] + v[i + 1] + 2.0) / 4.0); i += 2 }
+        i = 2 + (1 - even)
+        while i + 1 < end { v[i] += std.f64.floor((v[i - 1] + v[i + 1]) / 2.0); i += 2 }
+        return
+    }
+    for i in 0..end { v[i] = if i % 2 == even { v[i] * 1.230174104914001 } else { v[i] / 1.230174104914001 } }
+    for (k, by) in [(1u64, 0.443506852043971f64), (2, 0.882911075530934), (3, -0.052980118572961), (4, -1.586134342059924)] {
+        // Even places, then odd ones, in turns. Each round starts one dot further in.
+        let want = if k % 2 == 1 { even } else { 1 - even }
+        let i = if k % 2 == want { k } else { k + 1 }
+        while i + k < end { v[i] -= by * (v[i - 1] + v[i + 1]); i += 2 }
+    }
+}
+priv fn mirror(i: u64, far: u64, n: u64) -> u64 { let k = i % far; if k < n { k } else { far - k } }
+
+/// All levels of one colour of a tile as numbers.
+priv fn Plane.open(p: Plane, data: Vec<u8>, depth: u64) -> Vec<f64> {
+    let small: Vec<f64> = []
+    let before = Span { x0: 0, y0: 0, x1: 0, y1: 0 }
+    for r in 0..p.levels.len() {
+        let level = p.levels[r].at
+        let (w, h) = (level.w(), level.h())
+        let out: Vec<f64> = Vec.filled(w * h, 0.0)
+        if r > 0 {
+            for y in 0..before.h() { for x in 0..before.w() { out[((before.y0 + y) * 2 - level.y0) * w + (before.x0 + x) * 2 - level.x0] = small[y * before.w() + x] } }
+        }
+        for band in p.levels[r].bands {
+            let (e, m) = p.how.step(band.step, r)
+            let planes = (p.how.guard + e).saturating_sub(1)
+            let gain: u64 = match band.kind { 0 => 0, 3 => 2, _ => 1 }
+            // The numbers come doubled.
+            let step = if p.how.exact { 0.5 } else { std.f64.pow(2.0, (depth + gain).to_f64() - e.to_f64()) * (1.0 + m.to_f64() / 2048.0) / 2.0 }
+            let (ox, oy, by): (u64, u64, u64) = (band.kind & 1, band.kind >> 1, if r == 0 { 1 } else { 2 })
+            for c in band.cells { for b in c.blocks {
+                if b.passes == 0 { continue }
+                let k = open_block(data, b, band.kind, p.how.style, planes)
+                for y in 0..k.h { for x in 0..k.w {
+                    let at = (y + 1) * (k.w + 2) + x + 1
+                    if k.val[at] == 0 { continue }
+                    let v = k.val[at].to_f64() * step
+                    if p.how.exact { v = std.f64.floor(v) }
+                    let (tx, ty) = ((b.at.x0 + x) * by + ox, (b.at.y0 + y) * by + oy)
+                    if tx >= level.x0 && tx < level.x1 && ty >= level.y0 && ty < level.y1 { out[(ty - level.y0) * w + tx - level.x0] = if k.minus[at] == 1 { 0.0 - v } else { v } }
+                } }
+            } }
+        }
+        if r > 0 {
+            // One scratch line for all rows and columns; `join_line` rewrites the padding each call.
+            let line: Vec<f64> = Vec.filled(std.num.max(w, h) + 10, 0.0)
+            if w > 0 { for y in 0..h {
+                for x in 0..w { line[5 + x] = out[y * w + x] }
+                join_line(mut line, level.x0, w, p.how.exact)
+                for x in 0..w { out[y * w + x] = line[5 + x] }
+            } }
+            if h > 0 { for x in 0..w {
+                for y in 0..h { line[5 + y] = out[y * w + x] }
+                join_line(mut line, level.y0, h, p.how.exact)
+                for y in 0..h { out[y * w + x] = line[5 + y] }
+            } }
+        }
+        small = out
+        before = level
+    }
+    small
+}
+
+/// The packets of a tile in the order that the file has them: layer, level, colour and precinct.
+priv fn Jpx.packets(j: Jpx, tile: Span, planes: Vec<Plane>, order: u64, layers: u64) -> Vec<(u64, u64, u64, u64)> {
+    let out: Vec<(u64, u64, u64, u64)> = []
+    let deep: u64 = 0
+    for p in planes { deep = std.num.max(deep, p.levels.len()) }
+    if order < 2 {
+        for a in 0..(if order == 0 { layers } else { deep }) { for b in 0..(if order == 0 { deep } else { layers }) {
+            let (l, r) = if order == 0 { (a, b) } else { (b, a) }
+            for c in 0..planes.len() { if r < planes[c].levels.len() { for k in 0..planes[c].levels[r].across * planes[c].levels[r].down { out.push((l, r, c, k)) } } }
+        } }
+        return out
+    }
+    // The other orders go by place: each precinct is sorted by where its corner lies in the picture.
+    let keys: Vec<(u64, u64, u64, u64)> = []
+    for c in 0..planes.len() { for r in 0..planes[c].levels.len() {
+        let v = planes[c].levels[r]
+        let by = planes[c].levels.len() - 1 - r
+        for k in 0..v.across * v.down {
+            let x = ((((v.at.x0 >> v.pw) + k % v.across) << v.pw << by) * planes[c].dx).saturating_sub(tile.x0)
+            let y = ((((v.at.y0 >> v.ph) + k / v.across) << v.ph << by) * planes[c].dy).saturating_sub(tile.y0)
+            // A picture is at most 100000 dots wide, so each place fits in 17 bits.
+            let spot = (std.num.min(y, 131071) << 17) | std.num.min(x, 131071)
+            keys.push((match order { 2 => (r << 40) | (spot << 5) | c, 3 => (spot << 11) | (c << 6) | r, _ => (c << 40) | (spot << 6) | r }, r, c, k))
+        }
+    } }
+    keys.sort_by_key({ t => t.0 })
+    for (_, r, c, k) in keys { for l in 0..layers { out.push((l, r, c, k)) } }
+    out
+}
+
+/// The dots of a JPEG 2000 picture. Nothing when it cannot be read. `listed` says that the PDF has a list of colours of its own.
+pub fn read_jpx(file: [u8], listed: bool) -> Option<JpxPicture> {
+    // The picture itself begins with these four bytes. In front of it can stand boxes, such as a list of colours.
+    let start: u64 = 0
+    while start + 4 <= file.len() && !(file[start] == 0xFF && file[start + 1] == 0x4F && file[start + 2] == 0xFF && file[start + 3] == 0x51) { start += 1 }
+    if start + 50 > file.len() { return .None }
+    let b = file[start..file.len()].to_vec()
+    let n = be(b, 40, 2)
+    let j = Jpx { data: b.clone(), x1: be(b, 8, 4), y1: be(b, 12, 4), x0: be(b, 16, 4), y0: be(b, 20, 4), tw: be(b, 24, 4), th: be(b, 28, 4), tx: be(b, 32, 4), ty: be(b, 36, 4), kinds: [], order: 0, layers: 1, mixes: false, marks: 0, hows: [] }
+    if n == 0 || n > 16 || j.x1 <= j.x0 || j.y1 <= j.y0 || j.tw == 0 || j.th == 0 || j.tx > j.x0 || j.ty > j.y0 { return .None }
+    let (w, h) = (j.x1 - j.x0, j.y1 - j.y0)
+    if w > 100000 || h > 100000 || w * h > MOST_PIXELS { return .None }
+    for c in 0..n {
+        let v = be(b, 42 + c * 3, 1)
+        j.kinds.push(((v & 127) + 1, v > 127, std.num.max(be(b, 43 + c * 3, 1), 1), std.num.max(be(b, 44 + c * 3, 1), 1)))
+        j.hows.push(Coding { levels: 0, bw: 6, bh: 6, style: 0, exact: true, grids: [(15, 15)], steps_kind: 0, steps: [], guard: 0 })
+    }
+    let at = 4 + be(b, 4, 2)
+    let across = up(j.x1 - j.tx, j.tw)
+    let count = across * up(j.y1 - j.ty, j.th)
+    if count > 65535 { return .None }
+    // Each tile can come in several parts. Its head can change how it is packed.
+    let tiles: Vec<(u64, Vec<u8>, Vec<(u64, u64, u64)>)> = []
+    let now: Option<u64> = .None
+    let part_end: u64 = 0
+    while at + 4 <= b.len() {
+        let mark = be(b, at, 2)
+        if mark == 0xFFD9 { break }
+        if mark == 0xFF93 {
+            if part_end <= at + 2 { part_end = b.len() }
+            if now is .Some(t) { for i in at + 2..std.num.min(part_end, b.len()) { tiles[t].1.push(b[i]) } }
+            at = part_end
+            now = .None
+            continue
+        }
+        let size = be(b, at + 2, 2)
+        if size < 2 || mark < 0xFF00 { break }
+        let (from, end) = (at + 4, at + 2 + size)
+        if mark == 0xFF90 {
+            let (num, long) = (be(b, from, 2), be(b, from + 2, 4))
+            part_end = if long == 0 { b.len() } else { at + long }
+            let place: Option<u64> = .None
+            for i in 0..tiles.len() { if tiles[i].0 == num { place = .Some(i) } }
+            if place is .None { tiles.push((num, [], [])); place = .Some(tiles.len() - 1) }
+            now = place
+        }
+        else if mark == 0xFF52 || mark == 0xFF53 || mark == 0xFF5C || mark == 0xFF5D { if now is .Some(t) { tiles[t].2.push((mark, from, end)) } else { j.setup(mark, from, end) } }
+        else if mark == 0xFF60 || mark == 0xFF61 || mark == 0xFF5F { return .None }
+        at = end
+    }
+    let parts: Vec<Vec<u8>> = []
+    for _ in 0..n { parts.push(Vec.filled(w * h, 0)) }
+    for (num, data, changes) in tiles {
+        if num >= count { continue }
+        let own = j.clone()
+        for (mark, from, end) in changes { own.setup(mark, from, end) }
+        let (tx, ty) = (j.tx + (num % across) * j.tw, j.ty + (num / across) * j.th)
+        let tile = Span { x0: std.num.max(tx, j.x0), y0: std.num.max(ty, j.y0), x1: std.num.min(tx + j.tw, j.x1), y1: std.num.min(ty + j.th, j.y1) }
+        let planes: Vec<Plane> = []
+        for c in 0..n { planes.push(plane_of(tile, j.kinds[c].2, j.kinds[c].3, own.hows[c])) }
+        let head = Head { data: data.clone(), at: 0, end: data.len(), left: 0, last: 0 }
+        for (l, r, c, k) in own.packets(tile, planes, own.order, std.num.min(own.layers, 1000)) {
+            if head.at >= data.len() { break }
+            read_packet(mut head, mut planes[c].levels[r], k, l, own.hows[c].style, own.marks)
+        }
+        let nums: Vec<Vec<f64>> = []
+        for c in 0..n { nums.push(planes[c].open(data, j.kinds[c].0)) }
+        if own.mixes && n > 2 && nums[0].len() == nums[1].len() && nums[0].len() == nums[2].len() {
+            for i in 0..nums[0].len() {
+                let (y, u, v) = (nums[0][i], nums[1][i], nums[2][i])
+                if own.hows[0].exact { let g = y - std.f64.floor((u + v) / 4.0); nums[0][i] = v + g; nums[1][i] = g; nums[2][i] = u + g }
+                else { nums[0][i] = y + 1.402 * v; nums[1][i] = y - 0.344136 * u - 0.714136 * v; nums[2][i] = y + 1.772 * u }
+            }
+        }
+        for c in 0..n {
+            let (depth, signed, dx, dy) = j.kinds[c]
+            let s = planes[c].at
+            let most = (1u64 << std.num.min(depth, 38)).to_f64()
+            let add = if signed { 0.0 } else { most / 2.0 }
+            if s.w() == 0 || s.h() == 0 { continue }
+            for y in tile.y0..tile.y1 { for x in tile.x0..tile.x1 {
+                let (sx, sy) = (std.num.min(std.num.max(x / dx, s.x0) - s.x0, s.w() - 1), std.num.min(std.num.max(y / dy, s.y0) - s.y0, s.h() - 1))
+                let v = std.num.clamp(nums[c][sy * s.w() + sx] + add, 0.0, most - 1.0) * 255.0 / (most - 1.0)
+                parts[c][(y - j.y0) * w + x - j.x0] = std.f64.round(v).to_u64().to_u8()
+            } }
+        }
+    }
+    // A list of colours can stand in front of the picture.
+    if n == 1 && !listed && find_bytes(file[0..start], "pclr", 0) is .Some(at) {
+        let (many, each) = (be(file, at + 4, 2), be(file, at + 6, 1))
+        if each == 3 && many > 0 {
+            let list = at + 7 + each
+            let out: Vec<Vec<u8>> = []
+            for c in 0..each { out.push(parts[0].map({ v => be(file, list + std.num.min(v.to_u64(), many - 1) * each + c, 1).to_u8() })) }
+            return .Some(JpxPicture { w, h, depth: 8, parts: out })
+        }
+    }
+    .Some(JpxPicture { w, h, depth: j.kinds[0].0, parts })
+}

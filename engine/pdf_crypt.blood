@@ -1,0 +1,329 @@
+namespace bloodmark
+
+// Opens a locked PDF, with a password or without one when it is only locked against changes. Writes new files with the newest lock.
+
+pub struct AesTables {
+    boxed: Vec<u8>
+    unboxed: Vec<u8>
+    /// One column for each byte, forwards and backwards. The other three rows are the same, turned.
+    forth: Vec<u32>
+    back: Vec<u32>
+}
+
+priv fn twice(x: u32) -> u32 { ((x << 1) ^ (if x >= 128 { 0x11Bu32 } else { 0 })) & 255 }
+priv fn turned(x: u32, by: u32) -> u32 { if by == 0 { x } else { (x >> by) | ((x & ((1u32 << by) - 1)) << (32 - by)) } }
+
+pub fn AesTables.new() -> AesTables {
+    let t = AesTables { boxed: Vec.filled(256, 0), unboxed: Vec.filled(256, 0), forth: [], back: [] }
+    // `p` walks through all bytes as powers of 3, and `q` is always its inverse.
+    let (p, q): (u32, u32) = (1, 1)
+    for _ in 0..255 {
+        p = p ^ twice(p)
+        q = (q ^ (q << 1)) & 255
+        q = (q ^ (q << 2)) & 255
+        q = (q ^ (q << 4)) & 255
+        if q >= 128 { q = q ^ 9 }
+        let turn = (q << 8) | q
+        let s = (q ^ (turn >> 7) ^ (turn >> 6) ^ (turn >> 5) ^ (turn >> 4)) & 255 ^ 99
+        t.boxed[p.to_u64()] = s.to_u8()
+    }
+    t.boxed[0] = 99
+    for i in 0..256 { t.unboxed[t.boxed[i].to_u64()] = i.to_u8() }
+    for i in 0..256 {
+        let s = t.boxed[i].to_u32()
+        t.forth.push((twice(s) << 24) | (s << 16) | (s << 8) | (twice(s) ^ s))
+        let x = t.unboxed[i].to_u32()
+        let (x2, x4) = (twice(x), twice(twice(x)))
+        let x8 = twice(x4)
+        t.back.push(((x8 ^ x4 ^ x2) << 24) | ((x8 ^ x) << 16) | ((x8 ^ x4 ^ x) << 8) | (x8 ^ x2 ^ x))
+    }
+    t
+}
+
+/// The keys of all rounds, four words each.
+priv fn AesTables.keys(t: AesTables, key: [u8], back: bool) -> Vec<u32> {
+    let n = key.len() / 4
+    let k: Vec<u32> = []
+    for i in 0..n { k.push(ttf_u32(key, i * 4)) }
+    let step: u32 = 1
+    while k.len() < (n + 7) * 4 {
+        let i = k.len()
+        let x = k[i - 1]
+        if i % n == 0 { x = t.sub(turned(x, 24)) ^ (step << 24); step = twice(step) }
+        else if n > 6 && i % n == 4 { x = t.sub(x) }
+        k.push(k[i - n] ^ x)
+    }
+    if back {
+        for i in 4..k.len() - 4 {
+            let x = k[i]
+            let c = t.boxed
+            k[i] = t.back[c[(x >> 24).to_u64()].to_u64()] ^ turned(t.back[c[((x >> 16) & 255).to_u64()].to_u64()], 8) ^ turned(t.back[c[((x >> 8) & 255).to_u64()].to_u64()], 16) ^ turned(t.back[c[(x & 255).to_u64()].to_u64()], 24)
+        }
+        // The last round comes first.
+        let other: Vec<u32> = []
+        for r in 0..k.len() / 4 { for i in 0..4 { other.push(k[k.len() - 4 - r * 4 + i]) } }
+        return other
+    }
+    k
+}
+
+priv fn AesTables.sub(t: AesTables, x: u32) -> u32 { four_of(t.boxed, x, x, x, x) }
+priv fn four_of(b: Vec<u8>, w: u32, x: u32, y: u32, z: u32) -> u32 {
+    (b[(w >> 24).to_u64()].to_u32() << 24) | (b[((x >> 16) & 255).to_u64()].to_u32() << 16) | (b[((y >> 8) & 255).to_u64()].to_u32() << 8) | b[(z & 255).to_u64()].to_u32()
+}
+
+/// Locks or unlocks whole blocks of 16 bytes, each mixed with the one before it.
+pub fn AesTables.run(t: AesTables, key: [u8], start: [u8], data: [u8], back: bool) -> Vec<u8> {
+    let k = t.keys(key, back)
+    let rounds = k.len() / 4 - 1
+    let c = if back { t.back.clone() } else { t.forth.clone() }
+    let (one, three): (u64, u64) = if back { (3, 1) } else { (1, 3) }
+    let last = if back { t.unboxed.clone() } else { t.boxed.clone() }
+    let out: Vec<u8> = Vec.with_capacity(data.len())
+    let chain: Vec<u32> = [ttf_u32(start, 0), ttf_u32(start, 4), ttf_u32(start, 8), ttf_u32(start, 12)]
+    for block in 0..data.len() / 16 {
+        let (a0, a1, a2, a3) = (ttf_u32(data, block * 16), ttf_u32(data, block * 16 + 4), ttf_u32(data, block * 16 + 8), ttf_u32(data, block * 16 + 12))
+        let (w, x, y, z) = (a0, a1, a2, a3)
+        if !back { w = w ^ chain[0]; x = x ^ chain[1]; y = y ^ chain[2]; z = z ^ chain[3] }
+        // Backwards the rows move the other way, which is the same as swapping two columns.
+        if back { let s = x; x = z; z = s }
+        w = w ^ k[0]
+        x = x ^ k[one]
+        y = y ^ k[2]
+        z = z ^ k[three]
+        for r in 1..rounds {
+            let at = r * 4
+            let nw = aes_mix(c, w, x, y, z) ^ k[at]
+            let nx = aes_mix(c, x, y, z, w) ^ k[at + one]
+            let ny = aes_mix(c, y, z, w, x) ^ k[at + 2]
+            let nz = aes_mix(c, z, w, x, y) ^ k[at + three]
+            w = nw
+            x = nx
+            y = ny
+            z = nz
+        }
+        let at = rounds * 4
+        let ends: Vec<u32> = [four_of(last, w, x, y, z) ^ k[at], four_of(last, x, y, z, w) ^ k[at + one], four_of(last, y, z, w, x) ^ k[at + 2], four_of(last, z, w, x, y) ^ k[at + three]]
+        if back { ends = [ends[0] ^ chain[0], ends[3] ^ chain[1], ends[2] ^ chain[2], ends[1] ^ chain[3]]; chain = [a0, a1, a2, a3] } else { chain = ends.clone() }
+        for v in ends { push_u32b(mut out, v) }
+    }
+    out
+}
+priv fn aes_mix(c: Vec<u32>, w: u32, x: u32, y: u32, z: u32) -> u32 {
+    c[(w >> 24).to_u64()] ^ turned(c[((x >> 16) & 255).to_u64()], 8) ^ turned(c[((y >> 8) & 255).to_u64()], 16) ^ turned(c[(z & 255).to_u64()], 24)
+}
+
+/// RC4: the same work locks and unlocks.
+priv fn stir(key: [u8], data: [u8]) -> Vec<u8> {
+    let s: Vec<u8> = []
+    for i in 0..256 { s.push(i.to_u8()) }
+    let j: u64 = 0
+    if key.is_empty() { return data.to_vec() }
+    for i in 0..256 { j = (j + s[i].to_u64() + key[i % key.len()].to_u64()) & 255; let x = s[i]; s[i] = s[j]; s[j] = x }
+    let i: u64 = 0
+    j = 0
+    let out: Vec<u8> = Vec.with_capacity(data.len())
+    for b in data {
+        i = (i + 1) & 255
+        j = (j + s[i].to_u64()) & 255
+        let x = s[i]
+        s[i] = s[j]
+        s[j] = x
+        out.push(b ^ s[(s[i].to_u64() + s[j].to_u64()) & 255])
+    }
+    out
+}
+
+/// What an empty password is filled up with.
+const PASSWORD_FILL: [u8; 32] = [0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA, 0x01, 0x08, 0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A]
+
+enum Lock { Open, Stir, Aes }
+
+priv fn PdfFile.lock_kind(f: PdfFile, about: PVal, key: str, version: u64) -> Lock {
+    if version < 4 { return .Stir }
+    f.lock_named(about, f.name(about, key))
+}
+
+priv fn PdfFile.lock_named(f: PdfFile, about: PVal, name: str) -> Lock {
+    match f.name(f.field(f.field(about, "CF"), name), "CFM") { "V2" => .Stir, "AESV2" | "AESV3" => .Aes, _ => .Open }
+}
+
+/// The check of the newest files: it mixes many times, so that guessing takes long.
+priv fn strong_hash(t: AesTables, word: [u8], salt: [u8], user: [u8], newest: bool) -> Vec<u8> {
+    let all = word.to_vec()
+    all.push_bytes(salt)
+    all.push_bytes(user)
+    let k = std.crypto.sha256(all).to_vec()
+    if !newest { return k }
+    let round: u64 = 0
+    while round < 2000 {
+        let one: Vec<u8> = []
+        for _ in 0..64 { one.push_bytes(word); one.push_bytes(k); one.push_bytes(user) }
+        let e = t.run(k[0..16], k[16..32], one, false)
+        let sum: u64 = 0
+        for i in 0..16 { sum += e[i].to_u64() }
+        k = match sum % 3 { 0 => std.crypto.sha256(e).to_vec(), 1 => std.crypto.sha384(e).to_vec(), _ => std.crypto.sha512(e).to_vec() }
+        round += 1
+        if round >= 64 && e[e.len() - 1].to_u64() + 32 <= round { break }
+    }
+    k[0..32].to_vec()
+}
+
+priv fn PdfFile.bytes_of(f: PdfFile, v: PVal, key: str) -> Vec<u8> { if f.field(v, key) is .Str(s) { s.clone() } else { [] } }
+
+priv fn PdfFile.first_of(f: PdfFile, v: PVal) -> PVal { if v is .Arr(list) { if list.is_empty() { .Null } else { f.follow(list[0]) } } else { v.clone() } }
+
+/// Takes the lock off all objects. False when the file needs a password.
+pub fn PdfFile.unlock(mut f: PdfFile, about: PVal, trailer: PVal, password: str) -> bool {
+    let (o, u) = (f.bytes_of(about, "O"), f.bytes_of(about, "U"))
+    let version = f.count(about, "V", 0.0)
+    let revision = f.count(about, "R", 0.0)
+    let filter = f.name(about, "Filter")
+    if o.len() < 32 || u.len() < 32 || version == 0 || version > 5 || (!filter.is_empty() && filter != "Standard") { return false }
+    let id: Vec<u8> = if f.field(trailer, "ID") is .Arr(list) && !list.is_empty() && f.follow(list[0]) is .Str(s) { s.clone() } else { [] }
+    f.was_locked = true
+    let (streams, strings) = (f.lock_kind(about, "StmF", version), f.lock_kind(about, "StrF", version))
+    // Only the attachments are locked.
+    if streams is .Open && strings is .Open { f.was_locked = false; return true }
+    let all = !(f.field(about, "EncryptMetadata") is .Bool(false))
+    let tables = AesTables.new()
+    let key: Vec<u8> = []
+    if version == 5 {
+        let ue = f.bytes_of(about, "UE")
+        if u.len() < 48 || ue.len() < 32 { return false }
+        let nothing: Vec<u8> = Vec.filled(16, 0)
+        let word = long_word(password)
+        let oe = f.bytes_of(about, "OE")
+        if strong_hash(tables, word, u[32..40], [], revision > 5) == u[0..32].to_vec() { key = tables.run(strong_hash(tables, word, u[40..48], [], revision > 5), nothing, ue[0..32], true) }
+        // The password of the owner opens the file too.
+        else if o.len() >= 48 && oe.len() >= 32 && strong_hash(tables, word, o[32..40], u[0..48], revision > 5) == o[0..32].to_vec() { key = tables.run(strong_hash(tables, word, o[40..48], u[0..48], revision > 5), nothing, oe[0..32], true) }
+        else { return false }
+    } else {
+        let size = if version == 1 || revision < 3 { 5 } else { std.num.clamp(f.count(about, "Length", 40.0) / 8, 5, 16) }
+        let words: Vec<Vec<u8>> = [filled_word(password)]
+        if !password.is_empty() { words.push(owner_word(password, o, size, revision)) }
+        // Everything after the password.
+        let start = o[0..32].to_vec()
+        let rights = (f.num(about, "P") ?? 0.0).to_i64() & 0xFFFFFFFF
+        for i in 0i64..4 { start.push(((rights >> (i * 8)) & 255).to_u64().to_u8()) }
+        for b in id { start.push(b) }
+        if revision > 3 && !all { for _ in 0..4 { start.push(255) } }
+        let check = PASSWORD_FILL.to_vec()
+        for b in id { check.push(b) }
+        // What the file says about the length of its key is not always right, so the usual ones are tried too.
+        let fits = false
+        for word in words { for size in [size, 16, 5] {
+            if fits { continue }
+            let given = word.clone()
+            given.push_bytes(start)
+            key = std.crypto.md5(given).to_vec()
+            if revision > 2 { for _ in 0..50 { key = std.crypto.md5(key[0..size]).to_vec() } }
+            key = key[0..size].to_vec()
+            if revision < 3 { fits = stir(key, PASSWORD_FILL) == u[0..32].to_vec(); continue }
+            let mixed = std.crypto.md5(check).to_vec()
+            for i in 0..20 { mixed = stir(key.map({ b => b ^ i.to_u8() }), mixed) }
+            fits = mixed == u[0..16].to_vec()
+        } }
+        if !fits { return false }
+    }
+    let own: u64 = if trailer.raw("Encrypt") is .Some(.Ref(n)) { n } else { 0 }
+    for i in 0..f.objs.len() {
+        let (num, gen) = (f.objs[i].num, f.objs[i].gen)
+        if num == own && own > 0 { continue }
+        let kind = f.name(f.objs[i].val, "Type")
+        if kind == "XRef" { continue }
+        let (plain, salted) = (key.clone(), key.clone())
+        if version < 5 {
+            for b in [num, num >> 8, num >> 16, gen, gen >> 8] { plain.push((b & 255).to_u8()); salted.push((b & 255).to_u8()) }
+            for b in [0x73u8, 0x41, 0x6C, 0x54] { salted.push(b) }
+            let size = std.num.min(key.len() + 5, 16)
+            plain = std.crypto.md5(plain)[0..size].to_vec()
+            salted = std.crypto.md5(salted)[0..size].to_vec()
+        }
+        let val = std.mem.replace(mut f.objs[i].val, PVal.Null)
+        if !(strings is .Open) { val = open_strings(val, tables, if strings is .Aes { salted.clone() } else { plain.clone() }, strings is .Aes) }
+        f.objs[i].val = val
+        let (from, to) = (f.objs[i].from, f.objs[i].to)
+        if to <= from || (streams is .Open && version < 4) || (kind == "Metadata" && !all) { continue }
+        // A stream can name a lock of its own.
+        let how = f.lock_kind(about, "StmF", version)
+        let (filter, parms) = (f.first_of(f.field(f.objs[i].val, "Filter")), f.first_of(f.field(f.objs[i].val, "DecodeParms")))
+        if filter is .Name(first) && first == "Crypt" { how = f.lock_named(about, f.name(parms, "Name")) }
+        if how is .Open { continue }
+        let open = if how is .Aes { open_aes(tables, salted, f.bytes[from..to]) } else { stir(plain, f.bytes[from..to]) }
+        for k in 0..open.len() { f.bytes[from + k] = open[k] }
+        f.objs[i].to = from + open.len()
+    }
+    true
+}
+
+/// The first block is the start, and the last byte says how many were added to fill the last block.
+priv fn open_aes(t: AesTables, key: [u8], data: [u8]) -> Vec<u8> {
+    if data.len() < 32 { return [] }
+    let out = t.run(key, data[0..16], data[16..data.len()], true)
+    let extra = out[out.len() - 1].to_u64()
+    if extra > 0 && extra <= 16 { out.truncate(out.len() - extra) }
+    out
+}
+
+priv fn open_strings(move v: PVal, t: AesTables, key: Vec<u8>, aes: bool) -> PVal {
+    match v {
+        .Str(s) => .Str(if aes { open_aes(t, key, s) } else { stir(key, s) }),
+        .Arr(list) => .Arr(list.map({ x => open_strings(x.clone(), t, key, aes) })),
+        .Dict(fields) => .Dict(fields.map({ x => PField { key: x.key.clone(), val: open_strings(x.val.clone(), t, key, aes) } })),
+        _ => v.clone(),
+    }
+}
+
+/// The password for the newest lock.
+priv fn long_word(password: str) -> Vec<u8> { let b = std.bytes.of_str(password); b[0..std.num.min(b.len(), 127)].to_vec() }
+
+/// The password for the older locks: one byte for each letter, filled up to 32.
+priv fn filled_word(password: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for c in password.chars() { if out.len() < 32 { out.push(if c < 256 { c.to_u8() } else { '?' }) } }
+    for b in PASSWORD_FILL { if out.len() < 32 { out.push(b) } }
+    out
+}
+
+/// In the older locks, the password of the owner hides the one of the reader.
+priv fn owner_word(password: str, o: [u8], size: u64, revision: u64) -> Vec<u8> {
+    let key = std.crypto.md5(filled_word(password)).to_vec()
+    if revision > 2 { for _ in 0..50 { key = std.crypto.md5(key).to_vec() } }
+    key = key[0..size].to_vec()
+    let word = o[0..32].to_vec()
+    if revision < 3 { return stir(key, word) }
+    for i in 0..20u64 { word = stir(key.map({ b => b ^ (19 - i).to_u8() }), word) }
+    word
+}
+
+/// Makes the key of a new file, and says in the words of a PDF how the password leads to it: AES with 256 bits, as in PDF 2.0.
+pub fn Copier.lock_words(mut c: Copier) -> str {
+    let word = long_word(c.how.password)
+    let nothing: Vec<u8> = Vec.filled(16, 0)
+    let key = c.secret(32)
+    let parts: Vec<(str, Vec<u8>)> = []
+    let user: Vec<u8> = []
+    for (name, long) in [("U", "UE"), ("O", "OE")] {
+        let salts = c.secret(16)
+        let check = strong_hash(c.tables, word, salts[0..8], user, true)
+        check.push_bytes(salts)
+        parts.push((long.clone(), c.tables.run(strong_hash(c.tables, word, salts[8..16], user, true), nothing, key, false)))
+        parts.push((name.clone(), check.clone()))
+        user = check
+    }
+    // All rights, and the letters that say the key is right.
+    let rights: Vec<u8> = [252, 255, 255, 255, 255, 255, 255, 255, 'T', 'a', 'd', 'b']
+    rights.push_bytes(c.secret(4))
+    parts.push(("Perms", c.tables.run(key, nothing, rights, false)))
+    c.key = key
+    let out = std.bytes.Bytes.new()
+    out.push_str("<< /Filter /Standard /V 5 /R 6 /Length 256 /P -4 /StmF /StdCF /StrF /StdCF /CF << /StdCF << /CFM /AESV3 /AuthEvent /DocOpen /Length 32 >> >>")
+    for (name, data) in parts {
+        out.push_str(" /$name <")
+        for b in data { push_hex_byte(mut out, b) }
+        out.push_byte('>')
+    }
+    out.push_str(" >>")
+    std.text.from_utf8_lossy(out.view_of())
+}

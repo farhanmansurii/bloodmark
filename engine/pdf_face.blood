@@ -7,20 +7,38 @@ pub struct PdfFace {
     /// The built-in font that looks most like it, for a font whose letters are not in the file.
     pub like: str
     pub italic: bool
+    /// Only a likeness is printed, and its letters have to be bolder.
+    pub bold: bool
     pub wide: bool
-    /// Type 3: every letter is a small drawing. Those are not read.
-    pub drawn: bool
+    /// How the bytes of a text divide into codes.
+    codes: Codes
+    /// The words run down the page. Then each letter has its own step, and a place above it where it starts.
+    pub down: bool
+    steps: Map<u32, (f64, f64, f64)>
+    step: (f64, f64)
+    /// Type 3: how high the letters are at font size 1. Some programs draw them 40 times as large and then take a tiny font size.
+    pub scale: f64
+    /// The outlines are ours, and there are only a few.
+    pub ours: bool
+    /// Type 3: every letter is a small drawing. `form` leads from its numbers to font sizes.
+    pub form: Matrix
+    /// The letters of a Type 3 font that are more than one shape in one colour, such as emoji. They stay drawings.
+    pub drawings: Map<u32, PVal>
+    /// What those drawings use.
+    pub things: PVal
     widths: Map<u32, f64>
     other: f64
     /// What the PDF says that a code means.
     said: Map<u32, str>
     letters: Vec<u32>
-    outlines: Option<Outlines>
+    pub outlines: Option<Outlines>
     glyphs: Map<u32, u32>
     /// The width of each used glyph as the PDF has it.
     room: Map<u32, f64>
     /// The letters that go into the font file, and the glyph of each.
     pub kept: Map<u32, u32>
+    /// Each letter of the font file and its glyph: the used ones, and others that came along.
+    own: Vec<(u32, u32)>
     pub file: Vec<u8>
     pub ascent: f64
 }
@@ -78,7 +96,7 @@ priv fn push_letter(mut out: str, cp: u32) {
     if std.text.Char.check(cp) is .Some(c) { std.text.push_char(mut out, c) }
 }
 
-priv fn utf16_text(b: Vec<u8>) -> str {
+pub fn utf16_text(b: Vec<u8>) -> str {
     let out = ""
     if b.len() == 1 { push_letter(mut out, b[0].to_u32()); return out }
     let i: u64 = 0
@@ -103,7 +121,7 @@ priv fn plain_font_name(name: str) -> str {
 }
 
 /// Which built-in font looks most like it, and whether its letters lean.
-priv fn font_like(name: str, flags: u64, weight: f64) -> (str, bool) {
+priv fn font_like(name: str, flags: u64, weight: f64) -> (str, bool, bool) {
     let low = lower(name)
     let has = [("bold", 1u64), ("black", 1), ("heavy", 1), ("semibold", 1), ("italic", 2), ("oblique", 2), ("cour", 4), ("mono", 4), ("consol", 4), ("cmtt", 4), ("times", 8), ("serif", 8), ("roman", 8), ("georgia", 8), ("garamond", 8), ("cmr", 8), ("cmb", 9), ("cmti", 10), ("cambria", 8), ("minion", 8), ("nimbusrom", 8), ("sans", 16), ("arial", 16), ("helv", 16)]
     let marks: u64 = 0
@@ -111,7 +129,8 @@ priv fn font_like(name: str, flags: u64, weight: f64) -> (str, bool) {
     let bold = (marks & 1) > 0 || weight >= 600.0 || (flags & 262144) > 0
     let lean = (marks & 2) > 0 || (flags & 64) > 0
     let like = if (marks & 4) > 0 || (flags & 1) > 0 { "Courier" } else if ((marks & 8) > 0 || (flags & 2) > 0) && (marks & 16) == 0 { "Times-Roman" } else if bold { "Helvetica-Bold" } else { "Helvetica" }
-    (like, lean)
+    let thick = bold && like != "Helvetica-Bold"
+    (like, lean, thick)
 }
 
 priv fn lower(s: str) -> str {
@@ -136,25 +155,40 @@ pub fn read_face(f: PdfFile, dict: PVal, names: Names) -> PdfFace {
     let about = f.field(inner, "FontDescriptor")
     let base = f.name(dict, "BaseFont")
     if base.is_empty() { base = f.name(about, "FontName") }
-    let (like, italic) = font_like(base, f.count(about, "Flags", 0.0), f.num(about, "FontWeight") ?? 0.0)
-    let p = PdfFace { name: plain_font_name(base), like, italic, wide, drawn: kind == "Type3", widths: Map.new(), other: 0.0, said: Map.new(), letters: [], outlines: .None, glyphs: Map.new(), room: Map.new(), kept: Map.new(), file: [], ascent: 0.0 }
+    let (like, italic, bold) = font_like(base, f.count(about, "Flags", 0.0), f.num(about, "FontWeight") ?? 0.0)
+    let p = PdfFace { name: plain_font_name(base), like, italic, bold, wide, codes: Codes.pairs(), down: false, steps: Map.new(), step: (0.88, -1.0), scale: 1.0, ours: false, form: Matrix.identity(), drawings: Map.new(), things: .Null, widths: Map.new(), other: 0.0, said: Map.new(), letters: [], outlines: .None, glyphs: Map.new(), room: Map.new(), kept: Map.new(), own: [], file: [], ascent: 0.0 }
     if dict.raw("ToUnicode") is .Some(v) { p.said = read_meanings(f.stream_of(v)) }
-    if p.drawn { return p }
+    if kind == "Type3" { p.read_drawn(f, dict, about, names); return p }
+    if wide {
+        p.codes = f.codes(dict)
+        p.down = p.codes.down
+        let start = f.nums(inner, "DW2")
+        if start.len() == 2 { p.step = (start[0] / 1000.0, start[1] / 1000.0) }
+        if p.down { p.read_steps(f, inner) }
+    }
     if wide { p.read_wide_widths(f, inner) } else { p.read_widths(f, inner, about) }
 
-    let cff: Vec<u8> = []
-    let (one, two, three) = (f.program(about, "FontFile"), f.program(about, "FontFile2"), f.program(about, "FontFile3"))
-    if !two.is_empty() { p.outlines = read_truetype(two) }
-    if !three.is_empty() {
-        cff = three.clone()
-        let (at, size) = find_table(three, "CFF ")
-        if at > 0 && at + size <= three.len() { cff = three[at..at + size].to_vec() }
-        p.outlines = read_cff(cff, names)
-        if p.outlines is .None { p.outlines = read_truetype(three) }
+    // The key says which kind of file it is, but not every PDF is right about that. The file itself knows.
+    let truetype: Vec<u8> = []
+    for key in ["FontFile2", "FontFile3", "FontFile"] {
+        let own = f.program(about, key)
+        if own.is_empty() || p.outlines is .Some(_) { continue }
+        let (at, size) = find_table(own, "CFF ")
+        if at > 0 && at < own.len() { p.outlines = read_cff(own[at..std.num.min(at + size, own.len())], names); continue }
+        p.outlines = read_truetype(own)
+        if p.outlines is .Some(_) { truetype = own; continue }
+        if own[0] == 1 { p.outlines = read_cff(own, names) }
+        if p.outlines is .None { p.outlines = read_type1_outlines(own, names) }
     }
-    if !one.is_empty() { p.outlines = read_type1_outlines(one, names) }
-    if wide { p.match_numbers(f, inner) } else { p.match_codes(f, dict, about, two, names) }
-    if p.outlines is .Some(o) {
+    if p.outlines is .None && lower(base).contains("dingbats") { p.ours = true; p.outlines = .Some(dingbats()) }
+    if wide { p.match_numbers(f, inner) } else { p.match_codes(f, dict, about, truetype, names) }
+    p.set_heights(f, about)
+    p
+}
+
+/// How far the letters go up and down, for the lines of the text.
+priv fn PdfFace.set_heights(mut p: PdfFace, f: PdfFile, about: PVal) {
+    if std.mem.take(mut p.outlines) is .Some(o) {
         let units = o.units.to_f64()
         let up = (f.num(about, "Ascent") ?? 0.0) / 1000.0
         if up < 0.3 || up > 2.0 { up = if o.ascent > 0 { o.ascent.to_f64() / units } else { 0.8 } }
@@ -162,12 +196,202 @@ pub fn read_face(f: PdfFile, dict: PVal, names: Names) -> PdfFace {
         let down = (f.num(about, "Descent") ?? 0.0) / 1000.0
         if down > 0.0 { down = 0.0 - down }
         if down < -1.0 || down == 0.0 { down = -0.2 }
-        let ready = o.clone()
-        ready.ascent = (up * units).to_i64().to_i32()
-        ready.descent = (down * units).to_i64().to_i32()
-        p.outlines = .Some(ready)
+        o.ascent = (up * units).to_i64().to_i32()
+        o.descent = (down * units).to_i64().to_i32()
+        p.outlines = .Some(o)
     }
-    p
+}
+
+/// Makes outlines from the drawings of a Type 3 font. Chrome writes such a font for every font with a variable weight.
+priv fn PdfFace.read_drawn(mut p: PdfFace, f: PdfFile, dict: PVal, about: PVal, names: Names) {
+    let own = f.nums(dict, "FontMatrix")
+    p.form = if own.len() == 6 { Matrix { a: own[0], b: own[1], c: own[2], d: own[3], e: own[4], f: own[5] } } else { Matrix.scale(0.001, 0.001) }
+    p.things = f.field(dict, "Resources")
+    let first = f.count(dict, "FirstChar", 0.0).to_u32()
+    let given = f.nums(dict, "Widths")
+    let most = 0.0
+    for w in given { most = std.f64.max(most, std.f64.abs(w * p.form.a)) }
+    if most > 4.0 || (most > 0.0 && most < 0.1) { p.scale = most; p.form = Matrix.scale(1.0 / most, 1.0 / most).mul(p.form) }
+    for i in 0..given.len() { p.widths.insert(first + i.to_u32(), given[i] * p.form.a * 1000.0) }
+    // The numbers of the drawing stay whole when its own unit is a usual one.
+    let units = std.f64.round(1.0 / std.f64.max(std.f64.abs(p.form.a), 0.000001))
+    if units < 500.0 || units > 8000.0 { units = 2048.0 }
+    let o = Outlines { units: units.to_u64().to_u32(), ascent: 0, descent: 0, glyphs: [], advances: [], names: [], cids: [], order: [] }
+    let m = Matrix.scale(units, units).mul(p.form)
+    for _ in 0..256 { p.letters.push(0) }
+    let procs = f.field(dict, "CharProcs")
+    let coding = f.field(dict, "Encoding")
+    let list: Vec<PVal> = []
+    let base = if coding is .Name(n) { n.clone() } else { f.name(coding, "BaseEncoding") }
+    if !base.is_empty() { for c in 1..256u32 {
+        list.push(.Num(c.to_f64()))
+        list.push(.Name(names.name(if base == "MacRomanEncoding" { names.mac[c.to_u64()] } else if c < 128 || c >= 160 { c } else { winansi_letter(c.to_u8()) })))
+    } }
+    if f.field(coding, "Differences") is .Arr(own) { for x in own { list.push(x.clone()) } }
+    if !list.is_empty() {
+        let code: u64 = 0
+        for x in list {
+            match f.follow(x) {
+                .Num(n) => code = std.num.clamp(n, 0.0, 255.0).to_u64(),
+                .Name(n) => {
+                    if code < 256 && procs.raw(n) is .Some(drawing) {
+                        let c = code.to_u32()
+                        let cp = names.letter(n)
+                        // TeX names its letters by number, and the number is the letter.
+                        p.letters[code] = if cp == 0 && c > 32 && c < 127 { c } else { cp }
+                        if f.outline(f.stream_of(drawing), m) is .Some(glyph) {
+                            p.glyphs.insert(c, o.glyphs.len().to_u32())
+                            o.glyphs.push(glyph)
+                            o.advances.push(std.f64.round(std.num.clamp(p.width(c), 0.0, 8.0) * units).to_u64().to_u32())
+                        } else { p.drawings.insert(c, drawing.to_owned()) }
+                    }
+                    code += 1
+                },
+                _ => (),
+            }
+        }
+    }
+    p.outlines = .Some(o)
+    p.set_heights(f, about)
+}
+
+/// The signs that forms use, for the font that no PDF brings along. In the order of its own list.
+priv fn dingbats() -> Outlines {
+    let o = Outlines { units: 1000, ascent: 0, descent: 0, glyphs: [[]], advances: [0], names: [""], cids: [], order: [] }
+    for _ in 0..256 { o.order.push("") }
+    let signs: [(u64, str, u32, str); 23] = [
+        (0x33, "a19", 755, "35 310 150 400 280 200 650 690 700 660 300 0"), (0x34, "a20", 846, "35 330 160 440 300 240 680 700 780 650 320 -10"),
+        (0x35, "a21", 762, "60 80 330 350 60 620 110 670 380 400 650 670 700 620 430 350 700 80 650 30 380 300 110 30"), (0x36, "a22", 761, "50 110 290 350 50 590 140 680 380 440 620 680 710 590 470 350 710 110 620 20 380 260 140 20"),
+        (0x37, "a23", 571, "40 60 240 340 60 620 120 660 290 410 460 670 520 640 340 350 530 60 470 20 290 280 100 10"), (0x38, "a24", 677, "40 90 270 350 60 600 160 680 340 440 520 690 620 620 420 350 640 90 540 10 340 260 140 0"),
+        (0x48, "a35", 816, "408 720 495 455 775 455 550 290 635 25 408 188 181 25 266 290 41 455 321 455"), (0x6E, "a73", 761, "35 -14 35 705 726 705 726 -14"),
+        (0x6F, "a74", 762, "35 -14 35 705 726 705 726 -14 0 0 85 36 676 36 676 655 85 655"), (0x70, "a203", 762, "35 -14 35 705 726 705 726 -14 0 0 85 36 676 36 676 655 85 655"),
+        (0x71, "a75", 759, "35 -14 35 705 726 705 726 -14 0 0 85 36 676 36 676 655 85 655"), (0x72, "a204", 759, "35 -14 35 705 726 705 726 -14 0 0 85 36 676 36 676 655 85 655"),
+        (0x73, "a76", 892, "35 0 446 710 857 0"), (0x74, "a77", 892, "35 710 857 710 446 0"), (0x75, "a78", 788, "35 345 394 705 753 345 394 -14"),
+        (0x7C, "a83", 138, "35 0 35 692 103 692 103 0"), (0x7D, "a84", 277, "35 0 35 692 242 692 242 0"), (0x7E, "a84b", 415, "35 0 35 692 380 692 380 0"), (0xA9, "a111", 595, "35 345 297 705 560 345 297 -14"),
+        (0xD5, "a161", 838, "35 280 35 410 520 410 520 600 800 345 520 90 520 280"), (0xE8, "a164", 838, "35 280 35 410 520 410 520 600 800 345 520 90 520 280"), (0x6D, "", 873, ""), (0x6C, "a71", 791, ""),
+    ]
+    for (code, name, wide, line) in signs {
+        if name.is_empty() { continue }
+        let pen = Pencil.new(1.0)
+        let n = line.split(" ").map({ x => std.num.parse_f64(x) catch { _ => 0.0 } })
+        let start = true
+        for i in 0..n.len() / 2 {
+            let at = (n[i * 2], n[i * 2 + 1])
+            if at.0 == 0.0 && at.1 == 0.0 { start = true; continue }
+            if start { pen.move_to(at) } else { pen.line_to(at) }
+            start = false
+        }
+        if name == "a71" { pen.circle(395.0, 346.0, 360.0) }
+        o.order[code] = name.clone()
+        o.names.push(name.clone())
+        o.glyphs.push(pen.glyph())
+        o.advances.push(wide)
+    }
+    // The four suits of cards: a circle or three, and what they stand on.
+    for (code, name, wide) in [(0xA8u64, "a112", 776u32), (0xAA, "a110", 694), (0xAB, "a109", 626)] {
+        let pen = Pencil.new(1.0)
+        let mid = wide.to_f64() / 2.0
+        if name == "a112" { for (x, y) in [(mid, 530.0f64), (mid - 185.0, 250.0), (mid + 185.0, 250.0)] { pen.circle(x, y, 165.0) } }
+        else {
+            let (top, tip, side): (f64, f64, f64) = if name == "a110" { (520.0, 0.0, mid - 30.0) } else { (260.0, 705.0, mid - 30.0) }
+            let up = if tip > top { -1.0 } else { 1.0 }
+            pen.move_to((mid, tip))
+            pen.curve_to((mid - side * 0.3, tip + up * 220.0), (mid - side, top - up * 130.0), (mid - side, top))
+            pen.curve_to((mid - side, top + up * 220.0), (mid - side * 0.1, top + up * 220.0), (mid, top + up * 20.0))
+            pen.curve_to((mid + side * 0.1, top + up * 220.0), (mid + side, top + up * 220.0), (mid + side, top))
+            pen.curve_to((mid + side, top - up * 130.0), (mid + side * 0.3, tip + up * 220.0), (mid, tip))
+        }
+        if name != "a110" { pen.move_to((mid + 130.0, 0.0)); for at in [(mid + 25.0, 60.0f64), (mid + 15.0, 300.0), (mid - 15.0, 300.0), (mid - 25.0, 60.0), (mid - 130.0, 0.0)] { pen.line_to(at) } }
+        o.order[code] = name.clone()
+        o.names.push(name.clone())
+        o.glyphs.push(pen.glyph())
+        o.advances.push(wide)
+    }
+    o
+}
+
+/// The drawing of a letter as an outline. Nothing when it is more than shapes in the colour of the text.
+priv fn PdfFile.outline(f: PdfFile, b: [u8], start: Matrix) -> Option<Vec<u8>> {
+    let (pen, m) = (Pencil.new(1.0), start)
+    let kept: Vec<Matrix> = []
+    let args: Vec<PVal> = []
+    let (plain, open) = (false, false)
+    let at: u64 = 0
+    while read_pval(b, mut at, 0) is .Some(v) {
+        let .Op(op) = v else { if args.len() < 100 { args.push(v.clone()) }; continue }
+        let n = args.map({ a => if a is .Num(x) { x } else { 0.0 } })
+        while n.len() < 6 { n.push(0.0) }
+        match op {
+            // The drawing says itself that it has no colours of its own.
+            "d1" => plain = true,
+            "d0" => (),
+            "q" => { if kept.len() < 100 { kept.push(m) } },
+            "Q" => m = kept.pop() catch { _ => m },
+            "cm" => m = m.mul(Matrix { a: n[0], b: n[1], c: n[2], d: n[3], e: n[4], f: n[5] }),
+            "m" => { pen.move_to(m.apply(n[0], n[1])); open = true },
+            "l" => pen.line_to(m.apply(n[0], n[1])),
+            "c" => pen.curve_to(m.apply(n[0], n[1]), m.apply(n[2], n[3]), m.apply(n[4], n[5])),
+            "v" => pen.curve_to((pen.x, pen.y), m.apply(n[0], n[1]), m.apply(n[2], n[3])),
+            "y" => pen.curve_to(m.apply(n[0], n[1]), m.apply(n[2], n[3]), m.apply(n[2], n[3])),
+            "re" => { pen.box(m, n[0], n[1], n[0] + n[2], n[1] + n[3]); open = true },
+            "h" => (),
+            "f" | "F" => open = false,
+            "f*" => { pen.close(); if pen.ends.len() > 1 { return .None }; open = false },
+            "g" | "rg" | "k" | "G" | "RG" | "K" | "w" | "J" | "j" | "M" | "i" | "d" | "ri" => { if !plain { return .None } },
+            "BI" => {
+                let (dict, from, to) = inline_picture(b, mut at)
+                if !f.pen_stencil(mut pen, m, dict, b[from..to]) { return .None }
+            },
+            _ => return .None,
+        }
+        args.clear()
+    }
+    if open { return .None }
+    let own = pen.glyph()
+    // Too many points for a font.
+    if own.is_empty() && !pen.points.is_empty() { return .None }
+    .Some(own)
+}
+
+/// Old TeX files hold each letter as a small picture in black and white. Its black dots become boxes.
+priv fn PdfFile.pen_stencil(f: PdfFile, mut pen: Pencil, m: Matrix, dict: PVal, packed: [u8]) -> bool {
+    if f.count(dict, "Width", 0.0) > 2000 || f.count(dict, "Height", 0.0) > 2000 { return false }
+    let .Some(boxes) = f.stencil_boxes(dict, packed) else { return false }
+    for (a, b, c, d) in boxes { pen.box(m, a, b, c, d) }
+    true
+}
+
+/// The dots of a stencil as boxes in the square from 0 to 1. Dots that touch make one box.
+pub fn PdfFile.stencil_boxes(f: PdfFile, dict: PVal, packed: [u8]) -> Option<Vec<(f64, f64, f64, f64)>> {
+    let (w, h) = (f.count(dict, "Width", 0.0), f.count(dict, "Height", 0.0))
+    if w == 0 || h == 0 || w > 20000 || h > 20000 { return .None }
+    let (data, left) = f.unpack(dict, packed)
+    let row = (w + 7) / 8
+    if !(f.field(dict, "ImageMask") is .Bool(true)) || !left.is_empty() || data.len() < row * h { return .None }
+    let decode = f.nums(dict, "Decode")
+    let ink: u64 = if decode.is_empty() || decode[0] == 0.0 { 0 } else { 1 }
+    let out: Vec<(f64, f64, f64, f64)> = []
+    let (fw, fh) = (w.to_f64(), h.to_f64())
+    // Runs of dots, each with the row where it began. The same run in the next row makes the box higher.
+    let before: Vec<(u64, u64, u64)> = []
+    for y in 0..h + 1 {
+        let now: Vec<(u64, u64, u64)> = []
+        let x: u64 = 0
+        while y < h && x < w {
+            let from = x
+            while x < w && ((data[y * row + x / 8] >> (7 - x % 8).to_u8()) & 1).to_u64() == ink { x += 1 }
+            if x > from { now.push((from, x, y)) } else { x += 1 }
+        }
+        let i: u64 = 0
+        for (a, z, top) in before {
+            while i < now.len() && now[i].0 < a { i += 1 }
+            if i < now.len() && now[i].0 == a && now[i].1 == z { now[i] = (a, z, top) }
+            else { out.push((a.to_f64() / fw, 1.0 - top.to_f64() / fh, z.to_f64() / fw, 1.0 - y.to_f64() / fh)) }
+        }
+        if out.len() > 50000 { return .None }
+        before = now
+    }
+    .Some(out)
 }
 
 priv fn PdfFile.program(f: PdfFile, about: PVal, key: str) -> Vec<u8> { if about.raw(key) is .Some(v) { f.stream_of(v) } else { [] } }
@@ -200,9 +424,116 @@ priv fn PdfFace.read_wide_widths(mut p: PdfFace, f: PdfFile, inner: PVal) {
     }
 }
 
+/// How the bytes of a text divide into codes, and which number of the font each code stands for.
+struct Codes {
+    /// How many bytes, the first and the last code.
+    spans: Vec<(u64, u32, u32)>
+    /// The first and the last code, and the number of the first.
+    runs: Vec<(u32, u32, u32)>
+    /// What the codes are when the PDF only names their list.
+    kind: CodeForm
+    down: bool
+}
+enum CodeForm { Numbers, Unicode, Mixed }
+
+priv fn Codes.pairs() -> Codes { Codes { spans: [], runs: [], kind: .Numbers, down: false } }
+
+priv fn PdfFile.codes(f: PdfFile, dict: PVal) -> Codes {
+    let out = Codes.pairs()
+    let given = f.field(dict, "Encoding")
+    if given is .Name(n) {
+        out.down = n.ends_with("V")
+        if n.contains("UCS2") || n.contains("UTF16") { out.kind = .Unicode }
+        else if n.contains("RKSJ") { out.kind = .Mixed; out.spans = [(1, 0, 0x80), (1, 0xA0, 0xDF), (2, 0x8100, 0x9FFF), (2, 0xE000, 0xFCFF)] }
+        else if n.contains("GB") || n.contains("B5") || n.contains("KSC") || n.contains("ETen") || n.contains("HKscs") || n.contains("EUC") || n.contains("CNS") { if !n.starts_with("UniG") { out.kind = .Mixed; out.spans = [(1, 0, 0x80), (2, 0x8100, 0xFEFF)] } }
+        return out
+    }
+    let .Some(place) = dict.raw("Encoding") else { return out }
+    out.down = f.count(given, "WMode", 0.0) == 1
+    let b = f.stream_of(place)
+    let args: Vec<PVal> = []
+    let at: u64 = 0
+    while read_pval(b, mut at, 0) is .Some(v) {
+        let .Op(op) = v else { args.push(v.clone()); continue }
+        let i: u64 = 0
+        if op == "endcodespacerange" {
+            while i + 1 < args.len() { if args[i] is .Str(a) && args[i + 1] is .Str(z) { out.spans.push((a.len(), code_number(a), code_number(z))) }; i += 2 }
+        }
+        if op == "endcidrange" {
+            while i + 2 < args.len() { if args[i] is .Str(a) && args[i + 1] is .Str(z) && args[i + 2] is .Num(n) && n >= 0.0 { out.runs.push((code_number(a), code_number(z), n.to_u64().to_u32())) }; i += 3 }
+        }
+        if op == "endcidchar" {
+            while i + 1 < args.len() { if args[i] is .Str(a) && args[i + 1] is .Num(n) && n >= 0.0 { out.runs.push((code_number(a), code_number(a), n.to_u64().to_u32())) }; i += 2 }
+        }
+        args.clear()
+    }
+    out
+}
+
+/// The next code of a text, and how many bytes it takes.
+pub fn PdfFace.next(p: PdfFace, bytes: [u8], at: u64) -> (u32, u64) {
+    if !p.wide { return (bytes[at].to_u32(), 1) }
+    let code: u32 = 0
+    for size in 1..5 {
+        if at + size > bytes.len() { break }
+        code = (code << 8) | bytes[at + size - 1].to_u32()
+        if p.codes.spans.is_empty() && size == 2 { return (code, 2) }
+        for (long, a, z) in p.codes.spans {
+            if long != size { continue }
+            // Each byte has a range of its own.
+            let inside = true
+            for k in 0..size { let s = (k * 8).to_u32(); let c = (code >> s) & 255; if c < ((a >> s) & 255) || c > ((z >> s) & 255) { inside = false } }
+            if inside { return (code, size) }
+        }
+    }
+    let size = std.num.min(bytes.len() - at, if p.codes.spans.is_empty() { 2 } else { p.codes.spans[0].0 })
+    code = 0
+    for k in 0..size { code = (code << 8) | bytes[at + k].to_u32() }
+    (code, std.num.max(size, 1))
+}
+
+/// The number of the font for a code.
+priv fn PdfFace.number(p: PdfFace, code: u32) -> u32 {
+    if !p.wide { return code }
+    for (a, z, first) in p.codes.runs { if code >= a && code <= z { return first + (code - a) } }
+    // In the Japanese lists the plain letters begin at 231.
+    if p.codes.kind is .Mixed && code >= 32 && code < 127 { return code + 199 }
+    if p.codes.runs.is_empty() { code } else { 0 }
+}
+
+/// For words that run down: where a letter starts from its middle top, and how far the next one is.
+pub fn PdfFace.fall(p: PdfFace, code: u32) -> (f64, f64, f64) {
+    p.steps.lookup(p.number(code)) ?? (p.width(code) / 2.0, p.step.0, p.step.1)
+}
+
+priv fn PdfFace.read_steps(mut p: PdfFace, f: PdfFile, inner: PVal) {
+    let .Arr(list) = f.field(inner, "W2") else { return }
+    let i: u64 = 0
+    while i + 1 < list.len() {
+        let .Num(first) = f.follow(list[i]) else { return }
+        let start = std.num.clamp(first, 0.0, 65535.0).to_u32()
+        if f.follow(list[i + 1]) is .Arr(own) {
+            let n = own.map({ x => f.follow(x).num_of() ?? 0.0 })
+            for k in 0..n.len() / 3 { p.steps.insert(start + k.to_u32(), (n[k * 3 + 1] / 1000.0, n[k * 3 + 2] / 1000.0, n[k * 3] / 1000.0)) }
+            i += 2
+            continue
+        }
+        if i + 4 >= list.len() { return }
+        let n: Vec<f64> = []
+        for k in 1..5 { n.push(f.follow(list[i + k]).num_of() ?? 0.0) }
+        for c in start..std.num.clamp(n[0], 0.0, 65535.0).to_u32() + 1 { p.steps.insert(c, (n[2] / 1000.0, n[3] / 1000.0, n[1] / 1000.0)) }
+        i += 5
+    }
+}
+
 /// Codes of two bytes are the numbers of the glyphs, or lead to them.
 priv fn PdfFace.match_numbers(mut p: PdfFace, f: PdfFile, inner: PVal) {
-    let .Some(o) = p.outlines.clone() else { return }
+    let .Some(o) = std.mem.take(mut p.outlines) else { return }
+    p.find_numbers(f, inner, o)
+    p.outlines = .Some(o)
+}
+
+priv fn PdfFace.find_numbers(mut p: PdfFace, f: PdfFile, inner: PVal, o: Outlines) {
     if !o.cids.is_empty() { for i in 0..o.cids.len() { p.glyphs.insert(o.cids[i], i.to_u32()) }; return }
     let map: Vec<u8> = if inner.raw("CIDToGIDMap") is .Some(.Ref(n)) { f.stream_of(.Ref(n)) } else { [] }
     if map.is_empty() { for i in 0..o.glyphs.len() { p.glyphs.insert(i.to_u32(), i.to_u32()) } }
@@ -238,26 +569,45 @@ priv fn PdfFace.match_codes(mut p: PdfFace, f: PdfFile, dict: PVal, about: PVal,
         }
     }
     for name in order { p.letters.push(names.letter(name)) }
-    let .Some(o) = p.outlines.clone() else { return }
+    let glyphs: u64 = if p.outlines is .Some(o) { o.glyphs.len() } else { return }
     if truetype.is_empty() {
         let places: Map<str, u32> = Map.new()
-        for i in 0..o.names.len() { places.insert(o.names[i].clone(), i.to_u32()) }
+        if p.outlines is .Some(o) { for i in 0..o.names.len() { places.insert(o.names[i].clone(), i.to_u32()) } }
         for code in 0..256 { if places.lookup(order[code]) is .Some(gid) { p.glyphs.insert(code.to_u32(), gid) } }
         return
     }
     let (cmap, _) = find_table(truetype, "cmap")
+    let own_names = truetype_names(truetype, names)
     for code in 0..256 {
         let c = code.to_u32()
+        let cp = p.letters[code]
         let gid: u32 = 0
+        // The PDF names its letters: by the letter, by its place in an old Mac list, by its name, by its number.
+        if named && !symbols {
+            if cmap > 0 {
+                gid = cmap_glyph(truetype, cmap, 3, 1, cp)
+                if gid == 0 { gid = cmap_glyph(truetype, cmap, 0, 99, cp) }
+                for k in 32..256 { if gid == 0 && names.mac[k] == cp && cp > 0 { gid = cmap_glyph(truetype, cmap, 1, 0, k.to_u32()) } }
+            }
+            if gid == 0 { gid = own_names.lookup(order[code]) ?? numbered_name(order[code]) }
+        }
         if cmap > 0 {
-            if named && !symbols { gid = cmap_glyph(truetype, cmap, 3, 1, p.letters[code]) }
             for tried in [0xF000 + c, c, 0xF100 + c] { if gid == 0 { gid = cmap_glyph(truetype, cmap, 3, 0, tried) } }
             if gid == 0 { gid = cmap_glyph(truetype, cmap, 1, 0, c) }
-            if gid == 0 { gid = cmap_glyph(truetype, cmap, 3, 1, p.letters[code]) }
-            if gid == 0 { gid = cmap_glyph(truetype, cmap, 0, 99, p.letters[code]) }
-        } else if code < o.glyphs.len() { gid = c }
-        if gid > 0 { p.glyphs.insert(c, gid) }
+            if gid == 0 { gid = cmap_glyph(truetype, cmap, 3, 1, cp) }
+            if gid == 0 { gid = cmap_glyph(truetype, cmap, 0, 99, cp) }
+        }
+        if gid == 0 { gid = own_names.lookup(order[code]) ?? numbered_name(order[code]) }
+        if gid == 0 && cmap == 0 && own_names.len() == 0 { gid = c }
+        if gid > 0 && gid.to_u64() < glyphs { p.glyphs.insert(c, gid) }
     }
+}
+
+/// The number in a name such as "g5167" or "glyph12", which some programs give to letters without a name.
+priv fn numbered_name(name: str) -> u32 {
+    let digits = ""
+    for word in ["glyph", "cid", "gid", "g"] { if digits.is_empty() && name.starts_with(word) { digits = name[word.len()..name.len()].clone() } }
+    std.num.parse_u32(digits) catch { _ => 0 }
 }
 
 priv fn winansi_letter(code: u8) -> u32 {
@@ -306,8 +656,10 @@ priv fn cmap_glyph(b: [u8], cmap: u64, platform: u32, form: u32, cp: u32) -> u32
 
 /// The width of a code, in font sizes.
 pub fn PdfFace.width(p: PdfFace, code: u32) -> f64 {
-    if p.widths.lookup(code) is .Some(w) { return w / 1000.0 }
+    if p.widths.lookup(p.number(code)) is .Some(w) { return w / 1000.0 }
     if p.outlines is .None && !p.wide && p.widths.len() == 0 { return winansi_width(like_font(p.like).id, unicode_to_winansi(p.letter(code))).to_f64() / 1000.0 }
+    // The font itself knows what the PDF forgot to say.
+    if p.other == 0.0 && p.widths.len() == 0 && p.outlines is .Some(o) && p.glyphs.lookup(p.number(code)) is .Some(gid) && gid.to_u64() < o.advances.len() { return o.advances[gid.to_u64()].to_f64() / o.units.to_f64() }
     p.other / 1000.0
 }
 
@@ -317,35 +669,109 @@ pub fn PdfFace.letter(p: PdfFace, code: u32) -> u32 {
     if p.said.lookup(code) is .Some(text) && !text.is_empty() {
         let d = std.text.decode_char(text, 0)
         cp = if d.len == text.len() { d.c } else { joined_letter(text) }
-    } else if code.to_u64() < p.letters.len() { cp = p.letters[code.to_u64()] }
+    }
+    // A likeness prints by the name of the letter. What people copy can be another one.
+    if p.outlines is .None && !p.wide && code.to_u64() < p.letters.len() && p.letters[code.to_u64()] > 32 && (unicode_to_winansi(cp) == '?' || seen_sign(cp) == 0) { cp = p.letters[code.to_u64()] }
+    if (cp < 32 || cp == 0xFFFD) && code.to_u64() < p.letters.len() { cp = p.letters[code.to_u64()] }
+    if cp == 0 && p.wide && !p.said.contains(code) {
+        if p.codes.kind is .Unicode || (p.codes.kind is .Mixed && code < 128) { cp = code }
+        // A font that is not in the file counts its glyphs. In the fonts of Windows the space is 3, and the letters go on from there.
+        else if p.outlines is .None && p.codes.runs.is_empty() && code >= 3 && code < 98 { cp = code + 29 }
+    }
     if cp == 160 { return 32 }
     if cp == 0xAD { return '-' }
     if cp < 32 || seen_sign(cp) == 0 || cp == 0xFFFD { return 0xE000 + code % 6400 }
     cp
 }
 
+/// Learns a letter that the font could not name from the words that the page keeps beside it. Returns how many signs that took.
+pub fn PdfFace.learn(mut p: PdfFace, code: u32, words: str) -> u64 {
+    if words.is_empty() { return 0 }
+    let first = std.text.decode_char(words, 0)
+    let text = if joined_letter(words) > 0 { words.clone() } else { words[0..first.len].clone() }
+    let now = p.letter(code)
+    if now >= 0xE000 && now < 0xF900 { p.said.insert(code, text.clone()) }
+    text.len()
+}
+
 /// Remembers that a code is used, and returns its letter.
 pub fn PdfFace.keep(mut p: PdfFace, code: u32) -> u32 {
     let cp = p.letter(code)
-    if p.glyphs.lookup(code) is .Some(gid) {
+    if p.glyphs.lookup(p.number(code)) is .Some(gid) {
         if p.kept.lookup(cp) is .Some(old) && old != gid { cp = 0xE000 + code % 6400 }
         if !p.kept.contains(cp) { p.kept.insert(cp, gid) }
-        if p.widths.lookup(code) is .Some(w) && w > 0.0 { p.room.insert(gid, w) }
+        let w = p.width(code) * 1000.0
+        if w > 0.0 { p.room.insert(gid, w) }
     }
     cp
 }
 
-/// Writes the font file. Other letters that are in the PDF come along, so that people can type them too.
+/// Is the letter missing in the font of the file?
+pub fn PdfFace.lacks(p: PdfFace, code: u32) -> bool { p.outlines is .Some(_) && !p.glyphs.contains(p.number(code)) }
+
+/// Collects the letters of the font file. Others that are in the PDF come along, so that people can type them too.
 pub fn PdfFace.finish(mut p: PdfFace) {
-    let .Some(o) = p.outlines.clone() else { return }
     if p.kept.len() == 0 { return }
+    let .Some(o) = std.mem.take(mut p.outlines) else { return }
     for i in 0..o.glyphs.len() { if p.room.lookup(i.to_u32()) is .Some(w) { o.advances[i] = std.f64.round(std.num.min(w, 20000.0) * o.units.to_f64() / 1000.0).to_u64().to_u32() } }
     let letters: Vec<(u32, u32)> = []
+    let drawn = o.names.is_empty() && o.cids.is_empty() && o.order.is_empty()
     p.kept.for_each({ cp, gid => { letters.push((cp, gid)) } })
     if !p.wide { for code in 0..256 {
         let c = code.to_u32()
         let cp = p.letter(c)
+        // Chrome gives every code that it does not use the box for a missing letter. Only the used ones have a meaning.
+        if drawn && p.said.len() > 0 && !p.said.contains(c) { continue }
         if cp < 0xE000 && !p.kept.contains(cp) && p.glyphs.lookup(c) is .Some(gid) && gid.to_u64() < o.glyphs.len() && !o.glyphs[gid.to_u64()].is_empty() && !letters.any({ l => l.0 == cp }) { letters.push((cp, gid)) }
     } }
-    p.file = build_ttf(o, letters)
+    p.own = letters
+    p.outlines = .Some(o)
+}
+
+/// Writes the font file.
+pub fn PdfFace.write(mut p: PdfFace) { if !p.own.is_empty() && p.outlines is .Some(o) { p.file = build_ttf(o, p.own) } }
+
+priv fn PdfFace.units(p: PdfFace) -> u32 { if p.outlines is .Some(o) { o.units } else { 0 } }
+
+/// The outline of a letter, if it can stand in another font too. One that is put together from others cannot.
+priv fn PdfFace.shape_of(p: PdfFace, gid: u32) -> Option<(Vec<u8>, u32)> {
+    let .Some(o) = p.outlines else { return .None }
+    let g = gid.to_u64()
+    if g >= o.glyphs.len() || (o.glyphs[g].len() > 1 && ttf_i16(o.glyphs[g], 0) < 0) { return .None }
+    .Some((o.glyphs[g].clone(), o.advances[g]))
+}
+
+/// Chrome cuts one font into many, each with a few letters. Takes the letters of `other` in when both are the same font:
+/// three letters or more are in both, and each of those looks the same.
+pub fn PdfFace.take_in(mut p: PdfFace, other: PdfFace) -> bool {
+    let units = p.units()
+    if units != other.units() || p.own.is_empty() || other.own.is_empty() || p.like != other.like || p.italic != other.italic || family_of(p.name) != family_of(other.name) { return false }
+    let mine: Map<u32, u32> = Map.new()
+    for (cp, gid) in p.own { mine.insert(cp, gid) }
+    let same: u64 = 0
+    let fresh: Vec<(u32, Vec<u8>, u32)> = []
+    for (cp, gid) in other.own {
+        let .Some((shape, wide)) = other.shape_of(gid) else { return false }
+        let .Some(old) = mine.lookup(cp) else { fresh.push((cp, shape, wide)); continue }
+        let .Some((own, room)) = p.shape_of(old) else { return false }
+        if own != shape || std.num.max(room, wide) - std.num.min(room, wide) > units / 200 { return false }
+        if !shape.is_empty() { same += 1 }
+    }
+    if same < 3 { return false }
+    let .Some(o) = std.mem.take(mut p.outlines) else { return false }
+    for (cp, shape, wide) in fresh {
+        p.own.push((cp, o.glyphs.len().to_u32()))
+        o.glyphs.push(shape.clone())
+        o.advances.push(wide)
+    }
+    p.outlines = .Some(o)
+    true
+}
+
+/// A name without the number that tells it from others with the same name.
+pub fn family_of(name: str) -> str {
+    let words = name.split(" ")
+    let last = words[words.len() - 1].clone()
+    let number = std.num.parse_u32(last) catch { _ => 0 }
+    if number > 1 && last.len() + 1 < name.len() { name[0..name.len() - last.len() - 1].clone() } else { name.clone() }
 }

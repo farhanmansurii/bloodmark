@@ -124,7 +124,12 @@ priv fn emit_element(mut dl: DisplayList, el: Element, parent: Pen, doc: Documen
     let style = el.style
     let pen = Pen { m: begin_style(mut dl, style, parent.m, parent.page_h), opacity: parent.opacity * style.opacity, ..parent }
     match el.shape {
-        .Path(p) => emit_painted_path(mut dl, transform_path(p.cmds, pen.m, pen.page_h), p.fill.clone(), p.stroke.clone(), p.rule, pen.opacity * style.fill_opacity, pen.opacity * style.stroke_opacity, pen.m, pen.page_h),
+        .Path(p) => {
+            let (line, tips) = p.with_tips()
+            emit_painted_path(mut dl, transform_path(line, pen.m, pen.page_h), p.fill.clone(), p.stroke.clone(), p.rule, pen.opacity * style.fill_opacity, pen.opacity * style.stroke_opacity, pen.m, pen.page_h)
+            let ink = pen.opacity * style.stroke_opacity
+            for tip in tips { emit_painted_path(mut dl, transform_path(tip.cmds, pen.m, pen.page_h), tip.fill.clone(), tip.stroke.clone(), .Nonzero, ink, ink, pen.m, pen.page_h) }
+        },
         .Image(im) => if im.file > 0 { emit_image(mut dl, im, doc.files.blobs[im.file - 1], pen, doc.dpi)? },
         .Text(t) => emit_text_el(mut dl, t, pen, faces),
         .Table(t) => emit_table(mut dl, t, pen, faces),

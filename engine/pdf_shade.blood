@@ -1,0 +1,362 @@
+namespace bloodmark
+
+// Gradients, colour functions and colour meshes of a PDF. A gradient that the document has too stays one.
+// All others become a picture.
+
+/// Can a gradient of the document show this one exactly? Ours has no ends where the paper shows, and its circles are round with one middle.
+pub fn PdfFile.is_plain_shade(f: PdfFile, v: PVal, m: Matrix) -> bool {
+    if v.raw("BBox") is .Some(_) || v.raw("Background") is .Some(_) { return false }
+    let c = f.nums(v, "Coords")
+    let ends: Vec<bool> = if f.field(v, "Extend") is .Arr(list) { list.map({ x => x is .Bool(true) }) } else { [] }
+    let (before, after) = (!ends.is_empty() && ends[0], ends.len() > 1 && ends[1])
+    match f.count(v, "ShadingType", 0.0) {
+        2 => c.len() > 3 && before && after && (c[0] != c[2] || c[1] != c[3]),
+        3 => {
+            if c.len() < 6 || c[5] <= c[2] || !after || !(before || c[2] <= 0.0) { return false }
+            let round = std.f64.abs(std.f64.abs(m.a) - std.f64.abs(m.d)) + std.f64.abs(std.f64.abs(m.b) - std.f64.abs(m.c)) < 0.01 * (std.f64.abs(m.a) + std.f64.abs(m.b))
+            round && std.f64.abs(c[0] - c[3]) + std.f64.abs(c[1] - c[4]) < c[5] * 0.005
+        },
+        _ => false,
+    }
+}
+
+pub fn PdfFile.pattern_matrix(f: PdfFile, p: PVal, page: Matrix) -> Matrix {
+    let own = f.nums(p, "Matrix")
+    if own.len() == 6 { page.mul(Matrix { a: own[0], b: own[1], c: own[2], d: own[3], e: own[4], f: own[5] }) } else { page }
+}
+
+pub fn PdfFile.is_plain_pattern(f: PdfFile, p: PVal, page: Matrix) -> bool {
+    f.count(p, "PatternType", 0.0) == 2 && f.is_plain_shade(f.field(p, "Shading"), f.pattern_matrix(p, page))
+}
+
+pub fn Importer.pattern(mut im: Importer, f: PdfFile, p: PVal, spaces: PVal) -> Option<JVal> {
+    im.gradient(f, p.raw("Shading") ?? PVal.Null, f.pattern_matrix(p, im.page_m), spaces)
+}
+
+/// The colours along a gradient, from its start to its end.
+priv const SHADES: u64 = 257
+
+priv fn PdfFile.shades(f: PdfFile, v: PVal, tones: Tones) -> Vec<Color> {
+    let ends = or_nums(f.nums(v, "Domain"), [0.0, 1.0])
+    if f.count(v, "ShadingType", 0.0) > 3 { ends = or_nums(f.nums(v, "Decode"), [0.0, 1.0, 0.0, 1.0, 0.0, 1.0]).slice(4, 6) }
+    let how = f.recipe(v.raw("Function") ?? PVal.Null, 0)
+    let out: Vec<Color> = []
+    for i in 0..SHADES {
+        let mixed = how.work([ends[0] + i.to_f64() / (SHADES - 1).to_f64() * (ends[1] - ends[0])])
+        if mixed.is_empty() { return [] }
+        out.push(f.mix(tones, mixed, 0))
+    }
+    out
+}
+
+/// Which of the colours a gradient needs so that all others lie in between.
+priv fn corners_of(shades: Vec<Color>) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    let from: u64 = 0
+    for to in 2..shades.len() {
+        let straight = true
+        let far = (to - from).to_f64()
+        for i in from + 1..to {
+            let part = (i - from).to_f64() / far
+            let (a, b, c) = (shades[from], shades[to], shades[i])
+            for (x, y, z) in [(a.r, b.r, c.r), (a.g, b.g, c.g), (a.b, b.b, c.b)] {
+                if std.f64.abs(x.to_f64() + (y.to_f64() - x.to_f64()) * part - z.to_f64()) > 1.5 { straight = false }
+            }
+            if !straight { break }
+        }
+        if !straight { from = to - 1; out.push(from) }
+    }
+    out.push(shades.len() - 1)
+    out
+}
+
+/// A plain gradient of the PDF in our words. `m` leads from its numbers to points on the page.
+pub fn Importer.gradient(mut im: Importer, f: PdfFile, given: PVal, m: Matrix, spaces: PVal) -> Option<JVal> {
+    let v = f.follow(given)
+    let c = f.nums(v, "Coords")
+    // A drawing program can use one gradient for a thousand shapes.
+    let num: u64 = if given is .Ref(n) { n } else { 0 }
+    let shades: Vec<Color> = if im.shades.lookup(num) is .Some(old) { old.clone() } else { f.shades(v, f.tones(f.field(v, "ColorSpace"), spaces, 0)) }
+    if num > 0 && !im.shades.contains(num) { im.shades.insert(num, shades.clone()) }
+    if shades.is_empty() { im.note("A colour mesh or pattern is left out."); return .None }
+    let line = f.count(v, "ShadingType", 0.0) == 2
+    // From the inner circle to the outer one. Our gradient starts in the middle.
+    let first = if line { 0.0 } else { std.num.clamp(c[2] / c[5], 0.0, 1.0) }
+    let stops: Vec<JVal> = []
+    for i in corners_of(shades) {
+        let at = i.to_f64() / (SHADES - 1).to_f64()
+        stops.push(.Obj([field("offset", sixth(first + at * (1.0 - first))), field("color", hex_color(shades[i]))]))
+    }
+    if line {
+        let (x, y) = m.apply(c[0], c[1])
+        let .Some(back) = m.inverse() else { return .None }
+        // Where the page is stretched, the lines of one colour lean, and the way across them leans too.
+        let (dx, dy) = (c[2] - c[0], c[3] - c[1])
+        let long = dx * dx + dy * dy
+        let (gx, gy) = ((back.a * dx + back.b * dy) / long, (back.c * dx + back.d * dy) / long)
+        let far = gx * gx + gy * gy
+        return .Some(.Obj([field("type", js("linear")), field("x1", jn(x)), field("y1", jn(y)), field("x2", jn(x + gx / far)), field("y2", jn(y + gy / far)), field("stops", .Arr(stops))]))
+    }
+    let (cx, cy) = m.apply(c[3], c[4])
+    .Some(.Obj([field("type", js("radial")), field("cx", jn(cx)), field("cy", jn(cy)), field("r", jn(c[5] * m.size())), field("stops", .Arr(stops))]))
+}
+
+/// A picture while a mesh is painted on it.
+struct Easel { w: u64, h: u64, pixels: Vec<u8> }
+
+/// A corner of a mesh: where it is on the picture, and its colour. With `shades` only the first number counts, from 0 to 1.
+@derive(Copy)
+struct Peg { x: f64, y: f64, r: f64, g: f64, b: f64 }
+
+priv fn Easel.triangle(mut e: Easel, a: Peg, b: Peg, c: Peg, shades: Vec<Color>) {
+    let area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)
+    if std.f64.abs(area) < 0.000001 || std.f64.abs(area) > 1000000000000.0 { return }
+    let (wide, high) = (e.w.to_f64(), e.h.to_f64())
+    let left = std.num.clamp(std.f64.floor(std.f64.min(a.x, std.f64.min(b.x, c.x)) - 0.5), 0.0, wide).to_u64()
+    let right = std.num.clamp(std.f64.ceil(std.f64.max(a.x, std.f64.max(b.x, c.x)) + 0.5), 0.0, wide).to_u64()
+    let top = std.num.clamp(std.f64.floor(std.f64.min(a.y, std.f64.min(b.y, c.y)) - 0.5), 0.0, high).to_u64()
+    let bottom = std.num.clamp(std.f64.ceil(std.f64.max(a.y, std.f64.max(b.y, c.y)) + 0.5), 0.0, high).to_u64()
+    for j in top..bottom {
+        for i in left..right {
+            let (x, y) = (i.to_f64() + 0.5, j.to_f64() + 0.5)
+            let p = ((b.x - x) * (c.y - y) - (c.x - x) * (b.y - y)) / area
+            let q = ((c.x - x) * (a.y - y) - (a.x - x) * (c.y - y)) / area
+            let s = 1.0 - p - q
+            if p < -0.000001 || q < -0.000001 || s < -0.000001 { continue }
+            let at = (j * e.w + i) * 4
+            let red = a.r * p + b.r * q + c.r * s
+            let color = if shades.is_empty() { rgb_of(red, a.g * p + b.g * q + c.g * s, a.b * p + b.b * q + c.b * s) } else { shades[shade_at(red)] }
+            e.pixels[at] = color.r
+            e.pixels[at + 1] = color.g
+            e.pixels[at + 2] = color.b
+            e.pixels[at + 3] = 255
+        }
+    }
+}
+
+priv fn shade_at(t: f64) -> u64 { std.f64.round(std.num.clamp(t, 0.0, 1.0) * (SHADES - 1).to_f64()).to_u64() }
+
+/// Reads the corners of a mesh.
+struct Pegs {
+    data: Vec<u8>
+    at: u64
+    flag: u64
+    place: u64
+    part: u64
+    parts: u64
+    decode: Vec<f64>
+    m: Matrix
+}
+
+priv fn Pegs.more(p: Pegs) -> bool { p.at / 8 < p.data.len() }
+priv fn Pegs.spot(mut p: Pegs) -> (f64, f64) {
+    let most = ((1u64 << p.place) - 1).to_f64()
+    let x = p.decode[0] + read_bits(p.data, mut p.at, p.place).to_f64() / most * (p.decode[1] - p.decode[0])
+    let y = p.decode[2] + read_bits(p.data, mut p.at, p.place).to_f64() / most * (p.decode[3] - p.decode[2])
+    p.m.apply(x, y)
+}
+/// The colour of a corner, on a peg that has no place yet.
+priv fn Pegs.color(mut p: Pegs, f: PdfFile, tones: Tones, shaded: bool) -> Peg {
+    let most = ((1u64 << p.part) - 1).to_f64()
+    let nums: Vec<f64> = []
+    for k in 0..p.parts {
+        let raw = read_bits(p.data, mut p.at, p.part).to_f64() / most
+        nums.push(if shaded { raw } else { p.decode[4 + k * 2] + raw * (p.decode[5 + k * 2] - p.decode[4 + k * 2]) })
+    }
+    if shaded { return Peg { x: 0.0, y: 0.0, r: nums[0], g: 0.0, b: 0.0 } }
+    let c = f.mix(tones, nums, 0)
+    Peg { x: 0.0, y: 0.0, r: c.r.to_f64() / 255.0, g: c.g.to_f64() / 255.0, b: c.b.to_f64() / 255.0 }
+}
+/// Every corner starts on a whole byte.
+priv fn Pegs.corner(mut p: Pegs, f: PdfFile, tones: Tones, shaded: bool) -> Peg {
+    let (x, y) = p.spot()
+    let peg = p.color(f, tones, shaded)
+    p.at = (p.at + 7) / 8 * 8
+    Peg { x, y, ..peg }
+}
+
+/// Where the 16 points of a patch stand when they come in the order of the file: around the edge, then the four inside.
+priv const RING: [u64; 16] = [0, 1, 2, 3, 11, 12, 13, 4, 10, 15, 14, 5, 9, 8, 7, 6]
+
+/// More patches than this are an attack.
+priv const MOST_PATCHES: u64 = 100000
+
+priv fn Easel.mesh(mut e: Easel, f: PdfFile, kind: u64, v: PVal, move p: Pegs, tones: Tones, shades: Vec<Color>) {
+    let shaded = !shades.is_empty()
+    if kind == 4 {
+        let three: Vec<Peg> = []
+        while p.more() {
+            let flag = read_bits(p.data, mut p.at, p.flag) & 3
+            let peg = p.corner(f, tones, shaded)
+            if three.len() > 2 { three = if flag == 0 { [] } else if flag == 1 { [three[1], three[2]] } else { [three[0], three[2]] } }
+            three.push(peg)
+            if three.len() == 3 { e.triangle(three[0], three[1], three[2], shades) }
+        }
+        return
+    }
+    if kind == 5 {
+        let wide = f.count(v, "VerticesPerRow", 0.0)
+        if wide < 2 { return }
+        let above: Vec<Peg> = []
+        while p.more() {
+            let row: Vec<Peg> = []
+            for _ in 0..wide { if p.more() { row.push(p.corner(f, tones, shaded)) } }
+            if row.len() < wide { return }
+            if !above.is_empty() { for i in 1..wide { e.triangle(above[i - 1], above[i], row[i - 1], shades); e.triangle(above[i], row[i - 1], row[i], shades) } }
+            above = row
+        }
+        return
+    }
+    let points: Vec<(f64, f64)> = []
+    let colors: Vec<Peg> = []
+    let count: u64 = 0
+    while p.more() && count < MOST_PATCHES {
+        count += 1
+        let flag = read_bits(p.data, mut p.at, p.flag) & 3
+        if flag > 0 && points.len() == 16 {
+            // The patch goes on from one side of the one before it.
+            let from = flag * 3
+            points = [points[from], points[from + 1], points[from + 2], points[(from + 3) % 12]]
+            colors = [colors[flag], colors[(flag + 1) % 4]]
+        } else { points = []; colors = [] }
+        let most: u64 = if kind == 6 { 12 } else { 16 }
+        while points.len() < most { if !p.more() { return }; points.push(p.spot()) }
+        while colors.len() < 4 { colors.push(p.color(f, tones, shaded)) }
+        if kind == 6 { for q in inner_points(points) { points.push(q) } }
+        let grid: Vec<Peg> = []
+        let steps: u64 = 12
+        for i in 0..steps + 1 {
+            let u = i.to_f64() / steps.to_f64()
+            let us = bend_parts(u)
+            for j in 0..steps + 1 {
+                let w = j.to_f64() / steps.to_f64()
+                let ws = bend_parts(w)
+                let (x, y) = (0.0f64, 0.0f64)
+                for a in 0..4u64 { for b in 0..4u64 { let q = points[RING[a * 4 + b]]; x += q.0 * us[a] * ws[b]; y += q.1 * us[a] * ws[b] } }
+                let parts: Vec<f64> = [(1.0 - u) * (1.0 - w), (1.0 - u) * w, u * w, u * (1.0 - w)]
+                let peg = Peg { x, y, r: 0.0, g: 0.0, b: 0.0 }
+                for k in 0..4u64 { peg.r += colors[k].r * parts[k]; peg.g += colors[k].g * parts[k]; peg.b += colors[k].b * parts[k] }
+                grid.push(peg)
+            }
+        }
+        for i in 0..steps {
+            for j in 0..steps {
+                let at = i * (steps + 1) + j
+                e.triangle(grid[at], grid[at + 1], grid[at + steps + 1], shades)
+                e.triangle(grid[at + 1], grid[at + steps + 1], grid[at + steps + 2], shades)
+            }
+        }
+    }
+}
+
+/// How much each of the four points of a curve counts at a place on it.
+priv fn bend_parts(t: f64) -> Vec<f64> { let s = 1.0 - t; [s * s * s, 3.0 * t * s * s, 3.0 * t * t * s, t * t * t] }
+
+priv fn inner_one(n: Vec<f64>) -> f64 { (6.0 * (n[1] + n[2]) - 4.0 * n[0] - 2.0 * (n[3] + n[4]) + 3.0 * (n[5] + n[6]) - n[7]) / 9.0 }
+
+/// The four points inside a patch that only has an edge.
+priv fn inner_points(p: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    // For each: the near corner, its two neighbours, the two corners beside it, the two points across, the far corner.
+    let plan: Vec<Vec<u64>> = [[0, 1, 11, 3, 9, 8, 4, 6], [3, 2, 4, 0, 6, 7, 11, 9], [6, 7, 5, 9, 3, 2, 10, 0], [9, 8, 10, 6, 0, 1, 5, 3]]
+    plan.map({ k => {
+        let q = k.map({ i => p[i] })
+        (inner_one(q.map({ x => x.0 })), inner_one(q.map({ x => x.1 })))
+    } })
+}
+
+/// How far along a gradient a point lies. Nothing where the gradient does not reach.
+priv fn way_along(line: bool, c: Vec<f64>, before: bool, after: bool, x: f64, y: f64) -> Option<f64> {
+    if line {
+        let (dx, dy) = (c[2] - c[0], c[3] - c[1])
+        let long = dx * dx + dy * dy
+        if long == 0.0 { return .None }
+        let t = ((x - c[0]) * dx + (y - c[1]) * dy) / long
+        return if (t < 0.0 && !before) || (t > 1.0 && !after) { .None } else { .Some(t) }
+    }
+    // The largest circle between the two that goes through the point.
+    let (px, py, dx, dy, dr) = (x - c[0], y - c[1], c[3] - c[0], c[4] - c[1], c[5] - c[2])
+    let a = dx * dx + dy * dy - dr * dr
+    let b = px * dx + py * dy + c[2] * dr
+    let e = px * px + py * py - c[2] * c[2]
+    let found: Vec<f64> = []
+    if std.f64.abs(a) < 0.0000001 { if b != 0.0 { found.push(e / b / 2.0) } } else {
+        let under = b * b - a * e
+        if under < 0.0 { return .None }
+        let root = std.f64.sqrt(under)
+        let (one, two) = ((b + root) / a, (b - root) / a)
+        found.push(std.f64.max(one, two))
+        found.push(std.f64.min(one, two))
+    }
+    for t in found { if c[2] + t * dr >= 0.0 && (t >= 0.0 || before) && (t <= 1.0 || after) { return .Some(t) } }
+    .None
+}
+
+/// Fills the room of `g` with a gradient, a colour function or a mesh, as a picture. `m` leads from its numbers to the page.
+/// As a pattern it also has a colour behind it.
+pub fn Importer.shade_picture(mut im: Importer, f: PdfFile, g: Ink, given: PVal, m: Matrix, spaces: PVal, behind: bool) {
+    let v = f.follow(given)
+    let kind = f.count(v, "ShadingType", 0.0)
+    let c = f.nums(v, "Coords")
+    let own = f.nums(v, "Matrix")
+    let whole = if kind == 1 && own.len() == 6 { m.mul(Matrix { a: own[0], b: own[1], c: own[2], d: own[3], e: own[4], f: own[5] }) } else { m }
+    let r = g.room
+    let (wide, high) = (r.2 - r.0, r.3 - r.1)
+    if wide <= 0.0 || high <= 0.0 || im.hidden > 0 { return }
+    let tones = f.tones(f.field(v, "ColorSpace"), spaces, 0)
+    let has_recipe = v.raw("Function") is .Some(_)
+    let shades: Vec<Color> = if kind > 1 && has_recipe { f.shades(v, tones) } else { [] }
+    let back = whole.inverse()
+    if back is .None || kind == 0 || kind > 7 || (kind < 4 && !has_recipe) || (kind > 1 && has_recipe && shades.is_empty()) || (kind == 2 && c.len() < 4) || (kind == 3 && c.len() < 6) { im.note("A colour mesh or pattern is left out."); return }
+    let .Some(home) = back else { return }
+    // Up to four dots for each point. A function of two numbers is slow to work out, so it gets fewer.
+    let scale = std.f64.min(4.0, std.f64.sqrt((if kind == 1 { 60000.0 } else { 400000.0 }) / (wide * high)))
+    let (w, h) = (std.num.clamp(std.f64.ceil(wide * scale), 1.0, 2000.0).to_u64(), std.num.clamp(std.f64.ceil(high * scale), 1.0, 2000.0).to_u64())
+    let paper = Color { r: 0, g: 0, b: 0, a: 0 }
+    if behind && v.raw("Background") is .Some(_) { paper = f.mix(tones, f.nums(v, "Background"), 0) }
+    let e = Easel { w, h, pixels: Vec.with_capacity(w * h * 4) }
+    for _ in 0..w * h { for b in [paper.r, paper.g, paper.b, paper.a] { e.pixels.push(b) } }
+    if kind > 3 {
+        let decode = f.nums(v, "Decode")
+        let parts = if has_recipe { 1 } else { std.num.max(tones.count(), 1) }
+        let (place, part) = (f.count(v, "BitsPerCoordinate", 0.0), f.count(v, "BitsPerComponent", 0.0))
+        if place == 0 || place > 32 || part == 0 || part > 16 || decode.len() < 4 + parts * 2 { im.note("A colour mesh or pattern is left out."); return }
+        let to_dots = Matrix { a: w.to_f64() / wide, b: 0.0, c: 0.0, d: h.to_f64() / high, e: 0.0 - r.0 * w.to_f64() / wide, f: 0.0 - r.1 * h.to_f64() / high }.mul(whole)
+        e.mesh(f, kind, v, move Pegs { data: f.stream_of(given), at: 0, flag: std.num.min(f.count(v, "BitsPerFlag", 8.0), 8), place, part, parts, decode, m: to_dots }, tones, shades)
+    }
+    let edge = f.nums(v, "BBox")
+    // The edge does not turn with the numbers of a function.
+    let outside = m.inverse() ?? home
+    let how = if kind == 1 { f.recipe(v.raw("Function") ?? PVal.Null, 0) } else { Recipe.Unknown }
+    let domain = or_nums(f.nums(v, "Domain"), if kind == 1 { [0.0, 1.0, 0.0, 1.0] } else { [0.0, 1.0] })
+    let ends: Vec<bool> = if f.field(v, "Extend") is .Arr(list) { list.map({ x => x is .Bool(true) }) } else { [] }
+    let (before, after) = (!ends.is_empty() && ends[0], ends.len() > 1 && ends[1])
+    if kind < 4 || edge.len() == 4 {
+        for j in 0..h {
+            for i in 0..w {
+                let (x, y) = home.apply(r.0 + (i.to_f64() + 0.5) / w.to_f64() * wide, r.1 + (j.to_f64() + 0.5) / h.to_f64() * high)
+                let color: Option<Color> = .None
+                let (ex, ey) = outside.apply(r.0 + (i.to_f64() + 0.5) / w.to_f64() * wide, r.1 + (j.to_f64() + 0.5) / h.to_f64() * high)
+                if edge.len() == 4 && (ex < edge[0] || ex > edge[2] || ey < edge[1] || ey > edge[3]) { color = .Some(paper) }
+                else if kind == 1 {
+                    if x < domain[0] || x > domain[1] || y < domain[2] || y > domain[3] { continue }
+                    let mixed = how.work([x, y])
+                    if mixed.is_empty() { im.note("A colour mesh or pattern is left out."); return }
+                    color = .Some(f.mix(tones, mixed, 0))
+                } else if kind < 4 && way_along(kind == 2, c, before, after, x, y) is .Some(t) { color = .Some(shades[shade_at(t)]) }
+                if color is .Some(p) {
+                    let at = (j * w + i) * 4
+                    e.pixels[at] = p.r
+                    e.pixels[at + 1] = p.g
+                    e.pixels[at + 2] = p.b
+                    e.pixels[at + 3] = p.a
+                }
+            }
+        }
+    }
+    let bytes = image.png_encode(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: e.pixels }) catch { _ => return }
+    let name = "pdf/picture-${im.pictures.len() + im.assets.len() + 1}.png"
+    im.assets.push(field(name, .Obj([field("data", .Str(std.enc.base64_str(bytes, .Standard)))])))
+    let out: Vec<JField> = [field("type", js("image")), field("x", jn(r.0)), field("y", jn(r.1)), field("w", jn(wide)), field("h", jn(high)), field("src", js(name)), field("fit", js("fill"))]
+    if g.whole < 0.999 { out.push(field("opacity", jn(g.whole))) }
+    im.add(move out, g.clip_for(r.0, r.1, r.2, r.3))
+}

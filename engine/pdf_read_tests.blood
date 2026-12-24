@@ -63,3 +63,85 @@ test "reads the pages of a command" {
     assert read_picks("2-1", 3) is .None
     assert read_picks("x", 3) is .None
 }
+
+test "locks and unlocks like the standard" {
+    let t = AesTables.new()
+    let key: Vec<u8> = []
+    let plain: Vec<u8> = []
+    for i in 0..16 { key.push(i.to_u8()); plain.push((i * 17).to_u8()) }
+    let none: Vec<u8> = Vec.filled(16, 0)
+    let locked = t.run(key, none, plain, false)
+    // From FIPS 197.
+    assert locked[0..4].to_vec() == [0x69, 0xC4, 0xE0, 0xD8]
+    assert t.run(key, none, locked, true) == plain
+    assert stir(b"Key", b"Plaintext")[0..3].to_vec() == [0xBB, 0xF3, 0x16]
+}
+
+test "a locked file opens only with its password" {
+    let files: Vec<PdfFile> = [open_pdf(two_pages())?]
+    let picks: Vec<Pick> = [Pick { file: 0, page: 0, turn: 0, over: [] }]
+    let seed: Vec<u8> = Vec.filled(32, 7)
+    for dpi in [0u64, 110] {
+        let made = make_pages_as(files, picks, Finish { dpi, password: "Käse 12", seed: seed.clone() })?
+        assert open_error(made, "") == .Some(PdfTrouble.Locked)
+        assert open_error(made, "Käse 13") == .Some(PdfTrouble.Locked)
+        let again = open_pdf_with(made, "Käse 12")?
+        assert std.text.from_utf8_lossy(again.content(again.pages[0])).contains("(First)")
+    }
+    let weak: Option<Vec<u8>> = try { .Some(make_pages_as(files, picks, Finish { dpi: 0, password: "x", seed: [] })?) } catch { _ => .None }
+    assert weak is .None
+}
+priv fn open_error(pdf: [u8], word: str) -> Option<PdfTrouble> { let _ = open_pdf_with(pdf, word) catch { t => return .Some(t) }; .None }
+
+test "a page that is left out leaves nothing of its form behind" {
+    let pdf = std.bytes.of_str("%PDF-1.4\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj 2 0 obj <</Kids[3 0 R 4 0 R]/Count 2/Type/Pages>> endobj 3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Annots[5 0 R]>> endobj 4 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Annots[6 0 R]>> endobj 5 0 obj <</Subtype/Widget/Parent 7 0 R/V(open)>> endobj 6 0 obj <</Subtype/Widget/Parent 7 0 R/V(secret)>> endobj 7 0 obj <</Kids[5 0 R 6 0 R]>> endobj")
+    let f = open_pdf(pdf)?
+    let again = open_pdf(make_pages([f], [Pick { file: 0, page: 0, turn: 0, over: [] }])?)?
+    let texts = again.objs.map({ o => if again.field(o.val, "V") is .Str(s) { std.text.from_utf8_lossy(s) } else { "" } })
+    assert texts.contains("open")
+    assert !texts.contains("secret")
+}
+
+test "unpacks what is there when a stream is cut off" {
+    let text: Vec<u8> = []
+    for i in 0..5000u64 { text.push((i * i % 251).to_u8()); text.push('a') }
+    let packed = std.compress.deflate.deflate_zlib(text)
+    assert inflate(packed, 100000) == text
+    let half = inflate(packed[0..packed.len() / 2], 100000)
+    assert half.len() > 100 && text[0..half.len()].to_vec() == half
+    assert inflate(packed, 1000).len() < 2000
+}
+
+test "a smaller picture keeps its veil gray" {
+    let dots = std.bytes.Bytes.new()
+    let seed: u64 = 7
+    // Noise hardly packs, so only a JPEG makes it smaller. It has no byte that could end the stream.
+    for _ in 0..30000 { seed = (seed * 1103515245 + 12345) % 2147483648; dots.push_byte((97 + (seed / 65536) % 26).to_u8()) }
+    let text = std.text.from_utf8_lossy(dots.view_of())
+    let pdf = std.bytes.of_str("%PDF-1.4\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj 2 0 obj <</Kids[3 0 R]/Count 1/Type/Pages>> endobj 3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Resources<</XObject<</X 4 0 R>>>>>> endobj 4 0 obj <</Subtype/Image/Width 100/Height 100/BitsPerComponent 8/ColorSpace/DeviceRGB/SMask 5 0 R/Length 30000>> stream\n$text\nendstream endobj 5 0 obj <</Subtype/Image/Width 200/Height 150/BitsPerComponent 8/ColorSpace/DeviceGray/Length 30000>> stream\n$text\nendstream endobj")
+    let again = open_pdf(make_pages_as([open_pdf(pdf)?], [Pick { file: 0, page: 0, turn: 0, over: [] }], Finish { dpi: 36, password: "", seed: [] })?)?
+    let kinds = again.objs.filter({ o => again.name(o.val, "Subtype") == "Image" }).map({ o => "${again.count(o.val, "Width", 0.0)} ${again.name(o.val, "ColorSpace")}" })
+    assert kinds.contains("100 DeviceRGB")
+    assert kinds.contains("200 DeviceGray")
+}
+
+/// Two pieces of one font, as Chrome cuts them: "abcd" and "abce". Every other code leads to the box `n`.
+priv fn cut_font() -> str {
+    let out = "%PDF-1.4\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj 2 0 obj <</Kids[3 0 R]/Count 1/Type/Pages>> endobj 3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents 4 0 R/Resources<</Font<</F 5 0 R/G 6 0 R>>>>>> endobj 4 0 obj <</Length 77>> stream\nBT /F 10 Tf 10 80 Td (abcd) Tj ET BT /G 10 Tf 10 40 Td (abce) Tj ET          \nendstream endobj "
+    for id in 5..7u64 {
+        let last = if id == 5 { "d" } else { "e" }
+        let codes = ""
+        for c in 97..103u8 { let one = std.text.from_utf8_lossy([c]); codes.push(if one == last || c < 100 { "/$one" } else { "/n" }) }
+        out.push("$id 0 obj <</Type/Font/Subtype/Type3/FontDescriptor<</FontName/AAAAAA+Cut/Flags 4>>/FontMatrix[.001 0 0 .001 0 0]/FontBBox[0 0 900 900]/FirstChar 97/LastChar 102/Widths[500 500 500 500 500 0]/Encoding<</Differences[97$codes]>>/CharProcs<</a 11 0 R/b 12 0 R/c 13 0 R/d 14 0 R/e 15 0 R/n 16 0 R>>/ToUnicode ${id + 2} 0 R>> endobj ")
+        let code = if last == "d" { "64" } else { "65" }
+        out.push("${id + 2} 0 obj <</Length 77>> stream\n4 beginbfchar <61> <0061> <62> <0062> <63> <0063> <$code> <00$code> endbfchar          \nendstream endobj ")
+    }
+    for i in 11..17 { out.push("$i 0 obj <</Length 47>> stream\n500 0 0 0 ${i}0 700 d1 0 0 ${i}0 700 re f          \nendstream endobj ") }
+    out
+}
+
+test "the pieces of a font become one, and the box for a missing letter is no letter" {
+    let made = std.text.from_utf8_lossy(import_pdf(std.bytes.of_str(cut_font())))
+    assert made.contains(r##""text":"abce""##)
+    assert made.split("\"src\":\"pdf/Cut").len() == 2
+}

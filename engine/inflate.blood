@@ -1,0 +1,172 @@
+namespace bloodmark
+
+// Unpacks deflate, the packing of nearly every stream in a PDF. It keeps what it has when the data is cut off or damaged.
+
+/// Leads from the next bits to a sign: `quick` holds the sign times 16 plus the length of its code, or 0 when the code is longer.
+struct Leaves {
+    quick: Vec<u16>
+    mask: u64
+    /// How many codes there are of each length, and the signs in the order of their codes.
+    counts: [u32; 16]
+    signs: Vec<u16>
+}
+
+/// Codes of up to `quick` bits are found in one step. A large table is slow to make, and a short stream does not pay that back.
+priv fn Leaves.of(sizes: [u8], quick: u64) -> Leaves {
+    let counts: [u32; 16] = [0u32; 16]
+    let top: u64 = 0
+    for s in sizes {
+        let n = s.to_u64()
+        counts[n] += 1
+        if n > top { top = n }
+    }
+    counts[0] = 0
+    let bits = std.num.min(if top == 0 { 1 } else { top }, quick)
+    let mask = (1u64 << bits) - 1
+    let t = Leaves { quick: Vec.filled(1u64 << bits, 0u16), mask, counts, signs: Vec.filled(sizes.len(), 0u16) }
+    let starts: [u32; 16] = [0u32; 16]
+    let next: [u32; 16] = [0u32; 16]
+    let code: u32 = 0
+    for i in 1..15 { starts[i + 1] = starts[i] + t.counts[i]; code = (code + t.counts[i]) << 1; next[i + 1] = code }
+    for i in 0..sizes.len() {
+        let long = sizes[i].to_u64()
+        if long == 0 { continue }
+        t.signs[starts[long].to_u64()] = i.to_u16()
+        starts[long] += 1
+        let own = next[long]
+        next[long] += 1
+        if long > bits { continue }
+        // The bits of a code come with the highest one first, all other numbers the other way round.
+        let turned: u64 = 0
+        for k in 0..long { turned = (turned << 1) | ((own >> k.to_u32()) & 1).to_u64() }
+        while turned < t.quick.len() { t.quick[turned] = i.to_u16() * 16 + long.to_u16(); turned += 1u64 << long }
+    }
+    t
+}
+
+struct Unpacker {
+    at: u64
+    held: u64
+    have: u64
+    /// The data ended too early.
+    dry: bool
+}
+
+priv fn Unpacker.fill(mut u: Unpacker, b: [u8]) {
+    while u.have <= 32 && u.at + 4 <= b.len() {
+        u.held = u.held | (std.bytes.load_u32_le(b, u.at).to_u64() << u.have)
+        u.at += 4
+        u.have += 32
+    }
+    while u.have <= 48 && u.at + 2 <= b.len() {
+        u.held = u.held | (std.bytes.load_u16_le(b, u.at).to_u64() << u.have)
+        u.at += 2
+        u.have += 16
+    }
+    while u.have <= 48 && u.at < b.len() { u.held = u.held | (b[u.at].to_u64() << u.have); u.at += 1; u.have += 8 }
+}
+priv fn Unpacker.bits(mut u: Unpacker, b: [u8], n: u64) -> u64 {
+    if u.have < n { u.fill(b) }
+    if u.have < n { u.dry = true; return 0 }
+    let v = u.held & ((1u64 << n) - 1)
+    u.held = u.held >> n
+    u.have -= n
+    v
+}
+priv fn Unpacker.sign(mut u: Unpacker, b: [u8], t: Leaves) -> u64 {
+    if u.have < 15 { u.fill(b) }
+    let hit = t.quick[u.held & t.mask].to_u64()
+    let long = hit & 15
+    if long > 0 && long <= u.have {
+        u.held = u.held >> long
+        u.have -= long
+        return hit >> 4
+    }
+    let (code, first, place) = (0i64, 0i64, 0i64)
+    for size in 1..16u64 {
+        if u.have < size { break }
+        code = code | ((u.held >> (size - 1)) & 1).to_i64()
+        let count = t.counts[size].to_i64()
+        if code - count < first { u.held = u.held >> size; u.have -= size; return t.signs[(place + code - first).to_u64()].to_u64() }
+        place += count
+        first = (first + count) << 1
+        code = code << 1
+    }
+    u.dry = true
+    0
+}
+
+priv const LONG_BASE: [u64; 29] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+priv const LONG_MORE: [u64; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+priv const BACK_BASE: [u64; 30] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+priv const BACK_MORE: [u64; 30] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+priv const SIZE_ORDER: [u64; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+/// Unpacks as much as there is, up to `most` bytes. A head of two bytes, as `zlib` writes it, is not needed.
+pub fn inflate(b: [u8], most: u64) -> Vec<u8> {
+    let headed = b.len() > 2 && (b[0] & 15) == 8 && (b[0].to_u32() * 256 + b[1].to_u32()) % 31 == 0
+    let u = Unpacker { at: if headed { 2 } else { 0 }, held: 0, have: 0, dry: false }
+    let out: Vec<u8> = Vec.with_capacity(std.num.min(b.len() * 4, most))
+    let last = false
+    while !last && !u.dry {
+        last = u.bits(b, 1) == 1
+        let kind = u.bits(b, 2)
+        if u.dry || kind == 3 { return out }
+        if kind == 0 {
+            let spare = u.have % 8
+            let _ = u.bits(b, spare)
+            let size = u.bits(b, 16)
+            let _ = u.bits(b, 16)
+            while size > 0 && u.have >= 8 { out.push(u.bits(b, 8).to_u8()); size -= 1 }
+            let end = std.num.min(u.at + size, b.len())
+            if end > u.at { out.push_bytes(b[u.at..end]); u.at = end }
+            if u.at >= b.len() || out.len() > most { return out }
+            continue
+        }
+        let sizes: Vec<u8> = Vec.with_capacity(320)
+        let count: u64 = 288
+        if kind == 1 {
+            for i in 0..288u64 { sizes.push(if i < 144 { 8 } else if i < 256 { 9 } else if i < 280 { 7 } else { 8 }) }
+            for _ in 0..30 { sizes.push(5) }
+        } else {
+            count = u.bits(b, 5) + 257
+            let backs = u.bits(b, 5) + 1
+            let given = u.bits(b, 4) + 4
+            let own: [u8; 19] = [0u8; 19]
+            for i in 0..given { own[SIZE_ORDER[i]] = u.bits(b, 3).to_u8() }
+            let plan = Leaves.of(own, 7)
+            while sizes.len() < count + backs && !u.dry {
+                let s = u.sign(b, plan)
+                if s < 16 { sizes.push(s.to_u8()); continue }
+                let again: u8 = if s == 16 && !sizes.is_empty() { sizes[sizes.len() - 1] } else { 0 }
+                let times = if s == 16 { 3 + u.bits(b, 2) } else if s == 17 { 3 + u.bits(b, 3) } else { 11 + u.bits(b, 7) }
+                for _ in 0..times { sizes.push(again) }
+            }
+            if u.dry { return out }
+        }
+        let quick: u64 = if b.len() < 1500 { 7 } else { 10 }
+        let (letters, backs) = (Leaves.of(sizes[0..count], quick), Leaves.of(sizes[count..sizes.len()], quick - 1))
+        while true {
+            let s = u.sign(b, letters)
+            if u.dry { return out }
+            if s < 256 { out.push(s.to_u8()); continue }
+            if s == 256 { break }
+            if s > 285 { return out }
+            let long = LONG_BASE[s - 257] + u.bits(b, LONG_MORE[s - 257])
+            let d = u.sign(b, backs)
+            if u.dry || d > 29 { return out }
+            let back = BACK_BASE[d] + u.bits(b, BACK_MORE[d])
+            if u.dry || back > out.len() || out.len() > most { return out }
+            let from = out.len() - back
+            let start = out.len()
+            out.resize_u8(start + long, 0)
+            let done: u64 = 0
+            while done < long {
+                let take = if done == 0 { std.num.min(back, long) } else { std.num.min(done, long - done) }
+                out.copy_within(start + done, if done == 0 { from } else { start }, take)
+                done += take
+            }
+        }
+    }
+    out
+}

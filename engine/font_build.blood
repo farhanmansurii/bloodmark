@@ -18,17 +18,17 @@ pub struct Outlines {
 }
 
 /// An outline while it is drawn, in the units of the font. Curves come in with two handles and are kept with one, as the font file needs them.
-struct Pencil {
+pub struct Pencil {
     scale: f64
-    x: f64
-    y: f64
-    points: Vec<(i32, i32, bool)>
-    ends: Vec<u32>
+    pub x: f64
+    pub y: f64
+    pub points: Vec<(i32, i32, bool)>
+    pub ends: Vec<u32>
     /// Where the open contour starts in `points`.
     start: u64
 }
 
-priv fn Pencil.new(scale: f64) -> Pencil { Pencil { scale, x: 0.0, y: 0.0, points: [], ends: [], start: 0 } }
+pub fn Pencil.new(scale: f64) -> Pencil { Pencil { scale, x: 0.0, y: 0.0, points: [], ends: [], start: 0 } }
 
 priv fn Pencil.dot(mut p: Pencil, x: f64, y: f64, on: bool) {
     p.points.push((round_units(x * p.scale), round_units(y * p.scale), on))
@@ -36,7 +36,7 @@ priv fn Pencil.dot(mut p: Pencil, x: f64, y: f64, on: bool) {
 
 priv fn round_units(v: f64) -> i32 { std.f64.floor(std.num.clamp(v, -16000.0, 16000.0) + 0.5).to_i64().to_i32() }
 
-priv fn Pencil.close(mut p: Pencil) {
+pub fn Pencil.close(mut p: Pencil) {
     // The last point is often the first one again.
     if p.points.len() > p.start + 1 {
         let (ax, ay, _) = p.points[p.start]
@@ -89,9 +89,25 @@ priv fn Pencil.curve_by(mut p: Pencil, dx1: f64, dy1: f64, dx2: f64, dy2: f64, d
     p.y = y3
 }
 
+pub fn Pencil.move_to(mut p: Pencil, to: (f64, f64)) { p.move_by(to.0 - p.x, to.1 - p.y) }
+pub fn Pencil.line_to(mut p: Pencil, to: (f64, f64)) { p.line_by(to.0 - p.x, to.1 - p.y) }
+pub fn Pencil.curve_to(mut p: Pencil, a: (f64, f64), b: (f64, f64), to: (f64, f64)) { p.curve_by(a.0 - p.x, a.1 - p.y, b.0 - a.0, b.1 - a.1, to.0 - b.0, to.1 - b.1) }
+pub fn Pencil.circle(mut p: Pencil, x: f64, y: f64, r: f64) {
+    let k = r * 0.5523
+    p.move_to((x + r, y))
+    p.curve_to((x + r, y + k), (x + k, y + r), (x, y + r))
+    p.curve_to((x - k, y + r), (x - r, y + k), (x - r, y))
+    p.curve_to((x - r, y - k), (x - k, y - r), (x, y - r))
+    p.curve_to((x + k, y - r), (x + r, y - k), (x + r, y))
+}
+pub fn Pencil.box(mut p: Pencil, m: Matrix, left: f64, top: f64, right: f64, bottom: f64) {
+    p.move_to(m.apply(left, top))
+    for (x, y) in [(right, top), (right, bottom), (left, bottom)] { p.line_to(m.apply(x, y)) }
+}
+
 priv fn push_i16(mut out: Vec<u8>, v: i32) { push_u16(mut out, (v & 65535).to_u32()) }
 
-priv fn Pencil.glyph(mut p: Pencil) -> Vec<u8> {
+pub fn Pencil.glyph(mut p: Pencil) -> Vec<u8> {
     p.close()
     let out: Vec<u8> = []
     if p.points.is_empty() || p.points.len() > 60000 { return out }
@@ -116,22 +132,21 @@ struct Glyph {
     pen: Pencil
     stack: Vec<f64>
     hints: u64
-    /// The first command can carry the width in front of its numbers.
-    fresh: bool
     done: bool
     /// Type 1 only: inside a flex, and its points.
     flex: bool
     turns: Vec<(f64, f64)>
     left: Vec<f64>
+    /// Two letters that together are this one: how far the accent moves, then the base and the accent by their standard numbers.
+    accent: Vec<f64>
     steps: u64
+    /// Type 1 only: how wide the letter says it is.
+    wide: f64
 }
 
-priv fn Glyph.new(scale: f64) -> Glyph { Glyph { pen: Pencil.new(scale), stack: [], hints: 0, fresh: true, done: false, flex: false, turns: [], left: [], steps: 0 } }
+priv fn Glyph.new(scale: f64) -> Glyph { Glyph { accent: [], pen: Pencil.new(scale), stack: [], hints: 0, done: false, flex: false, turns: [], left: [], steps: 0, wide: 0.0 } }
 priv fn Glyph.arg(g: Glyph, i: u64) -> f64 { if i < g.stack.len() { g.stack[i] } else { 0.0 } }
 priv fn Glyph.pop(mut g: Glyph) -> f64 { g.stack.pop() catch { _ => 0.0 } }
-/// Takes the width off when there is one number more than the command needs.
-priv fn Glyph.skip_width(mut g: Glyph, need: u64) { if g.fresh && g.stack.len() > need { g.stack = g.stack.slice(1, g.stack.len()) }; g.fresh = false }
-
 priv const MOST_STEPS: u64 = 200000
 
 priv fn Glyph.lines(mut g: Glyph, from: u64, to: u64, across: bool) {
@@ -157,11 +172,12 @@ priv fn Glyph.run2(mut g: Glyph, code: [u8], own: Vec<Vec<u8>>, shared: Vec<Vec<
         }
         let n = g.stack.len()
         match b {
-            1 | 3 | 18 | 23 => { g.hints += n / 2; g.fresh = false; g.stack.clear() },
-            19 | 20 => { g.hints += n / 2; g.fresh = false; g.stack.clear(); at += (g.hints + 7) / 8 },
-            21 => { g.skip_width(2); g.pen.move_by(g.arg(0), g.arg(1)); g.stack.clear() },
-            22 => { g.skip_width(1); g.pen.move_by(g.arg(0), 0.0); g.stack.clear() },
-            4 => { g.skip_width(1); g.pen.move_by(0.0, g.arg(0)); g.stack.clear() },
+            1 | 3 | 18 | 23 => { g.hints += n / 2; g.stack.clear() },
+            19 | 20 => { g.hints += n / 2; g.stack.clear(); at += (g.hints + 7) / 8 },
+            // The numbers of a move are the last ones. A width can stand in front of them.
+            21 => { let y = g.pop(); g.pen.move_by(g.pop(), y); g.stack.clear() },
+            22 => { g.pen.move_by(g.pop(), 0.0); g.stack.clear() },
+            4 => { g.pen.move_by(0.0, g.pop()); g.stack.clear() },
             5 => { let i: u64 = 0; while i + 1 < n { g.pen.line_by(g.arg(i), g.arg(i + 1)); i += 2 }; g.stack.clear() },
             6 => { g.lines(0, n, true); g.stack.clear() },
             7 => { g.lines(0, n, false); g.stack.clear() },
@@ -208,7 +224,7 @@ priv fn Glyph.run2(mut g: Glyph, code: [u8], own: Vec<Vec<u8>>, shared: Vec<Vec<
                 if k >= 0.0 && k.to_u64() < list.len() { g.run2(list[k.to_u64()], own, shared, depth + 1) }
             },
             11 => return,
-            14 => { g.done = true },
+            14 => { if n >= 4 { g.accent = g.stack.slice(n - 4, n) }; g.done = true },
             12 => {
                 let op = if at < code.len() { code[at] } else { 0 }
                 at += 1
@@ -254,7 +270,7 @@ priv fn Glyph.run1(mut g: Glyph, code: [u8], t: Type1, names: Names, depth: u64)
             continue
         }
         match b {
-            13 => { g.pen.x = g.arg(0); g.pen.y = 0.0; g.stack.clear() },
+            13 => { g.pen.x = g.arg(0); g.pen.y = 0.0; g.wide = g.arg(1); g.stack.clear() },
             21 => { g.go(g.arg(0), g.arg(1)); g.stack.clear() },
             22 => { g.go(g.arg(0), 0.0); g.stack.clear() },
             4 => { g.go(0.0, g.arg(0)); g.stack.clear() },
@@ -460,10 +476,12 @@ pub fn read_cff(b: [u8], names: Names) -> Option<Outlines> {
     }
     let group_of = read_groups(b, first_num(top, 1237), n)
     let out = Outlines { units: 2000, ascent: 0, descent: 0, glyphs: [], advances: [], names: [], cids: [], order: [] }
+    let made: Vec<(u64, Vec<f64>)> = []
     for i in 0..n {
         let which = group_of[i]
         let g = Glyph.new(2000.0 * (if which < units.len() { units[which] } else { unit }))
         if which < groups.len() { g.run2(codes[i], groups[which], shared, 0) } else { g.run2(codes[i], own, shared, 0) }
+        if !g.accent.is_empty() { made.push((i, g.accent.clone())) }
         out.glyphs.push(g.pen.glyph())
         out.advances.push(0)
         if counted { out.cids.push(ids[i]) }
@@ -471,6 +489,24 @@ pub fn read_cff(b: [u8], names: Names) -> Option<Outlines> {
             let id = ids[i].to_u64()
             out.names.push(if id < names.cff.len() { names.cff[id].clone() } else if id >= 391 && id - 391 < texts.len() { std.text.from_utf8_lossy(texts[id - 391]) } else { "" })
         }
+    }
+    for (i, parts) in made {
+        let both = Glyph.new(2000.0 * unit)
+        for k in 0..2 {
+            let name = names.standard[std.num.clamp(parts[2 + k], 0.0, 255.0).to_u64()].clone()
+            let j: u64 = 0
+            while j < out.names.len() && out.names[j] != name { j += 1 }
+            if j >= out.names.len() { continue }
+            let part = Glyph.new(both.pen.scale)
+            part.run2(codes[j], own, shared, 1)
+            part.pen.close()
+            let first = both.pen.points.len()
+            let (dx, dy): (i32, i32) = if k == 1 { (round_units(parts[0] * both.pen.scale), round_units(parts[1] * both.pen.scale)) } else { (0, 0) }
+            for (x, y, on) in part.pen.points { both.pen.points.push((x + dx, y + dy, on)) }
+            for e in part.pen.ends { both.pen.ends.push(e + first.to_u32()) }
+            both.pen.start = both.pen.points.len()
+        }
+        out.glyphs[i] = both.pen.glyph()
     }
     if !counted { out.order = cff_order(b, first_num(top, 16) ?? 0, out.names, names) }
     .Some(out)
@@ -579,7 +615,8 @@ priv fn read_type1(raw: [u8], names: Names) -> Option<Type1> {
             let _ = next_word(p, mut at)
             if at + 1 + size > p.len() || k > 20000 { break }
             while t.subrs.len() <= k { t.subrs.push([]) }
-            t.subrs[k] = unlock_type1(p[at + 1..at + 1 + size], 4330, skip)
+            // Some fonts have a second set for coarse screens.
+            if t.subrs[k].is_empty() { t.subrs[k] = unlock_type1(p[at + 1..at + 1 + size], 4330, skip) }
             at += 1 + size
         }
     }
@@ -631,7 +668,7 @@ pub fn read_type1_outlines(raw: [u8], names: Names) -> Option<Outlines> {
         let g = Glyph.new(2000.0 * t.unit)
         g.run1(code, t, names, 0)
         out.glyphs.push(g.pen.glyph())
-        out.advances.push(0)
+        out.advances.push(std.f64.round(std.num.clamp(g.wide * 2000.0 * t.unit, 0.0, 60000.0)).to_u64().to_u32())
     }
     .Some(out)
 }
@@ -649,15 +686,44 @@ pub fn read_truetype(b: [u8]) -> Option<Outlines> {
     let units = ttf_u16(b, head + 18)
     if head == 0 || hhea == 0 || maxp == 0 || hmtx == 0 || loca == 0 || glyf == 0 || units == 0 { return .None }
     let out = Outlines { units, ascent: ttf_i16(b, hhea + 4), descent: ttf_i16(b, hhea + 6), glyphs: [], advances: [], names: [], cids: [], order: [] }
-    let long = ttf_i16(b, head + 50) == 1
+    let long = ttf_i16(b, head + 50) != 0
     let wide = std.num.max(ttf_u16(b, hhea + 34).to_u64(), 1)
     for i in 0..ttf_u16(b, maxp + 4).to_u64() {
         let from = if long { ttf_u32(b, loca + i * 4).to_u64() } else { ttf_u16(b, loca + i * 2).to_u64() * 2 }
-        let to = if long { ttf_u32(b, loca + i * 4 + 4).to_u64() } else { ttf_u16(b, loca + i * 2 + 2).to_u64() * 2 }
+        let stop = if long { ttf_u32(b, loca + i * 4 + 4).to_u64() } else { ttf_u16(b, loca + i * 2 + 2).to_u64() * 2 }
+        // The glyphs can stand in any order. Then this one ends where the next one in the file begins, and its own data says the rest.
+        let to = if stop < from { size } else { stop }
         out.glyphs.push(if from < to && to <= size && glyf + to <= b.len() { b[glyf + from..glyf + to].to_vec() } else { [] })
         out.advances.push(ttf_u16(b, hmtx + std.num.min(i, wide - 1) * 4))
     }
     .Some(out)
+}
+
+/// The last names of the list that every TrueType font shares.
+const MAC_LAST: [str; 32] = ["Lslash", "lslash", "Scaron", "scaron", "Zcaron", "zcaron", "brokenbar", "Eth", "eth", "Yacute", "yacute", "Thorn", "thorn", "minus", "multiply", "onesuperior", "twosuperior", "threesuperior", "onehalf", "onequarter", "threequarters", "franc", "Gbreve", "gbreve", "Idotaccent", "Scedilla", "scedilla", "Cacute", "cacute", "Ccaron", "ccaron", "dcroat"]
+
+/// The names that a TrueType font has for its glyphs, if it keeps them.
+pub fn truetype_names(b: [u8], names: Names) -> Map<str, u32> {
+    let out: Map<str, u32> = Map.new()
+    let (at, size) = find_table(b, "post")
+    if at == 0 || ttf_u32(b, at) != 0x00020000 { return out }
+    let n = ttf_u16(b, at + 32).to_u64()
+    let own: Vec<str> = []
+    let p = at + 34 + n * 2
+    while p < at + size && p < b.len() {
+        let len = b[p].to_u64()
+        if p + 1 + len > b.len() { break }
+        own.push(std.text.from_utf8_lossy(b[p + 1..p + 1 + len]))
+        p += 1 + len
+    }
+    for i in 0..n {
+        let k = ttf_u16(b, at + 34 + i * 2).to_u64()
+        // The first 258 are the letters of an old Mac, where 3 is the space.
+        if k >= 258 && k - 258 < own.len() { out.insert(own[k - 258].clone(), i.to_u32()) } else if k >= 3 && k < 98 { out.insert(names.name((k + 29).to_u32()), i.to_u32()) }
+        else if k >= 98 && k < 226 { out.insert(names.name(names.mac[k + 30]), i.to_u32()) }
+        else if k >= 226 && k < 258 { out.insert(MAC_LAST[k - 226].clone(), i.to_u32()) }
+    }
+    out
 }
 
 /// Writes a font file. `letters` leads from each letter to its glyph.

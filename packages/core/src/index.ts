@@ -29,10 +29,13 @@ export type Caret = { x: number; y: number; h: number; index: number; len: numbe
  */
 export type TableParts = { x: number[]; y: number[]; amount: (number | null)[]; fit: number[] };
 /** Why a PDF cannot be used, and what to do. */
-export type BadPdf = { ok: false; message: string; hint: string };
+/** `locked` when the file needs a password. */
+export type BadPdf = { ok: false; message: string; hint: string; locked?: boolean };
 export type PdfInfo = { ok: true; pages: { w: number; h: number }[] } | BadPdf;
 /** `file` and `page` count from 0. `turn` goes to the right in steps of 90. Each of `over` is printed on top, from its top left corner. */
 export type PagePick = { file: number; page: number; turn?: number; over?: { file: number; page: number }[] };
+/** `passwords` open the files, in their order. `password` locks the new one. `dpi` makes it smaller: photos get no more dots than that. */
+export type PdfFinish = { passwords?: string[]; password?: string; dpi?: number };
 /** `fonts` are those that came out of the PDF. They often hold only the letters that it prints, and `like` is the built-in font for the others. */
 export type PdfImport = { ok: true; document: Record<string, unknown>; fonts: { name: string; like: string }[]; notes: { message: string; pages: number[] }[] } | BadPdf;
 /** File name, as used in `src`, to a `data:` URI. */
@@ -95,7 +98,10 @@ export class Engine {
     });
     const input = [...given.flatMap((g) => [g.at, g.length]), ...args];
     try {
-      let room = 256 * 1024 + Math.ceil(Math.max(...given.map((g) => g.length), (this.#wrote.get(name) ?? 0) * 1.25));
+      const longest = Math.max(...given.map((g) => g.length));
+      // A document is larger than its PDF, because its pictures and fonts are written as text. A second try would read the PDF again.
+      const likely = name === "engine_pdf_import" ? Math.min(longest * 8, longest * 2 + (8 << 20)) : longest;
+      let room = 256 * 1024 + Math.ceil(Math.max(likely, (this.#wrote.get(name) ?? 0) * 1.25));
       for (;;) {
         const out = live.blood_alloc(room, 16);
         const wrote = live[name](...input, out, room, ...tail);
@@ -158,12 +164,12 @@ export class Engine {
     return this.#json<PdfInfo>("engine_pdf_info", [pdf])!;
   }
 
-  /** Makes a PDF out of pages of other ones. The pages are copied as they are. Null when a file or a page cannot be used. */
-  pdfPages(files: Uint8Array[], pages: PagePick[]): Uint8Array | null {
+  /** Makes a PDF out of pages of other ones. The pages are copied as they are, and `null` means all of them. Null when a file, a page or a password cannot be used. */
+  pdfPages(files: Uint8Array[], pages: PagePick[] | null, { password, ...options }: PdfFinish = {}): Uint8Array | null {
     const all = new Uint8Array(files.reduce((sum, file) => sum + file.length, 0));
     let at = 0;
     for (const file of files) { all.set(file, at); at += file.length; }
-    return this.#run("engine_pdf_pages", [encoder.encode(JSON.stringify({ files: files.map((file) => file.length), pages })), all]);
+    return this.#run("engine_pdf_pages", [encoder.encode(JSON.stringify({ files: files.map((file) => file.length), ...(pages && { pages }), ...options, ...(password && { password, seed: [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join("") }) })), all]);
   }
 
   /** Makes a document out of any PDF, with texts, shapes and pictures that people can change. `notes` says what it had to leave out. */

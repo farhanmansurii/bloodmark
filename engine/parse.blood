@@ -352,11 +352,15 @@ priv fn read_ellipse(el: JVal, path: str, mut r: Report) -> Shape {
     read_path(el, ellipse_path(x, y, w, h), path, mut r)
 }
 
+priv fn tip(el: JVal, key: str, path: str, mut r: Report) -> Tip {
+    match choice(el, key, ["arrow", "triangle", "dot", "bar"], path, mut r) { .Some(0) => .Arrow, .Some(1) => .Triangle, .Some(2) => .Dot, .Some(3) => .Bar, _ => .None }
+}
+
 priv fn read_line(el: JVal, path: str, mut r: Report) -> Shape {
     let line = stroke(el, path, mut r)
     if line.paint is .None { line.paint = .Solid(Color.black()) }
     let start = PathCmd.Move(num(el, either(el, "x1", "x"), 0.0, path, mut r), num(el, either(el, "y1", "y"), 0.0, path, mut r))
-    .Path(PathEl { cmds: [start, .Line(need(el, "x2", path, mut r), need(el, "y2", path, mut r))], fill: .None, stroke: line, rule: .Nonzero })
+    .Path(PathEl { cmds: [start, .Line(need(el, "x2", path, mut r), need(el, "y2", path, mut r))], fill: .None, stroke: line, rule: .Nonzero, start: tip(el, "start", path, mut r), end: tip(el, "end", path, mut r) })
 }
 
 priv fn read_path(el: JVal, move cmds: Vec<PathCmd>, path: str, mut r: Report) -> Shape {
@@ -722,7 +726,7 @@ priv fn read_element(el: JVal, path: str, root: JVal, mut r: Reader) -> Option<E
         "line" => read_line(el, path, mut r.report),
         "path" => {
             require(el, "d", "Add \"d\", an SVG path like \"M 10 10 L 90 10 L 50 80 Z\".", path, mut r.report)
-            match read_path(el, drawing(el, "d", path, mut r.report), path, mut r.report) { .Path(p) => .Path(PathEl { free: true, ..p }), other => other }
+            match read_path(el, drawing(el, "d", path, mut r.report), path, mut r.report) { .Path(p) => .Path(PathEl { free: true, start: tip(el, "start", path, mut r.report), end: tip(el, "end", path, mut r.report), ..p }), other => other }
         },
         "polygon" => read_path(el, polygon(el, path, mut r.report), path, mut r.report),
         "star" => read_path(el, star(el, path, mut r.report), path, mut r.report),

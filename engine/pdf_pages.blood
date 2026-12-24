@@ -19,6 +19,55 @@ struct Copier {
     known: Vec<Map<u64, u64>>
     /// Objects that are named already but not written yet: file, old number, new number.
     waiting: Vec<(u64, u64, u64)>
+    /// For each file: the marks of pages that are not taken along. A form leads to them, and what they say must not come in.
+    left_out: Vec<Set<u64>>
+    how: Finish
+    /// Locks every text and stream. Empty when the new file is open to all.
+    key: Vec<u8>
+    tables: AesTables
+    /// How many secrets came out of the seed.
+    secrets: u64
+    /// Packs the objects without a stream together at the end. A file that came like that would grow a lot without it.
+    tight: bool
+    /// An object for such a pack is being written. The lock of the pack covers it.
+    beside: bool
+    loose: Vec<(u64, Vec<u8>)>
+    /// The file, while an object is written beside it.
+    kept_out: std.bytes.Bytes
+    /// No picture needs a side with more dots than this.
+    most_side: f64
+    /// For each file: the pictures that say how solid another one is. They must stay gray, or readers drop both.
+    veils: Vec<Set<u64>>
+}
+
+/// How the new file is written.
+pub struct Finish {
+    /// Pictures with more dots per inch than this on a full page get fewer, and everything is packed. 0 leaves all as it is.
+    pub dpi: u64
+    /// The new file opens only with this password.
+    pub password: str
+    /// Random bytes from outside, because the engine has none of its own.
+    pub seed: Vec<u8>
+}
+
+pub fn Finish.plain() -> Finish { Finish { dpi: 0, password: "", seed: [] } }
+
+pub fn Copier.secret(mut c: Copier, n: u64) -> Vec<u8> {
+    c.secrets += 1
+    let from = c.how.seed.clone()
+    for i in 0..8u64 { from.push(((c.secrets >> (i * 8)) & 255).to_u8()) }
+    std.crypto.sha256(from)[0..n].to_vec()
+}
+
+/// The data as it stands in the file.
+priv fn Copier.sealed(mut c: Copier, data: [u8]) -> Vec<u8> {
+    if c.key.is_empty() { return data.to_vec() }
+    let out = c.secret(16)
+    let filled = data.to_vec()
+    let extra = 16 - data.len() % 16
+    for _ in 0..extra { filled.push(extra.to_u8()) }
+    out.push_bytes(c.tables.run(c.key, out, filled, false))
+    out
 }
 
 priv fn Copier.fresh(mut c: Copier) -> u64 { c.offsets.push(0); c.offsets.len() }
@@ -50,7 +99,7 @@ priv fn Copier.put(mut c: Copier, v: PVal, at: u64, f: PdfFile) {
         .Bool(b) => c.out.push_str(if b { "true" } else { "false" }),
         .Num(n) => put_plain_num(mut c.out, n),
         .Name(n) => put_name(mut c.out, n),
-        .Str(s) => { c.out.push_byte('<'); for b in s { push_hex_byte(mut c.out, b) }; c.out.push_byte('>') },
+        .Str(s) => { let own = if c.beside { s.clone() } else { c.sealed(s) }; c.out.push_byte('<'); for b in own { push_hex_byte(mut c.out, b) }; c.out.push_byte('>') },
         .Arr(items) => {
             c.out.push_byte('[')
             for x in items { c.put(x, at, f); c.out.push_byte(' ') }
@@ -60,7 +109,7 @@ priv fn Copier.put(mut c: Copier, v: PVal, at: u64, f: PdfFile) {
         .Ref(num) => {
             if c.known[at].lookup(num) is .Some(id) { c.out.push_str("$id 0 R"); return }
             // A page that is not taken along must not come in through a link to it.
-            if f.page_nums.contains(num) || !f.index.contains(num) { c.out.push_str("null"); return }
+            if f.page_nums.contains(num) || !f.index.contains(num) || c.left_out[at].contains(num) { c.out.push_str("null"); return }
             let id = c.fresh()
             c.known[at].insert(num, id)
             c.waiting.push((at, num, id))
@@ -82,11 +131,70 @@ priv fn Copier.put_fields(mut c: Copier, fields: [PField], without: str, at: u64
 
 priv fn Copier.stream(mut c: Copier, head: str, data: [u8]) -> u64 {
     let id = c.fresh()
+    let own = c.sealed(data)
     c.begin(id)
-    c.out.push_str("<< $head /Length ${data.len()} >>\nstream\n")
-    c.out.push_bytes(data)
+    c.out.push_str("<< $head /Length ${own.len()} >>\nstream\n")
+    c.out.push_bytes(own)
     c.out.push_str("\nendstream\nendobj\n")
     id
+}
+
+/// An object without a stream. In a tight file it waits for the others.
+priv fn Copier.begin_loose(mut c: Copier, id: u64) {
+    if !c.tight { c.begin(id); return }
+    c.beside = true
+    c.kept_out = std.mem.replace(mut c.out, std.bytes.Bytes.new())
+}
+priv fn Copier.end_loose(mut c: Copier, id: u64) {
+    if !c.tight { c.out.push_str("\nendobj\n"); return }
+    c.beside = false
+    let own = std.mem.replace(mut c.out, std.mem.replace(mut c.kept_out, std.bytes.Bytes.new()))
+    c.loose.push((id, (move own).into_vec()))
+}
+
+/// A stream with less data that looks the same, or nearly the same for a photo: which fields it replaces, the new ones, and the data.
+priv fn PdfFile.smaller(f: PdfFile, o: u64, is_veil: bool, most_side: f64) -> Option<(str, str, Vec<u8>)> {
+    let v = f.objs[o].val.clone()
+    let size = f.objs[o].to - f.objs[o].from
+    let (data, left) = f.stream(o)
+    let best: Option<(str, str, Vec<u8>)> = .None
+    if left.is_empty() && f.name(v, "Type") != "XRef" {
+        let tight = std.compress.deflate.deflate_zlib(data)
+        if tight.len() < size { size = tight.len(); best = .Some(("Length Filter DecodeParms", "/Filter /FlateDecode", tight)) }
+    }
+    if f.name(v, "Subtype") != "Image" || f.field(v, "ImageMask") is .Bool(true) || v.raw("Mask") is .Some(.Arr(_)) || !f.nums(v, "Decode").is_empty() || size < 4000 || is_veil { return best }
+    // The solidness is inside the picture, or its veil only fits its own size.
+    if f.count(v, "SMaskInData", 0.0) != 0 || !f.nums(f.field(v, "SMask"), "Matte").is_empty() { return best }
+    let (w, h) = (f.count(v, "Width", 0.0), f.count(v, "Height", 0.0))
+    let part = std.f64.min(most_side / std.f64.max(std.num.max(w, h).to_f64(), 1.0), 1.0)
+    let tones = f.tones(f.field(v, "ColorSpace"), .Null, 0)
+    // Few colours or sharp lines get dirty edges as a JPEG. Inks for print would lose what the printer needs.
+    if f.count(v, "BitsPerComponent", 8.0) != 8 || tones is .Cmyk || tones is .Indexed(_) || tones is .Ink(_, _, _) || (left.is_empty() && is_flat(data)) { return best }
+    if !left.is_empty() && left != "DCTDecode" && left != "JPXDecode" { return best }
+    let plain: Vec<PField> = []
+    if v is .Dict(fields) { for x in fields { if x.key != "SMask" && x.key != "Mask" { plain.push(x.clone()) } } }
+    let .Some(bytes) = f.picture(.Dict(plain), f.bytes[f.objs[o].from..f.objs[o].to], .Null, Color.black()) else { return best }
+    let img = image.decode(bytes, image.Caps.default()) catch { _ => return best }
+    if part < 0.95 { img = image.resize(img, std.num.max((w.to_f64() * part).to_u64(), 1).to_u32(), std.num.max((h.to_f64() * part).to_u64(), 1).to_u32()) catch { _ => return best } }
+    let (nw, nh) = (img.w, img.h)
+    let made = image.jpeg_encode(img, 72) catch { _ => return best }
+    if made.len() * 10 > size * 9 { return best }
+    .Some(("Length Filter DecodeParms Width Height ColorSpace BitsPerComponent Intent", "/Filter /DCTDecode /Width $nw /Height $nh /ColorSpace /DeviceRGB /BitsPerComponent 8", made))
+}
+
+priv fn PdfFile.veils(f: PdfFile) -> Set<u64> {
+    let found: Set<u64> = Set.new()
+    for i in 0..f.objs.len() {
+        for key in ["SMask", "Mask"] { if f.objs[i].val.raw(key) is .Some(.Ref(num)) { found.insert(num) } }
+    }
+    found
+}
+
+/// A drawing or a picture of a screen: most of its bytes are the same as three places before.
+priv fn is_flat(data: [u8]) -> bool {
+    let same: u64 = 0
+    for i in 3..data.len() { if data[i] == data[i - 3] { same += 1 } }
+    same * 2 > data.len()
 }
 
 /// Writes everything that the pages need, and what that needs in turn.
@@ -98,13 +206,16 @@ priv fn Copier.finish_waiting(mut c: Copier, files: Vec<PdfFile>) {
         let o = files[at].index.lookup(num) ?? 0
         let from = files[at].objs[o].from
         let to = files[at].objs[o].to
+        if to == 0 { c.begin_loose(id); c.put(files[at].objs[o].val, at, files[at]); c.end_loose(id); continue }
         c.begin(id)
-        if to == 0 { c.put(files[at].objs[o].val, at, files[at]) }
-        else if files[at].objs[o].val is .Dict(fields) {
+        if files[at].objs[o].val is .Dict(fields) {
+            let less: Option<(str, str, Vec<u8>)> = if c.how.dpi > 0 { files[at].smaller(o, c.veils[at].contains(num), c.most_side) } else { .None }
+            let (without, head, data): (str, str, Vec<u8>) = less ?? ("Length", "", files[at].bytes[from..to].to_vec())
+            let own = c.sealed(data)
             c.out.push_str("<<")
-            c.put_fields(fields, "Length", at, files[at])
-            c.out.push_str("/Length ${to - from} >>\nstream\n")
-            c.out.push_bytes(files[at].bytes[from..to])
+            c.put_fields(fields, without, at, files[at])
+            c.out.push_str("$head /Length ${own.len()} >>\nstream\n")
+            c.out.push_bytes(own)
             c.out.push_str("\nendstream")
         }
         c.out.push_str("\nendobj\n")
@@ -132,8 +243,9 @@ priv fn Copier.drawing(mut c: Copier, files: Vec<PdfFile>, file: u64, page: u64)
     for n in [s.x, s.y, s.x + s.w, s.y + s.h] { put_plain_num(mut c.out, n); c.out.push_byte(' ') }
     c.out.push_str("] /Resources ")
     c.put(f.field(f.pages[page], "Resources"), file, f)
-    c.out.push_str(" /Length ${data.len()} >>\nstream\n")
-    c.out.push_bytes(data)
+    let own = c.sealed(data)
+    c.out.push_str(" /Length ${own.len()} >>\nstream\n")
+    c.out.push_bytes(own)
     c.out.push_str("\nendstream\nendobj\n")
     id
 }
@@ -185,12 +297,30 @@ priv fn Copier.put_page(mut c: Copier, files: Vec<PdfFile>, pick: Pick, id: u64)
     c.out.push_str(" >>\nendobj\n")
 }
 
+pub fn make_pages(files: Vec<PdfFile>, picks: Vec<Pick>) -> Vec<u8> fails { PdfTrouble } { make_pages_as(files, picks, Finish.plain())? }
+
 /// Fails when a page is not there.
-pub fn make_pages(files: Vec<PdfFile>, picks: Vec<Pick>) -> Vec<u8> fails { PdfTrouble } {
+pub fn make_pages_as(files: Vec<PdfFile>, picks: Vec<Pick>, how: Finish) -> Vec<u8> fails { PdfTrouble } {
+    // Without 32 random bytes a lock is no lock.
+    if !how.password.is_empty() && how.seed.len() < 32 { fail .BadPlan }
     if picks.is_empty() { fail .BadPlan }
     let known: Vec<Map<u64, u64>> = []
-    for _ in files { known.push(Map.new()) }
-    let c = Copier { out: std.bytes.Bytes.new(), offsets: [0, 0], known, waiting: [] }
+    let left_out: Vec<Set<u64>> = []
+    for k in 0..files.len() {
+        known.push(Map.new())
+        let (gone, stays, taken): (Set<u64>, Set<u64>, Set<u64>) = (Set.new(), Set.new(), Set.new())
+        for p in picks { if p.file == k { let _ = taken.insert(p.page) } }
+        for own in [true, false] {
+            for page in 0..files[k].pages.len() {
+                if taken.contains(page) != own { continue }
+                let .Arr(marks) = files[k].field(files[k].pages[page], "Annots") else { continue }
+                for m in marks { if m is .Ref(num) { if own { let _ = stays.insert(num) } else if !stays.contains(num) { let _ = gone.insert(num) } } }
+            }
+        }
+        left_out.push(gone)
+    }
+    let c = Copier { out: std.bytes.Bytes.new(), offsets: [0, 0], known, waiting: [], left_out, how: how.clone(), key: [], tables: AesTables.new(), secrets: 0, tight: how.dpi > 0 || files.any({ f => f.was_packed }), beside: false, loose: [], kept_out: std.bytes.Bytes.new(), most_side: 0.0, veils: files.map({ f => f.veils() }) }
+    let lock = if how.password.is_empty() { "" } else { c.lock_words() }
     c.out.push_str("%PDF-1.7\n")
     c.out.push_bytes([37, 226, 227, 207, 211, 10])
     let ids: Vec<u64> = []
@@ -199,6 +329,8 @@ pub fn make_pages(files: Vec<PdfFile>, picks: Vec<Pick>) -> Vec<u8> fails { PdfT
         if pick.file >= files.len() || pick.page >= files[pick.file].pages.len() { fail .NoSuchPage }
         for (file, page) in pick.over { if file >= files.len() || page >= files[file].pages.len() { fail .NoSuchPage } }
         if pick.file != picks[0].file { one_file = false }
+        let (w, h) = files[pick.file].sheet(files[pick.file].pages[pick.page]).seen()
+        c.most_side = std.f64.max(c.most_side, std.f64.max(w, h) / 72.0 * how.dpi.to_f64())
         let id = c.fresh()
         ids.push(id)
         let num = files[pick.file].page_nums[pick.page]
@@ -221,6 +353,18 @@ pub fn make_pages(files: Vec<PdfFile>, picks: Vec<Pick>) -> Vec<u8> fails { PdfT
     for id in ids { c.out.push_str("$id 0 R ") }
     c.out.push_str("] >>\nendobj\n")
     c.finish_waiting(files)
+    let more = ""
+    if !lock.is_empty() {
+        let id = c.fresh()
+        c.begin(id)
+        c.out.push_str("$lock\nendobj\n")
+        more = " /Encrypt $id 0 R /ID [<"
+        let name = std.bytes.Bytes.new()
+        for b in c.secret(16) { push_hex_byte(mut name, b) }
+        let hex = std.text.from_utf8_lossy(name.view_of())
+        more = "$more$hex> <$hex>]"
+    }
+    if c.tight { return c.finish_tight(more) }
     let at = c.out.len()
     c.out.push_str("xref\n0 ${c.offsets.len() + 1}\n0000000000 65535 f \n")
     for off in c.offsets {
@@ -228,11 +372,52 @@ pub fn make_pages(files: Vec<PdfFile>, picks: Vec<Pick>) -> Vec<u8> fails { PdfT
         for _ in s.len()..10 { c.out.push_byte('0') }
         c.out.push_str("$s 00000 n \n")
     }
-    c.out.push_str("trailer\n<< /Size ${c.offsets.len() + 1} /Root 1 0 R >>\nstartxref\n$at\n%%EOF\n")
+    c.out.push_str("trailer\n<< /Size ${c.offsets.len() + 1} /Root 1 0 R$more >>\nstartxref\n$at\n%%EOF\n")
     (move c.out).into_vec()
 }
 
+/// Packs the small objects into streams, and the table of contents too.
+priv fn Copier.finish_tight(mut c: Copier, more: str) -> Vec<u8> {
+    // For each object in a pack: the number of the pack and its place there.
+    let places: Map<u64, (u64, u64)> = Map.new()
+    let loose = std.mem.take(mut c.loose)
+    let from: u64 = 0
+    while from < loose.len() {
+        let to = std.num.min(from + 200, loose.len())
+        let (head, body) = ("", std.bytes.Bytes.new())
+        let id = c.offsets.len() + 1
+        for i in from..to {
+            places.insert(loose[i].0, (id, i - from))
+            head = "$head${loose[i].0} ${body.len()} "
+            body.push_bytes(loose[i].1)
+            body.push_byte('\n')
+        }
+        let all: Vec<u8> = []
+        all.push_bytes(std.bytes.of_str(head))
+        all.push_bytes(body.view_of())
+        c.stream("/Type /ObjStm /N ${to - from} /First ${head.len()} /Filter /FlateDecode", std.compress.deflate.deflate_zlib(all))
+        from = to
+    }
+    let id = c.fresh()
+    let at = c.out.len()
+    c.offsets[id - 1] = at
+    let rows: Vec<u8> = [0, 0, 0, 0, 0, 255, 255]
+    for i in 0..c.offsets.len() {
+        let (kind, a, b): (u8, u64, u64) = if places.lookup(i + 1) is .Some((pack, place)) { (2, pack, place) } else { (1, c.offsets[i], 0) }
+        rows.push(kind)
+        for k in 0..4u64 { rows.push(((a >> (24 - k * 8)) & 255).to_u8()) }
+        rows.push((b >> 8).to_u8())
+        rows.push((b & 255).to_u8())
+    }
+    let packed = std.compress.deflate.deflate_zlib(rows)
+    c.out.push_str("$id 0 obj\n<< /Type /XRef /Size ${id + 1} /W [1 4 2] /Root 1 0 R$more /Filter /FlateDecode /Length ${packed.len()} >>\nstream\n")
+    c.out.push_bytes(packed)
+    c.out.push_str("\nendstream\nendobj\nstartxref\n$at\n%%EOF\n")
+    std.mem.replace(mut c.out, std.bytes.Bytes.new()).into_vec()
+}
+
 /// Reads `{"files":[1200,800],"pages":[{"file":0,"page":2,"turn":90,"over":[{"file":1,"page":0}]}]}`. `files` are the lengths of the PDFs in `bytes`, one after the other.
+/// Without `pages` it takes all of them. `passwords` opens the files, and `dpi`, `password` and `seed` (hex) say how the new one is written.
 pub fn pages_from_plan(plan: [u8], bytes: [u8]) -> Vec<u8> fails { PdfTrouble } {
     let root = load_json_tree(plan) catch { _ => fail .BadPlan }
     let files: Vec<PdfFile> = []
@@ -240,7 +425,8 @@ pub fn pages_from_plan(plan: [u8], bytes: [u8]) -> Vec<u8> fails { PdfTrouble } 
     for size in j_items(root, "files") ?? [] {
         let .Num(n) = size else { fail .BadPlan }
         if n < 0.0 || at + n.to_u64() > bytes.len() { fail .BadPlan }
-        files.push(open_pdf(bytes[at..at + n.to_u64()])?)
+        let word = if j_items(root, "passwords") is .Some(list) && files.len() < list.len() && list[files.len()] is .Str(s) { s.clone() } else { "" }
+        files.push(open_pdf_with(bytes[at..at + n.to_u64()], word)?)
         at += n.to_u64()
     }
     let picks: Vec<Pick> = []
@@ -250,15 +436,20 @@ pub fn pages_from_plan(plan: [u8], bytes: [u8]) -> Vec<u8> fails { PdfTrouble } 
         let turn = ((plan_float(p, "turn") / 90.0).to_i64() % 4 + 4) % 4
         picks.push(Pick { file: plan_num(p, "file"), page: plan_num(p, "page"), turn: turn.to_u64(), over })
     }
-    make_pages(files, picks)?
+    if j_view(root, "pages") is .None { for k in 0..files.len() { for page in 0..files[k].pages.len() { picks.push(Pick { file: k, page, turn: 0, over: [] }) } } }
+    let at_hex: u64 = 0
+    let seed = read_hex(std.bytes.of_str("<${plan_text(root, "seed")}>"), mut at_hex)
+    make_pages_as(files, picks, Finish { dpi: plan_num(root, "dpi"), password: plan_text(root, "password"), seed })?
 }
+
+priv fn plan_text(v: JVal, key: str) -> str { if j_view(v, key) is .Some(.Str(s)) { s.clone() } else { "" } }
 
 priv fn plan_float(v: JVal, key: str) -> f64 { if j_view(v, key) is .Some(.Num(n)) { n } else { 0.0 } }
 priv fn plan_num(v: JVal, key: str) -> u64 { std.num.clamp(plan_float(v, key), 0.0, 1000000.0).to_u64() }
 
 priv fn trouble_json(t: PdfTrouble) -> Vec<u8> {
     let (message, hint) = t.words()
-    dump_json(.Obj([JField { key: "ok", val: .Bool(false) }, JField { key: "message", val: .Str(message) }, JField { key: "hint", val: .Str(hint) }]))
+    dump_json(.Obj([JField { key: "ok", val: .Bool(false) }, JField { key: "message", val: .Str(message) }, JField { key: "hint", val: .Str(hint) }, JField { key: "locked", val: .Bool(t == .Locked) }]))
 }
 
 /// The pages of a PDF and their sizes as people see them, or why it cannot be used.

@@ -13,6 +13,8 @@ struct Ink {
     /// A gradient as JSON, in place of the colour.
     fill_shade: Option<JVal>
     stroke_shade: Option<JVal>
+    /// What fills a shape when `fill_shade` is no gradient of ours: small drawings side by side, or a function.
+    fill_tile: Option<PVal>
     fill_solid: f64
     stroke_solid: f64
     /// How solid the drawing is that all of this belongs to.
@@ -34,6 +36,11 @@ struct Ink {
     room: (f64, f64, f64, f64)
     /// The last clip that is no box, as a path.
     shape: str
+    /// The soft mask that lies on everything, by its place in `veils`.
+    veil: Option<u64>
+    /// How the colours mix with what is under them, and how the drawing does that all of this belongs to.
+    blend: Blend
+    whole_blend: Blend
 }
 
 /// A piece of text on one line.
@@ -42,6 +49,7 @@ struct Words {
     size: f64
     color: Color
     solid: f64
+    bold: bool
     text: str
     x: f64
     end: f64
@@ -60,18 +68,32 @@ struct Importer {
     assets: Vec<JField>
     /// The asset that came out of an object, so that a logo on every page is there once.
     pictures: Map<u64, str>
+    /// The colours of the gradients that were worked out already.
+    pub shades: Map<u64, Vec<Color>>
     /// What was left out: a sentence and the pages where it happened.
     notes: Vec<(str, Vec<u64>)>
     page: u64
     page_m: Matrix
     commands: u64
+    pub veils: Vec<Veil>
+    /// The next letter does not go on with the words before it.
+    fresh: bool
+    /// How much path text went out already.
+    weight: u64
+    /// Layers that are switched off in the file.
+    off: Set<u64>
+    /// How many switched off layers the pen is in.
+    hidden: u64
+    /// What the next letters say, when the page tells it (`ActualText`).
+    words: str
 }
 
 /// A page with more commands than this is a map or an attack.
 priv const MOST_COMMANDS: u64 = 3000000
-priv const MOST_ITEMS: u64 = 20000
+/// A document with more drawing than this is no use to an editor.
+priv const MOST_WEIGHT: u64 = 60000000
 
-priv fn Importer.note(mut im: Importer, text: str) {
+pub fn Importer.note(mut im: Importer, text: str) {
     for i in 0..im.notes.len() {
         if im.notes[i].0 == text { if !im.notes[i].1.contains(im.page) { im.notes[i].1.push(im.page) }; return }
     }
@@ -87,7 +109,7 @@ priv fn hex_color(c: Color) -> JVal {
     .Str(s)
 }
 
-priv fn Matrix.size(m: Matrix) -> f64 { std.f64.sqrt(std.f64.abs(m.a * m.d - m.b * m.c)) }
+pub fn Matrix.size(m: Matrix) -> f64 { std.f64.sqrt(std.f64.abs(m.a * m.d - m.b * m.c)) }
 priv fn Matrix.json(m: Matrix) -> JVal {
     .Arr([sixth(m.a), sixth(m.b), sixth(m.c), sixth(m.d), sixth(m.e), sixth(m.f)])
 }
@@ -109,9 +131,9 @@ struct Trace {
     only_boxes: bool
 }
 
-priv fn Trace.new() -> Trace { Trace { d: "", left: 1000000000.0, top: 1000000000.0, right: -1000000000.0, bottom: -1000000000.0, x: 0.0, y: 0.0, sx: 0.0, sy: 0.0, boxes: [], only_boxes: true } }
+pub fn Trace.new() -> Trace { Trace { d: "", left: 1000000000.0, top: 1000000000.0, right: -1000000000.0, bottom: -1000000000.0, x: 0.0, y: 0.0, sx: 0.0, sy: 0.0, boxes: [], only_boxes: true } }
 
-priv fn Trace.spot(mut t: Trace, m: Matrix, x: f64, y: f64) {
+pub fn Trace.spot(mut t: Trace, m: Matrix, x: f64, y: f64) {
     let (px, py) = m.apply(x, y)
     t.left = std.f64.min(t.left, px)
     t.right = std.f64.max(t.right, px)
@@ -123,13 +145,13 @@ priv fn Trace.spot(mut t: Trace, m: Matrix, x: f64, y: f64) {
     std.text.push_f64_trimmed(mut t.d, py, 3)
 }
 
-priv fn Trace.go(mut t: Trace, sign: str, m: Matrix, points: [(f64, f64)]) {
+pub fn Trace.go(mut t: Trace, sign: str, m: Matrix, points: [(f64, f64)]) {
     t.d.push(sign)
     for (x, y) in points { t.spot(m, x, y); t.x = x; t.y = y }
     if sign == "M" { t.sx = t.x; t.sy = t.y } else { t.only_boxes = false }
 }
 
-priv fn Trace.box(mut t: Trace, m: Matrix, x: f64, y: f64, w: f64, h: f64) {
+pub fn Trace.box(mut t: Trace, m: Matrix, x: f64, y: f64, w: f64, h: f64) {
     let plain = t.only_boxes && (t.d.is_empty() || !t.boxes.is_empty())
     t.go("M", m, [(x, y)])
     t.go("L", m, [(x + w, y), (x + w, y + h), (x, y + h)])
@@ -155,7 +177,7 @@ priv fn overlap(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> (f64, f64, 
 }
 
 /// The clip that a thing with this box needs. `.Failed` when nothing of it is seen.
-priv fn Ink.clip_for(g: Ink, left: f64, top: f64, right: f64, bottom: f64) -> Option<JVal> {
+pub fn Ink.clip_for(g: Ink, left: f64, top: f64, right: f64, bottom: f64) -> Option<JVal> {
     let r = g.room
     if right < r.0 || left > r.2 || bottom < r.1 || top > r.3 || r.0 >= r.2 || r.1 >= r.3 { return .Some(.Failed) }
     if !g.shape.is_empty() { return .Some(.Obj([field("type", js("path")), field("d", js(g.shape))])) }
@@ -164,14 +186,26 @@ priv fn Ink.clip_for(g: Ink, left: f64, top: f64, right: f64, bottom: f64) -> Op
     .Some(.Obj([field("type", js("rect")), field("x", jn(r.0)), field("y", jn(r.1)), field("w", jn(r.2 - r.0)), field("h", jn(r.3 - r.1))]))
 }
 
-priv fn Importer.add(mut im: Importer, move fields: Vec<JField>, clip: Option<JVal>) {
-    if clip is .Some(c) { if c is .Failed { return }; fields.push(field("clip", c.clone())) }
+pub fn Importer.add(mut im: Importer, move fields: Vec<JField>, clip: Option<JVal>) {
+    if im.hidden > 0 { return }
+    if clip is .Some(c) {
+        if c is .Failed { return }
+        im.weight += j_text(c, "d").len()
+        fields.push(field("clip", c.clone()))
+    }
+    if fields.len() > 1 && fields[1].val is .Str(d) { im.weight += d.len() }
+    im.weight += 100
+    if im.weight > MOST_WEIGHT { im.note("The page has too many parts, so some are left out."); return }
     im.items.push(.Other(.Obj(fields)))
 }
 
 priv fn Ink.solid(g: Ink, fill: bool) -> f64 { g.whole * (if fill { g.fill_solid } else { g.stroke_solid }) }
 
-priv fn Ink.paint(g: Ink, mut out: Vec<JField>, fill: bool, stroke: bool) {
+priv fn Ink.paint(given: Ink, mut out: Vec<JField>, fill: bool, stroke: bool) {
+    let g = given.clone()
+    // `a` of a colour is how solid the mixing leaves it.
+    if g.fill_shade is .None { g.fill = g.blend.color(g.fill); g.fill_solid = g.fill_solid * g.fill.a.to_f64() / 255.0; g.fill.a = 255 }
+    if g.stroke_shade is .None { g.stroke = g.blend.color(g.stroke); g.stroke_solid = g.stroke_solid * g.stroke.a.to_f64() / 255.0; g.stroke.a = 255 }
     if fill {
         out.push(field("fill", if g.fill_shade is .Some(s) { s.clone() } else { hex_color(g.fill) }))
         if g.solid(true) < 0.999 { out.push(field("fill_opacity", jn(g.solid(true)))) }
@@ -218,46 +252,28 @@ priv fn Importer.shape(mut im: Importer, g: Ink, t: Trace, fills: bool, strokes:
     im.add(move out, clip)
 }
 
-/// A gradient of the PDF in our words. `m` leads from its numbers to points on the page.
-priv fn Importer.gradient(mut im: Importer, f: PdfFile, given: PVal, m: Matrix, spaces: PVal) -> Option<JVal> {
-    let v = f.follow(given)
-    let kind = f.count(v, "ShadingType", 0.0)
-    let c = f.nums(v, "Coords")
-    if (kind != 2 || c.len() < 4) && (kind != 3 || c.len() < 6) { im.note("A colour mesh or pattern is left out."); return .None }
-    let tones = f.tones(f.field(v, "ColorSpace"), spaces, 0)
-    let domain = f.nums(v, "Domain")
-    if domain.len() < 2 { domain = [0.0, 1.0] }
-    let how = if v.raw("Function") is .Some(x) { x.to_owned() } else { PVal.Null }
-    let stops: Vec<JVal> = []
-    // From the inner circle to the outer one. Our gradient starts in the middle.
-    let first = if kind == 3 && c[5] > 0.0 { std.num.clamp(c[2] / c[5], 0.0, 1.0) } else { 0.0 }
-    let last_color = ""
-    for i in 0..17 {
-        let at = i.to_f64() / 16.0
-        let mixed = f.work_out(how, [domain[0] + at * (domain[1] - domain[0])], 0)
-        if mixed.is_empty() { im.note("A colour mesh or pattern is left out."); return .None }
-        let color = f.mix(tones, mixed, 0)
-        stops.push(.Obj([field("offset", jn(first + at * (1.0 - first))), field("color", hex_color(color))]))
-    }
-    let (x1, y1) = m.apply(c[0], c[1])
-    if kind == 2 {
-        let (x2, y2) = m.apply(c[2], c[3])
-        return .Some(.Obj([field("type", js("linear")), field("x1", jn(x1)), field("y1", jn(y1)), field("x2", jn(x2)), field("y2", jn(y2)), field("stops", .Arr(stops))]))
-    }
-    let (cx, cy) = m.apply(c[3], c[4])
-    .Some(.Obj([field("type", js("radial")), field("cx", jn(cx)), field("cy", jn(cy)), field("r", jn(c[5] * m.size())), field("stops", .Arr(stops))]))
-}
-
-priv fn Importer.image(mut im: Importer, f: PdfFile, g: Ink, dict: PVal, data: [u8], num: u64, spaces: PVal) {
+priv fn Importer.image(mut im: Importer, f: PdfFile, g: Ink, dict: PVal, data: [u8], num: u64, spaces: PVal, depth: u64) {
     let stencil = if f.field(dict, "ImageMask") is .Bool(b) { b } else { false }
-    let known: Option<str> = if num > 0 && !stencil { im.pictures.lookup(num) } else { .None }
+    if stencil && g.fill_shade is .Some(_) {
+        // The pattern shows through the dots, so they become a path that it fills.
+        if f.stencil_boxes(dict, data) is .Some(boxes) {
+            let t = Trace.new()
+            for (a, b, c, d) in boxes { t.box(g.m, a, b, c - a, d - b) }
+            t.only_boxes = false
+            if g.fill_tile is .Some(tile) { im.tiles(f, g, t, tile.clone(), spaces, depth) } else { im.shape(g, t, true, false, false) }
+            return
+        }
+        im.note("A picture that is filled with a pattern prints in one colour.")
+    }
+    let known: Option<str> = if num > 0 && !stencil && g.blend == .Plain { im.pictures.lookup(num) } else { .None }
     let name = known ?? ""
     if name.is_empty() {
         let .Some(bytes) = f.picture(dict, data, spaces, g.fill) else { im.note("A picture is left out: its packing is not read yet."); return }
+        if g.blend != .Plain { bytes = g.blend.picture(bytes) ?? bytes }
         let jpeg = is_jpeg(bytes)
         name = "pdf/picture-${im.pictures.len() + im.assets.len() + 1}.${if jpeg { "jpg" } else { "png" }}"
         im.assets.push(field(name, .Obj([field("data", .Str(std.enc.base64_str(bytes, .Standard)))])))
-        if num > 0 && !stencil { im.pictures.insert(num, name.clone()) }
+        if num > 0 && !stencil && g.blend == .Plain { im.pictures.insert(num, name.clone()) }
     }
     // The picture fills the square from 0 to 1 and stands on its feet.
     let m = g.m.mul(Matrix { a: 1.0, b: 0.0, c: 0.0, d: -1.0, e: 0.0, f: 1.0 })
@@ -267,11 +283,16 @@ priv fn Importer.image(mut im: Importer, f: PdfFile, g: Ink, dict: PVal, data: [
     for x in xs { left = std.f64.min(left, x); right = std.f64.max(right, x) }
     for y in ys { top = std.f64.min(top, y); bottom = std.f64.max(bottom, y) }
     let clip = g.clip_for(left, top, right, bottom)
-    if clip is .Some(.Failed) { return }
+    if clip is .Some(.Failed) || im.hidden > 0 { return }
     let upright = m.is_square() && m.a > 0.0 && m.d > 0.0
     let out: Vec<JField> = [field("type", js("image"))]
     if upright { for (key, v) in [("x", m.e), ("y", m.f), ("w", m.a), ("h", m.d)] { out.push(field(key, jn(v))) } }
-    else { for (key, v) in [("x", 0.0f64), ("y", 0.0), ("w", 1.0), ("h", 1.0)] { out.push(field(key, jn(v))) }; out.push(field("matrix", m.json())) }
+    else {
+        // Its true size stands in `w` and `h`, because the engine keeps as many dots of a picture as its size needs.
+        let (w, h) = (std.f64.max(std.f64.sqrt(m.a * m.a + m.b * m.b), 0.001), std.f64.max(std.f64.sqrt(m.c * m.c + m.d * m.d), 0.001))
+        for (key, v) in [("x", 0.0f64), ("y", 0.0), ("w", w), ("h", h)] { out.push(field(key, jn(v))) }
+        out.push(field("matrix", Matrix { a: m.a / w, b: m.b / w, c: m.c / h, d: m.d / h, e: m.e, f: m.f }.json()))
+    }
     out.push(field("src", js(name)))
     out.push(field("fit", js("fill")))
     if g.solid(true) < 0.999 { out.push(field("opacity", jn(g.solid(true)))) }
@@ -282,30 +303,62 @@ priv fn Importer.image(mut im: Importer, f: PdfFile, g: Ink, dict: PVal, data: [
 }
 
 priv fn Importer.face(mut im: Importer, f: PdfFile, fonts: PVal, name: str) -> Option<u64> {
-    let .Some(given) = fonts.raw(name) else { return .None }
+    if fonts.raw(name) is .Some(given) { im.face_of(f, given) } else { .None }
+}
+
+priv fn Importer.face_of(mut im: Importer, f: PdfFile, given: PVal) -> Option<u64> {
     let num = if given is .Ref(n) { n } else { 0 }
-    if num > 0 && im.known.lookup(num) is .Some(i) { return .Some(i) }
+    if num > 0 && im.known.lookup(num) is .Some(i) { im.missing(i); return .Some(i) }
     let face = read_face(f, f.follow(given), im.names)
     let base = face.name.clone()
     let k: u64 = 1
     while im.faces.any({ x => x.name == face.name }) { k += 1; face.name = "$base $k" }
-    if face.drawn { im.note("Text in a drawn font (Type 3) is left out.") }
     im.faces.push(face)
     if num > 0 { im.known.insert(num, im.faces.len() - 1) }
+    im.missing(im.faces.len() - 1)
     .Some(im.faces.len() - 1)
 }
 
+/// Says that a font is not in the file. The few that every reader brings need no word.
+priv fn Importer.missing(mut im: Importer, k: u64) {
+    if im.faces[k].outlines is .Some(_) { return }
+    let name = im.faces[k].name.clone()
+    if ["Helvetica", "Arial", "Times", "TimesNewRoman", "Courier"].any({ x => name.starts_with(x) }) { return }
+    im.note("The font \"$name\" is not in the PDF, so a similar one prints.")
+}
+
 /// Prints a string and moves the pen on.
-priv fn Importer.show(mut im: Importer, g: Ink, mut pen: Matrix, bytes: Vec<u8>) {
-    let .Some(k) = g.face else { return }
-    let step: u64 = if im.faces[k].wide { 2 } else { 1 }
+priv fn Importer.show(mut im: Importer, f: PdfFile, given: Ink, mut pen: Matrix, bytes: Vec<u8>, resources: PVal, depth: u64) {
+    let .Some(k) = given.face else { return }
+    let g = given.clone()
+    g.size = g.size * im.faces[k].scale
     let i: u64 = 0
-    while i + step <= bytes.len() {
-        let code = if step == 2 { bytes[i].to_u32() * 256 + bytes[i + 1].to_u32() } else { bytes[i].to_u32() }
+    while i < bytes.len() {
+        let (code, step) = im.faces[k].next(bytes, i)
         i += step
         let w = im.faces[k].width(code) * g.size
         let gap = g.letter + (if step == 1 && code == 32 { g.word } else { 0.0 })
-        if !im.faces[k].drawn && g.mode != 3 && g.mode != 7 { let cp = im.faces[k].keep(code); im.letter(g, pen, k, cp, w) }
+        if !im.words.is_empty() { let n = im.faces[k].learn(code, im.words); im.words = im.words[n..im.words.len()].clone() }
+        if g.mode != 3 && g.mode != 7 {
+            let drawing: Option<PVal> = if im.faces[k].drawings.lookup(code) is .Some(d) { .Some(d.clone()) } else { .None }
+            if drawing is .Some(d) {
+                im.note("Some letters are pictures, such as emoji. They print, but you cannot type over them.")
+                let inner = g.clone()
+                inner.m = g.m.mul(pen).mul(Matrix { a: g.stretch * g.size, b: 0.0, c: 0.0, d: g.size, e: 0.0, f: g.lift }).mul(im.faces[k].form)
+                let things = if im.faces[k].things is .Null { resources.clone() } else { im.faces[k].things.clone() }
+                if depth < 12 { im.run(f, f.stream_of(d), things, inner, depth + 1) }
+            } else {
+                let cp = im.faces[k].keep(code)
+                // The font has no such letter, so every reader leaves a gap.
+                if im.faces[k].lacks(code) && cp != 32 && !im.faces[k].down { if im.faces[k].ours { im.note("The font ZapfDingbats is not in the PDF, and some of its signs are left out.") }; pen = pen.mul(Matrix.translate((w + gap) * g.stretch, 0.0)); continue }
+                if cp >= 0xE000 && cp < 0xF900 && im.faces[k].outlines is .None { im.note("Some letters have no font and no name in the PDF, so they print as question marks.") }
+                if im.faces[k].down {
+                    let (mid, top, _) = im.faces[k].fall(code)
+                    im.letter(g, pen.mul(Matrix.translate(0.0 - mid * g.size, 0.0 - top * g.size)), k, cp, w)
+                } else { im.letter(g, pen, k, cp, w) }
+            }
+        }
+        if im.faces[k].down { let (_, _, on) = im.faces[k].fall(code); pen = pen.mul(Matrix.translate(0.0, on * g.size + gap)); continue }
         pen = pen.mul(Matrix.translate((w + gap) * g.stretch, 0.0))
     }
 }
@@ -319,9 +372,10 @@ priv fn Importer.letter(mut im: Importer, g: Ink, pen: Matrix, k: u64, cp: u32, 
     let flat = std.f64.abs(m.b) + std.f64.abs(m.c) < 0.0005 * (std.f64.abs(m.a) + std.f64.abs(m.d))
     let upright = flat && size > 0.0 && across > 0.0 && std.f64.abs(size - across) < size * 0.004
     let (x, base) = (m.e, m.f)
-    let color = if g.mode == 1 { g.stroke } else { g.fill }
-    let solid = g.solid(g.mode != 1)
-    if solid < 0.002 { return }
+    let color = g.blend.color(if g.mode == 1 { g.stroke } else { g.fill })
+    let solid = g.solid(g.mode != 1) * color.a.to_f64() / 255.0
+    color.a = 255
+    if solid < 0.002 || im.hidden > 0 { return }
     let turned: Option<Matrix> = .None
     let wide = w * m.a
     if !upright {
@@ -338,11 +392,12 @@ priv fn Importer.letter(mut im: Importer, g: Ink, pen: Matrix, k: u64, cp: u32, 
     if im.items.len() > 0 && im.items[im.items.len() - 1] is .Text(_) {
         let taken = im.items.pop() catch { _ => return }
         let .Text(last) = move taken else { return }
-        let same = last.face == k && std.f64.abs(last.size - size) < 0.01 && last.color == color && last.solid == solid
+        let same = last.face == k && std.f64.abs(last.size - size) < 0.01 && last.color == color && last.solid == solid && last.bold == (g.mode == 2)
         if turned is .Some(t) && last.turned is .Some(o) && std.f64.abs(t.a - o.a) + std.f64.abs(t.b - o.b) + std.f64.abs(t.c - o.c) + std.f64.abs(t.d - o.d) < 0.001 {
             // Where the letter stands in the page of the words before it.
             if o.inverse() is .Some(back) { let (px, py) = back.apply(t.e, t.f); x = px; base = py }
         } else if turned is .Some(_) || last.turned is .Some(_) { same = false }
+        if im.fresh { same = false; im.fresh = false }
         let gap = x - last.end
         if same && std.f64.abs(base - last.base) < size * 0.01 && gap > size * -0.25 && gap < size * 0.7 {
             let blank = cp == 32
@@ -355,7 +410,7 @@ priv fn Importer.letter(mut im: Importer, g: Ink, pen: Matrix, k: u64, cp: u32, 
         im.items.push(.Text(last))
     }
     if cp == 32 { return }
-    if im.items.len() > MOST_ITEMS { return }
+    im.weight += 100
     let text = ""
     push_letter(mut text, cp)
     let start = if turned is .Some(_) { 0.0 } else { x }
@@ -363,7 +418,7 @@ priv fn Importer.letter(mut im: Importer, g: Ink, pen: Matrix, k: u64, cp: u32, 
     let clip: Option<JVal> = if turned is .Some(_) { .None } else { g.clip_for(start, base - size, start + wide, base) }
     if clip is .Some(.Failed) { return }
     // Letters rarely stick out of their clip, and a clip would hold them back when the text changes.
-    im.items.push(.Text(Words { face: k, size, color, solid, text, x: start, end: start + wide, base, turned }))
+    im.items.push(.Text(Words { face: k, size, color, solid, bold: g.mode == 2, text, x: start, end: start + wide, base, turned }))
 }
 
 priv fn args_num(args: Vec<PVal>, i: u64) -> f64 { if i < args.len() && args[i] is .Num(n) { n } else { 0.0 } }
@@ -375,29 +430,37 @@ priv fn args_matrix(args: Vec<PVal>) -> Matrix {
 priv fn all_nums(args: Vec<PVal>) -> Vec<f64> { let out: Vec<f64> = []; for a in args { if a is .Num(n) { out.push(n) } }; out }
 
 /// Follows the commands of a page or of a drawing inside it.
-priv fn Importer.run(mut im: Importer, f: PdfFile, b: [u8], resources: PVal, start: Ink, depth: u64) {
+pub fn Importer.run(mut im: Importer, f: PdfFile, b: [u8], resources: PVal, start: Ink, depth: u64) {
     let g = start.clone()
     let kept: Vec<Ink> = []
     let args: Vec<PVal> = []
     let t = Trace.new()
     let (line, pen) = (Matrix.identity(), Matrix.identity())
     let cut: Option<bool> = .None
+    let plain = false
+    // For each open mark, whether it switched the drawing off.
+    let marks: Vec<bool> = []
+    let hidden = im.hidden
     let spaces = f.field(resources, "ColorSpace")
     let fonts = f.field(resources, "Font")
     let at: u64 = 0
-    while read_pval(b, mut at, 0) is .Some(v) {
+    while read_part(b, mut at, 0, false) is .Some(v) {
         let .Op(op) = v else { if args.len() < 4000 { args.push(v.clone()) }; continue }
         im.commands += 1
-        if im.commands > MOST_COMMANDS { im.note("The page has too many parts, so some are left out."); return }
+        if im.commands > MOST_COMMANDS || im.weight > MOST_WEIGHT { im.note("The page has too many parts, so some are left out."); return }
+        // What a command draws under a soft mask is one drawing.
+        let (before, assets) = (im.items.len(), im.assets.len())
+        let veil = g.veil
+        if veil is .Some(_) { im.fresh = true; g.veil = .None }
         match op {
-            "q" => { if kept.len() < 512 { kept.push(g.clone()) } },
-            "Q" => { if !kept.is_empty() { g = kept[kept.len() - 1].clone(); kept = kept.slice(0, kept.len() - 1) } },
+            "q" => { g.veil = veil; if kept.len() < 512 { kept.push(g.clone()) } },
+            "Q" => { g.veil = veil; if !kept.is_empty() { g = kept.pop() catch { _ => g } } },
             "cm" => g.m = g.m.mul(args_matrix(args)),
             "w" => g.width = args_num(args, 0),
             "J" => g.cap = std.num.clamp(args_num(args, 0), 0.0, 2.0).to_u64(),
             "j" => g.join = std.num.clamp(args_num(args, 0), 0.0, 2.0).to_u64(),
             "d" => { if !args.is_empty() && args[0] is .Arr(list) { g.dash = all_nums(list); g.dash_from = args_num(args, 1) } },
-            "gs" => { if !args.is_empty() && args[0] is .Name(name) { im.set_look(f, mut g, f.field(f.field(resources, "ExtGState"), name)) } },
+            "gs" => { g.veil = veil; if !args.is_empty() && args[0] is .Name(name) { im.set_look(f, mut g, f.field(f.field(resources, "ExtGState"), name)) } },
             "m" => t.go("M", g.m, [(args_num(args, 0), args_num(args, 1))]),
             "l" => t.go("L", g.m, [(args_num(args, 0), args_num(args, 1))]),
             "c" => t.go("C", g.m, [(args_num(args, 0), args_num(args, 1)), (args_num(args, 2), args_num(args, 3)), (args_num(args, 4), args_num(args, 5))]),
@@ -411,7 +474,11 @@ priv fn Importer.run(mut im: Importer, f: PdfFile, b: [u8], resources: PVal, sta
                 if (op == "s" || op == "b" || op == "b*") && !t.d.is_empty() { t.d.push("Z") }
                 let fills = op != "S" && op != "s" && op != "n"
                 let strokes = op != "f" && op != "F" && op != "f*" && op != "n"
-                im.shape(g, t, fills, strokes, op.ends_with("*"))
+                if strokes && !t.d.is_empty() && g.stroke_shade is .Some(.Str(_)) { im.note("A line with a pattern is left out."); strokes = false }
+                if fills && g.fill_shade is .Some(_) && g.fill_tile is .Some(tile) {
+                    im.tiles(f, g, t, tile.clone(), spaces, depth)
+                    im.shape(g, t, false, strokes, false)
+                } else { im.shape(g, t, fills, strokes, op.ends_with("*")) }
                 if cut is .Some(_) {
                     if t.d.is_empty() { g.room = (0.0, 0.0, -1.0, -1.0) } else {
                         g.room = overlap(g.room, (t.left, t.top, t.right, t.bottom))
@@ -421,28 +488,63 @@ priv fn Importer.run(mut im: Importer, f: PdfFile, b: [u8], resources: PVal, sta
                 cut = .None
                 t = Trace.new()
             },
+            // A letter that says it has no colours of its own.
+            "d1" => plain = true,
+            "g" | "rg" | "k" | "G" | "RG" | "K" | "cs" | "CS" | "sc" | "scn" | "SC" | "SCN" if plain => (),
             "g" | "rg" | "k" => { g.fill_tones = tones_of(all_nums(args).len()); g.fill = f.mix(g.fill_tones, all_nums(args), 0); g.fill_shade = .None },
             "G" | "RG" | "K" => { g.stroke_tones = tones_of(all_nums(args).len()); g.stroke = f.mix(g.stroke_tones, all_nums(args), 0); g.stroke_shade = .None },
             "cs" => { if !args.is_empty() { g.fill_tones = f.tones(args[0], spaces, 0); g.fill = f.mix(g.fill_tones, first_tones(g.fill_tones), 0); g.fill_shade = .None } },
             "CS" => { if !args.is_empty() { g.stroke_tones = f.tones(args[0], spaces, 0); g.stroke = f.mix(g.stroke_tones, first_tones(g.stroke_tones), 0); g.stroke_shade = .None } },
             "sc" | "scn" => {
-                if !args.is_empty() && args[args.len() - 1] is .Name(name) { g.fill_shade = im.pattern(f, f.field(f.field(resources, "Pattern"), name), spaces); if g.fill_shade is .None { g.fill_shade = .Some(.Str("none")) } }
+                if !args.is_empty() && args[args.len() - 1] is .Name(name) {
+                    let given = f.field(resources, "Pattern").raw(name) ?? PVal.Null
+                    let p = f.follow(given)
+                    let nums = all_nums(args)
+                    // A pattern without colours of its own takes the one that stands before its name.
+                    g.fill = if nums.is_empty() { Color.black() } else { f.mix(tones_of(nums.len()), nums, 0) }
+                    g.fill_tile = .None
+                    if !f.is_plain_pattern(p, im.page_m) { g.fill_tile = .Some(given.to_owned()); g.fill_shade = .Some(.Str("none")) }
+                    else { g.fill_shade = im.pattern(f, p, spaces); if g.fill_shade is .None { g.fill_shade = .Some(.Str("none")) } }
+                }
                 else { g.fill = f.mix(g.fill_tones, all_nums(args), 0); g.fill_shade = .None }
             },
             "SC" | "SCN" => {
-                if !args.is_empty() && args[args.len() - 1] is .Name(name) { g.stroke_shade = im.pattern(f, f.field(f.field(resources, "Pattern"), name), spaces) }
+                if !args.is_empty() && args[args.len() - 1] is .Name(name) {
+                    // Chrome names a pattern for lines too, and then draws none. So only a line that is drawn gets a note.
+                    let p = f.field(f.field(resources, "Pattern"), name)
+                    let own = !f.is_plain_pattern(p, im.page_m)
+                    g.stroke_shade = if own { .None } else { im.pattern(f, p, spaces) }
+                    if g.stroke_shade is .None { g.stroke_shade = .Some(.Str("none")) }
+                }
                 else { g.stroke = f.mix(g.stroke_tones, all_nums(args), 0); g.stroke_shade = .None }
             },
             "sh" => {
-                if !args.is_empty() && args[0] is .Name(name) && im.gradient(f, f.field(f.field(resources, "Shading"), name), g.m, spaces) is .Some(shade) {
+                if !args.is_empty() && args[0] is .Name(name) {
+                    let given = f.field(resources, "Shading").raw(name) ?? PVal.Null
                     let r = g.room
-                    if r.0 < r.2 && r.1 < r.3 {
-                        let out: Vec<JField> = [field("type", js("rect")), field("x", jn(r.0)), field("y", jn(r.1)), field("w", jn(r.2 - r.0)), field("h", jn(r.3 - r.1)), field("fill", shade.clone())]
-                        if g.solid(true) < 0.999 { out.push(field("opacity", jn(g.solid(true)))) }
-                        im.add(move out, g.clip_for(r.0, r.1, r.2, r.3))
+                    if r.0 < r.2 && r.1 < r.3 && g.solid(true) >= 0.002 {
+                        let inner = g.clone()
+                        inner.whole = g.solid(true)
+                        if !f.is_plain_shade(f.follow(given), g.m) { im.shade_picture(f, inner, given, g.m, spaces, false) }
+                        else if im.gradient(f, given, g.m, spaces) is .Some(shade) {
+                            let out: Vec<JField> = [field("type", js("rect")), field("x", jn(r.0)), field("y", jn(r.1)), field("w", jn(r.2 - r.0)), field("h", jn(r.3 - r.1)), field("fill", shade.clone())]
+                            if inner.whole < 0.999 { out.push(field("opacity", jn(inner.whole))) }
+                            im.add(move out, g.clip_for(r.0, r.1, r.2, r.3))
+                        }
                     }
                 }
             },
+            "BMC" => marks.push(false),
+            "BDC" => {
+                let off = args.len() > 1 && args[0] is .Name(tag) && tag == "OC" && args[1] is .Name(layer) && im.is_off(f, f.field(resources, "Properties").raw(layer) ?? PVal.Null, 0)
+                marks.push(off)
+                if off { im.hidden += 1 }
+                let about = if args.len() > 1 { if args[1] is .Name(name) { f.field(f.field(resources, "Properties"), name) } else { args[1].clone() } } else { PVal.Null }
+                if f.field(about, "ActualText") is .Str(s) {
+                    im.words = if s.len() > 1 && s[0] == 254 && s[1] == 255 { utf16_text(s.slice(2, s.len())) } else { let out = ""; for c in s { push_letter(mut out, c.to_u32()) }; out }
+                }
+            },
+            "EMC" => { im.words = ""; if marks.pop() catch { _ => false } { im.hidden -= 1 } },
             "BT" => { line = Matrix.identity(); pen = line },
             "Tf" => { if !args.is_empty() && args[0] is .Name(name) { g.face = im.face(f, fonts, name); g.size = args_num(args, 1) } },
             "Tc" => g.letter = args_num(args, 0),
@@ -450,52 +552,51 @@ priv fn Importer.run(mut im: Importer, f: PdfFile, b: [u8], resources: PVal, sta
             "Tz" => g.stretch = args_num(args, 0) / 100.0,
             "TL" => g.leading = args_num(args, 0),
             "Ts" => g.lift = args_num(args, 0),
-            "Tr" => { g.mode = std.num.clamp(args_num(args, 0), 0.0, 7.0).to_u64(); if g.mode == 3 { im.note("The page has hidden text, as scans do. It is left out.") } },
+            "Tr" => { g.mode = std.num.clamp(args_num(args, 0), 0.0, 7.0).to_u64(); if g.mode == 3 { im.note("The page has hidden text, as scans do. It is left out.") }; if g.mode == 1 || g.mode == 5 { im.note("Letters with only an outline print filled.") }; if g.mode > 3 { im.note("Letters that cut out a picture do not cut it.") } },
             "Td" => { line = line.mul(Matrix.translate(args_num(args, 0), args_num(args, 1))); pen = line },
             "TD" => { g.leading = 0.0 - args_num(args, 1); line = line.mul(Matrix.translate(args_num(args, 0), args_num(args, 1))); pen = line },
             "Tm" => { line = args_matrix(args); pen = line },
             "T*" => { line = line.mul(Matrix.translate(0.0, 0.0 - g.leading)); pen = line },
-            "Tj" => { if !args.is_empty() && args[0] is .Str(s) { im.show(g, mut pen, s) } },
-            "'" => { line = line.mul(Matrix.translate(0.0, 0.0 - g.leading)); pen = line; if !args.is_empty() && args[0] is .Str(s) { im.show(g, mut pen, s) } },
+            "Tj" => { if !args.is_empty() && args[0] is .Str(s) { im.show(f, g, mut pen, s, resources, depth) } },
+            "'" => { line = line.mul(Matrix.translate(0.0, 0.0 - g.leading)); pen = line; if !args.is_empty() && args[0] is .Str(s) { im.show(f, g, mut pen, s, resources, depth) } },
             "\"" => {
                 g.word = args_num(args, 0)
                 g.letter = args_num(args, 1)
                 line = line.mul(Matrix.translate(0.0, 0.0 - g.leading))
                 pen = line
-                if args.len() > 2 && args[2] is .Str(s) { im.show(g, mut pen, s) }
+                if args.len() > 2 && args[2] is .Str(s) { im.show(f, g, mut pen, s, resources, depth) }
             },
             "TJ" => {
                 if !args.is_empty() && args[0] is .Arr(list) {
                     for x in list {
-                        if x is .Str(s) { im.show(g, mut pen, s) }
-                        if x is .Num(k) { pen = pen.mul(Matrix.translate(0.0 - k / 1000.0 * g.size * g.stretch, 0.0)) }
+                        if x is .Str(s) { im.show(f, g, mut pen, s, resources, depth) }
+                        if x is .Num(k) && g.face is .Some(i) && im.faces[i].down { pen = pen.mul(Matrix.translate(0.0, 0.0 - k / 1000.0 * g.size)) }
+                        else if x is .Num(k) { pen = pen.mul(Matrix.translate(0.0 - k / 1000.0 * g.size * g.stretch, 0.0)) }
                     }
                 }
             },
             "Do" => {
                 if !args.is_empty() && args[0] is .Name(name) && f.field(resources, "XObject").raw(name) is .Some(.Ref(num)) && f.index.lookup(num) is .Some(o) {
                     let dict = f.objs[o].val.clone()
-                    if f.name(dict, "Subtype") == "Image" { im.image(f, g, dict, f.bytes[f.objs[o].from..f.objs[o].to], num, spaces) }
+                    if im.hidden > 0 || im.is_off(f, dict.raw("OC") ?? PVal.Null, 0) { () }
+                    else if f.name(dict, "Subtype") == "Image" { im.image(f, g, dict, f.bytes[f.objs[o].from..f.objs[o].to], num, spaces, depth) }
                     else if depth < 12 { im.form(f, g, dict, o, resources, depth) }
                 }
             },
             "BI" => {
-                let fields: Vec<PField> = []
-                while read_pval(b, mut at, 0) is .Some(key) {
-                    let .Name(k) = key else { break }
-                    fields.push(PField { key: long_key(k), val: read_pval(b, mut at, 0) ?? PVal.Null })
-                }
-                // One blank after ID, then the data up to a lonely EI.
-                let from = std.num.min(at + 1, b.len())
-                let end = find_bytes(b, "EI", from) ?? b.len()
-                while end < b.len() && !(end > from && is_blank(b[end - 1]) && (end + 2 >= b.len() || is_blank(b[end + 2]))) { end = find_bytes(b, "EI", end + 1) ?? b.len() }
-                at = std.num.min(end + 2, b.len())
-                im.image(f, g, .Dict(fields), b[from..end], 0, spaces)
+                let (dict, from, end) = inline_picture(b, mut at)
+                im.image(f, g, dict, b[from..end], 0, spaces, depth)
             },
             _ => (),
         }
+        if veil is .Some(which) {
+            // A command that ends the mask, such as `Q`, has set its own.
+            if op != "Q" && op != "gs" { g.veil = veil }
+            if im.items.len() > before && depth < 6 { im.cover_with(f, which, start, before, assets, g.room) }
+        }
         args.clear()
     }
+    im.hidden = hidden
 }
 
 priv fn first_tones(t: Tones) -> Vec<f64> {
@@ -507,28 +608,96 @@ priv fn long_key(k: str) -> str {
     match k { "W" => "Width", "H" => "Height", "BPC" => "BitsPerComponent", "CS" => "ColorSpace", "F" => "Filter", "DP" => "DecodeParms", "IM" => "ImageMask", "D" => "Decode", _ => k.clone() }
 }
 
-priv fn Importer.pattern(mut im: Importer, f: PdfFile, p: PVal, spaces: PVal) -> Option<JVal> {
-    if f.count(p, "PatternType", 0.0) != 2 { im.note("A colour mesh or pattern is left out."); return .None }
+/// Reads a picture that stands inside the commands: what it says about itself, and where its data begins and ends.
+pub fn inline_picture(b: [u8], mut at: u64) -> (PVal, u64, u64) {
+    let fields: Vec<PField> = []
+    while read_pval(b, mut at, 0) is .Some(key) {
+        let .Name(k) = key else { break }
+        fields.push(PField { key: long_key(k), val: read_pval(b, mut at, 0) ?? PVal.Null })
+    }
+    // One blank after ID, then the data up to a lonely EI.
+    let from = std.num.min(at + 1, b.len())
+    let end = find_bytes(b, "EI", from) ?? b.len()
+    while end < b.len() && !(end > from && is_blank(b[end - 1]) && (end + 2 >= b.len() || is_blank(b[end + 2]))) { end = find_bytes(b, "EI", end + 1) ?? b.len() }
+    at = std.num.min(end + 2, b.len())
+    (.Dict(fields), from, end)
+}
+
+/// More copies of a pattern than this are not drawn.
+priv const MOST_TILES: f64 = 3000.0
+
+/// Fills a path with a pattern: its drawing side by side, or the colours of a function as a picture.
+priv fn Importer.tiles(mut im: Importer, f: PdfFile, g: Ink, t: Trace, given: PVal, spaces: PVal, depth: u64) {
+    if t.d.is_empty() || depth >= 12 { return }
+    let p = f.follow(given)
     let own = f.nums(p, "Matrix")
     let m = if own.len() == 6 { im.page_m.mul(Matrix { a: own[0], b: own[1], c: own[2], d: own[3], e: own[4], f: own[5] }) } else { im.page_m }
-    im.gradient(f, f.field(p, "Shading"), m, spaces)
+    let inner = g.clone()
+    inner.fill_shade = .None
+    inner.whole = g.solid(true)
+    inner.fill_solid = 1.0
+    inner.stroke_solid = 1.0
+    inner.room = overlap(g.room, (t.left, t.top, t.right, t.bottom))
+    if !(t.only_boxes && t.boxes.len() == 1) { inner.shape = t.d.clone() }
+    let r = inner.room
+    if r.0 >= r.2 || r.1 >= r.3 || inner.whole < 0.002 { return }
+    let .Some(back) = m.inverse() else { return }
+    if f.count(p, "PatternType", 0.0) == 2 { im.shade_picture(f, inner, p.raw("Shading") ?? PVal.Null, m, spaces, true); return }
+
+    // The corners of the shape in the numbers of the pattern say which copies are seen.
+    let (x0, y0, x1, y1): (f64, f64, f64, f64) = (1000000000.0, 1000000000.0, -1000000000.0, -1000000000.0)
+    for (x, y) in [back.apply(r.0, r.1), back.apply(r.2, r.1), back.apply(r.0, r.3), back.apply(r.2, r.3)] {
+        x0 = std.f64.min(x0, x)
+        y0 = std.f64.min(y0, y)
+        x1 = std.f64.max(x1, x)
+        y1 = std.f64.max(y1, y)
+    }
+    let b = f.nums(p, "BBox")
+    let (sx, sy) = (std.f64.abs(f.num(p, "XStep") ?? 0.0), std.f64.abs(f.num(p, "YStep") ?? 0.0))
+    if b.len() != 4 || sx <= 0.0 || sy <= 0.0 { im.note("A colour mesh or pattern is left out."); return }
+    // A hair of the next copy is not worth drawing it.
+    let (from_x, to_x) = (std.f64.floor((x0 - b[2]) / sx + 0.001) + 1.0, std.f64.ceil((x1 - b[0]) / sx - 0.001))
+    let (from_y, to_y) = (std.f64.floor((y0 - b[3]) / sy + 0.001) + 1.0, std.f64.ceil((y1 - b[1]) / sy - 0.001))
+    let (nx, ny) = (to_x - from_x, to_y - from_y)
+    if nx <= 0.0 || ny <= 0.0 { return }
+    if nx * ny > MOST_TILES { im.note("A pattern with too many small parts is left out."); return }
+    let data = f.stream_of(given)
+    let things = f.field(p, "Resources")
+    let room = inner.room
+    for j in 0..ny.to_u64() {
+        for i in 0..nx.to_u64() {
+            inner.m = m.mul(Matrix.translate((from_x + i.to_f64()) * sx, (from_y + j.to_f64()) * sy))
+            let edge = Trace.new()
+            edge.box(inner.m, b[0], b[1], b[2] - b[0], b[3] - b[1])
+            inner.room = overlap(room, (edge.left, edge.top, edge.right, edge.bottom))
+            im.run(f, data, things, inner, depth + 1)
+        }
+    }
 }
 
 priv fn Importer.set_look(mut im: Importer, f: PdfFile, mut g: Ink, look: PVal) {
     if f.num(look, "ca") is .Some(n) { g.fill_solid = n }
     if f.num(look, "CA") is .Some(n) { g.stroke_solid = n }
     if f.num(look, "LW") is .Some(n) { g.width = n }
-    if f.field(look, "SMask") is .Dict(_) { im.note("A soft mask is left out, so a part can look more solid.") }
+    if f.num(look, "LC") is .Some(n) { g.cap = std.num.clamp(n, 0.0, 2.0).to_u64() }
+    if f.num(look, "LJ") is .Some(n) { g.join = std.num.clamp(n, 0.0, 2.0).to_u64() }
+    if f.field(look, "D") is .Arr(d) && d.len() > 1 && f.follow(d[0]) is .Arr(list) { g.dash = all_nums(list); g.dash_from = args_num(d, 1) }
+    if f.field(look, "Font") is .Arr(d) && d.len() > 1 { g.face = im.face_of(f, d[0]); g.size = args_num(d, 1) }
+    if f.field(look, "SMask") is .Dict(mask) { g.veil = im.veil(f, .Dict(mask.clone()), g.m) } else if look.raw("SMask") is .Some(_) { g.veil = .None }
     let mode = f.name(look, "BM")
-    if !mode.is_empty() && mode != "Normal" && mode != "Compatible" { im.note("A blend of colours prints as plain colours.") }
+    if mode.is_empty() { return }
+    g.blend = blend_of(mode)
+    if g.blend != .Plain { return }
+    g.blend = g.whole_blend
+    if mode != "Normal" && mode != "Compatible" { im.note("A blend of colours prints as plain colours.") }
 }
 
 /// Draws a drawing that stands on its own in the file.
-priv fn Importer.form(mut im: Importer, f: PdfFile, g: Ink, dict: PVal, o: u64, resources: PVal, depth: u64) {
+pub fn Importer.form(mut im: Importer, f: PdfFile, g: Ink, dict: PVal, o: u64, resources: PVal, depth: u64) {
     let inner = g.clone()
     let own = f.nums(dict, "Matrix")
     if own.len() == 6 { inner.m = inner.m.mul(Matrix { a: own[0], b: own[1], c: own[2], d: own[3], e: own[4], f: own[5] }) }
-    if f.field(dict, "Group") is .Dict(_) { inner.whole = g.solid(true); inner.fill_solid = 1.0; inner.stroke_solid = 1.0 }
+    if f.field(dict, "Group") is .Dict(_) { inner.whole = g.solid(true); inner.fill_solid = 1.0; inner.stroke_solid = 1.0; inner.whole_blend = g.blend }
     let b = f.nums(dict, "BBox")
     if b.len() == 4 {
         let t = Trace.new()
@@ -544,6 +713,7 @@ priv fn Importer.marks(mut im: Importer, f: PdfFile, page: PVal, g: Ink) {
     let .Arr(list) = f.field(page, "Annots") else { return }
     for x in list {
         let mark = f.follow(x)
+        if im.is_off(f, mark.raw("OC") ?? PVal.Null, 0) { continue }
         // Hidden, or not for the screen.
         if (f.count(mark, "F", 0.0) & 34) > 0 || f.name(mark, "Subtype") == "Popup" { continue }
         let look = f.field(mark, "AP").raw("N") ?? PVal.Null
@@ -552,8 +722,15 @@ priv fn Importer.marks(mut im: Importer, f: PdfFile, page: PVal, g: Ink) {
             let state = f.name(mark, "AS")
             now = if f.follow(now).raw(state) is .Some(s) { s.to_owned() } else { PVal.Null }
         }
-        let .Ref(num) = now else { continue }
-        let .Some(o) = f.index.lookup(num) else { continue }
+        let kind = f.name(mark, "Subtype")
+        let before = im.items.len()
+        if kind == "Link" { im.bare_mark(f, mark, g) }
+        let place: Option<u64> = if now is .Ref(num) { f.index.lookup(num) } else { .None }
+        let .Some(o) = place else {
+            if mark.raw("AP") is .None && kind == "Widget" { im.bare_field(f, mark, g) } else if mark.raw("AP") is .None && kind != "Link" { im.bare_mark(f, mark, g) }
+            if kind == "Highlight" { im.put_under(before) }
+            continue
+        }
         if f.objs[o].to == 0 { continue }
         let dict = f.objs[o].val.clone()
         let (rect, b, own) = (f.nums(mark, "Rect"), f.nums(dict, "BBox"), f.nums(dict, "Matrix"))
@@ -566,8 +743,209 @@ priv fn Importer.marks(mut im: Importer, f: PdfFile, page: PVal, g: Ink) {
         let (rx, ry) = (std.f64.min(rect[0], rect[2]), std.f64.min(rect[1], rect[3]))
         let (sx, sy) = (std.f64.abs(rect[2] - rect[0]) / w, std.f64.abs(rect[3] - rect[1]) / h)
         let inner = g.clone()
+        let turn = f.sheet(page).turn
+        if (f.count(mark, "F", 0.0) & 16) > 0 && turn > 0 {
+            // It stands upright on a turned page, and holds on to its top left corner.
+            let high = ry + std.f64.abs(rect[3] - rect[1])
+            let (cos, sin): (f64, f64) = if turn == 1 { (0.0, 1.0) } else if turn == 2 { (-1.0, 0.0) } else { (0.0, -1.0) }
+            inner.m = inner.m.mul(Matrix.translate(rx, high)).mul(Matrix { a: cos, b: sin, c: 0.0 - sin, d: cos, e: 0.0, f: 0.0 }).mul(Matrix.translate(0.0 - rx, 0.0 - high))
+        }
         inner.m = inner.m.mul(Matrix { a: sx, b: 0.0, c: 0.0, d: sy, e: rx - t.left * sx, f: ry - t.top * sy })
         im.form(f, inner, dict, o, .Null, 1)
+        if kind == "Highlight" { im.put_under(before) }
+    }
+}
+
+/// A marker lets the words show through, so its colour goes under them.
+priv fn Importer.put_under(mut im: Importer, from: u64) {
+    let first: u64 = 0
+    while first < from && !(im.items[first] is .Text(_)) { first += 1 }
+    if first == from { return }
+    let (under, marks, over): (Vec<Drawn>, Vec<Drawn>, Vec<Drawn>) = ([], [], [])
+    let at: u64 = 0
+    for x in std.mem.take(mut im.items) {
+        if at < first { under.push(x.clone()) } else if at < from { over.push(x.clone()) } else { marks.push(x.clone()) }
+        at += 1
+    }
+    for x in marks { under.push(x.clone()) }
+    for x in over { under.push(x.clone()) }
+    im.items = under
+}
+
+/// A field, from the groups above it when it does not say so itself.
+priv fn PdfFile.handed(f: PdfFile, mark: PVal, key: str) -> PVal {
+    let now = mark.clone()
+    for _ in 0..16 {
+        let own = f.field(now, key)
+        if !(own is .Null) { return own }
+        now = f.field(now, "Parent")
+    }
+    .Null
+}
+
+/// A field of a form that brings no picture of itself: its box, and what somebody filled in.
+priv fn Importer.bare_field(mut im: Importer, f: PdfFile, mark: PVal, start: Ink) {
+    let r = f.nums(mark, "Rect")
+    if r.len() != 4 { return }
+    let (x, y, w, h) = (std.f64.min(r[0], r[2]), std.f64.min(r[1], r[3]), std.f64.abs(r[2] - r[0]), std.f64.abs(r[3] - r[1]))
+    let g = start.clone()
+    let look = f.field(mark, "MK")
+    let (ground, edge) = (f.nums(look, "BG"), f.nums(look, "BC"))
+    g.width = f.num(f.field(mark, "BS"), "W") ?? 1.0
+    let t = Trace.new()
+    if !ground.is_empty() { g.fill = f.mix(tones_of(ground.len()), ground, 0) }
+    if !edge.is_empty() { g.stroke = f.mix(tones_of(edge.len()), edge, 0) }
+    t.box(g.m, x + g.width / 2.0, y + g.width / 2.0, w - g.width, h - g.width)
+    im.shape(g, t, !ground.is_empty(), !edge.is_empty() && g.width > 0.0, false)
+    g = start.clone()
+    let kind = if f.handed(mark, "FT") is .Name(n) { n } else { "" }
+    let flags = if f.handed(mark, "Ff") is .Num(n) { std.num.clamp(n, 0.0, 4000000000.0).to_u64() } else { 0 }
+    if kind == "Btn" {
+        let state = f.name(mark, "AS")
+        if state.is_empty() || state == "Off" || (flags & 65536) > 0 { return }
+        let tick = Trace.new()
+        g.width = std.f64.min(w, h) * 0.12
+        tick.go("M", g.m, [(x + w * 0.22, y + h * 0.5)])
+        tick.go("L", g.m, [(x + w * 0.42, y + h * 0.25), (x + w * 0.78, y + h * 0.75)])
+        im.shape(g, tick, false, true, false)
+        return
+    }
+    let .Str(value) = f.handed(mark, "V") else { return }
+    // A list keeps a short name for each choice, and the words that people see.
+    if f.handed(mark, "Opt") is .Arr(choices) { for one in choices { if f.follow(one) is .Arr(two) && two.len() > 1 && f.follow(two[0]) is .Str(a) && a == value && f.follow(two[1]) is .Str(b) { value = b; break } } }
+    let form = f.field(f.root, "AcroForm")
+    let .Str(plan) = (if f.handed(mark, "DA") is .Str(own) { PVal.Str(own) } else { f.field(form, "DA") }) else { return }
+    let fonts = f.field(f.field(form, "DR"), "Font")
+    // The plan names a font and a colour, as the commands of a page do.
+    let args: Vec<PVal> = []
+    let at: u64 = 0
+    while read_pval(plan, mut at, 0) is .Some(v) {
+        let .Op(op) = v else { args.push(v.clone()); continue }
+        if op == "Tf" && args.len() > 1 && args[args.len() - 2] is .Name(name) { g.face = im.face(f, fonts, name); g.size = args_num(args, args.len() - 1) }
+        if op == "g" || op == "rg" || op == "k" { g.fill = f.mix(tones_of(args.len()), all_nums(args), 0) }
+        args.clear()
+    }
+    let .Some(k) = g.face else { return }
+    let lines = (flags & 4096) > 0
+    if g.size <= 0.0 { g.size = if lines { 12.0 } else { std.num.clamp(h * 0.7, 4.0, 12.0) } }
+    let text: Vec<u8> = []
+    if value.len() > 1 && value[0] == 254 && value[1] == 255 { for i in 1..value.len() / 2 { if value[i * 2] == 0 { text.push(value[i * 2 + 1]) } } } else { text = value }
+    let side = if f.handed(mark, "Q") is .Num(n) { n / 2.0 } else { 0.0 }
+    let cells = if f.handed(mark, "MaxLen") is .Num(n) && (flags & 16777216) > 0 { n } else { 0.0 }
+    let base = if lines { y + h - 2.0 - g.size } else { y + (h - g.size) / 2.0 + g.size * 0.22 }
+    let rows: Vec<Vec<u8>> = [[]]
+    for c in text { if c == '\r' || c == '\n' { rows.push([]) } else { rows[rows.len() - 1].push(c) } }
+    for row in rows {
+        let long = 0.0
+        for c in row { long += im.faces[k].width(c.to_u32()) * g.size }
+        let pen = Matrix.translate(x + 2.0 + std.f64.max(w - 4.0 - long, 0.0) * side, base)
+        if cells > 0.0 {
+            for i in 0..row.len() {
+                let own = im.faces[k].width(row[i].to_u32()) * g.size
+                pen = Matrix.translate(x + w / cells * (i.to_f64() + 0.5) - own / 2.0, base)
+                im.show(f, g, mut pen, [row[i]], .Null, 1)
+            }
+        } else { im.show(f, g, mut pen, row, .Null, 1) }
+        base -= g.size * 1.15
+    }
+}
+
+/// A link, a comment or a drawing on the page that brings no picture of itself.
+priv fn Importer.bare_mark(mut im: Importer, f: PdfFile, mark: PVal, start: Ink) {
+    let kind = f.name(mark, "Subtype")
+    let g = start.clone()
+    let c = f.nums(mark, "C")
+    let has_color = !c.is_empty()
+    g.stroke = if has_color { f.mix(tones_of(c.len()), c, 0) } else { Color.black() }
+    let (border, style, r) = (f.nums(mark, "Border"), f.field(mark, "BS"), f.nums(mark, "Rect"))
+    g.width = f.num(style, "W") ?? (if border.len() > 2 { border[2] } else { 1.0 })
+    if f.name(style, "S") == "D" { g.dash = f.nums(style, "D"); if g.dash.is_empty() { g.dash = [3.0] } }
+    else if f.field(mark, "Border") is .Arr(list) && list.len() > 3 && f.follow(list[3]) is .Arr(d) { g.dash = all_nums(d) }
+    g.fill_solid = f.num(mark, "CA") ?? 1.0
+    g.stroke_solid = g.fill_solid
+    if r.len() != 4 { return }
+    let half = g.width / 2.0
+    let (x, y, w, h) = (std.f64.min(r[0], r[2]) + half, std.f64.min(r[1], r[3]) + half, std.f64.abs(r[2] - r[0]) - g.width, std.f64.abs(r[3] - r[1]) - g.width)
+    let inside = f.nums(mark, "IC")
+    if !inside.is_empty() { g.fill = f.mix(tones_of(inside.len()), inside, 0) }
+    let t = Trace.new()
+    match kind {
+        "Link" => {
+            if (border.is_empty() && style is .Null) || g.width <= 0.0 || w <= 0.0 || h <= 0.0 { return }
+            if f.name(style, "S") == "U" { t.go("M", g.m, [(x, y)]); t.go("L", g.m, [(x + w, y)]) } else { t.box(g.m, x, y, w, h) }
+            im.shape(g, t, false, true, false)
+        },
+        "Square" => { t.box(g.m, x, y, w, h); im.shape(g, t, !inside.is_empty(), g.width > 0.0, false) },
+        "Circle" => {
+            let (cx, cy, rx, ry) = (x + w / 2.0, y + h / 2.0, w / 2.0, h / 2.0)
+            let (kx, ky) = (rx * 0.5523, ry * 0.5523)
+            t.go("M", g.m, [(cx + rx, cy)])
+            t.go("C", g.m, [(cx + rx, cy + ky), (cx + kx, cy + ry), (cx, cy + ry)])
+            t.go("C", g.m, [(cx - kx, cy + ry), (cx - rx, cy + ky), (cx - rx, cy)])
+            t.go("C", g.m, [(cx - rx, cy - ky), (cx - kx, cy - ry), (cx, cy - ry)])
+            t.go("C", g.m, [(cx + kx, cy - ry), (cx + rx, cy - ky), (cx + rx, cy)])
+            t.d.push("Z")
+            im.shape(g, t, !inside.is_empty(), g.width > 0.0, false)
+        },
+        "Line" | "PolyLine" | "Polygon" | "Ink" => {
+            let lines: Vec<Vec<f64>> = [f.nums(mark, if kind == "Line" { "L" } else { "Vertices" })]
+            if f.field(mark, "InkList") is .Arr(list) { lines = list.map({ one => if f.follow(one) is .Arr(p) { all_nums(p) } else { [] } }) }
+            for p in lines { for i in 0..p.len() / 2 { t.go(if i == 0 { "M" } else { "L" }, g.m, [(p[i * 2], p[i * 2 + 1])]) } }
+            if kind == "Polygon" && !t.d.is_empty() { t.d.push("Z") }
+            im.shape(g, t, kind == "Polygon" && !inside.is_empty(), g.width > 0.0, false)
+        },
+        "Highlight" | "Underline" | "StrikeOut" | "Squiggly" => {
+            let q = f.nums(mark, "QuadPoints")
+            for i in 0..q.len() / 8 {
+                let p = q.slice(i * 8, i * 8 + 8)
+                // The corners come as top left, top right, bottom left, bottom right.
+                if kind == "Highlight" { t.go("M", g.m, [(p[0], p[1])]); t.go("L", g.m, [(p[2], p[3]), (p[6], p[7]), (p[4], p[5])]); t.d.push("Z"); continue }
+                let up = if kind == "StrikeOut" { 0.45 } else { 0.08 }
+                t.go("M", g.m, [(p[4] + (p[0] - p[4]) * up, p[5] + (p[1] - p[5]) * up)])
+                t.go("L", g.m, [(p[6] + (p[2] - p[6]) * up, p[7] + (p[3] - p[7]) * up)])
+            }
+            g.fill = g.stroke
+            // Without words to go under, it must not hide what is there.
+            if kind == "Highlight" && !im.items.any({ x => x is .Text(_) }) { g.fill_solid = g.fill_solid * 0.4 }
+            im.shape(g, t, kind == "Highlight", kind != "Highlight", false)
+        },
+        "FreeText" | "Stamp" | "Text" | "FileAttachment" | "Caret" => im.note("A comment that brings no picture of itself is left out."),
+        _ => (),
+    }
+}
+
+/// The layers that do not show when the file is opened.
+priv fn PdfFile.layers_off(f: PdfFile) -> Set<u64> {
+    let out: Set<u64> = Set.new()
+    let about = f.field(f.root, "OCProperties")
+    let plan = f.field(about, "D")
+    if f.name(plan, "BaseState") == "OFF" && f.field(about, "OCGs") is .Arr(all) { for x in all { if x is .Ref(n) { let _ = out.insert(n) } } }
+    if f.field(plan, "OFF") is .Arr(list) { for x in list { if x is .Ref(n) { let _ = out.insert(n) } } }
+    if f.field(plan, "ON") is .Arr(list) { for x in list { if x is .Ref(n) { let _ = out.remove(n) } } }
+    out
+}
+
+/// Is what belongs to this layer, or to this group of layers, switched off?
+priv fn Importer.is_off(im: Importer, f: PdfFile, given: PVal, depth: u64) -> bool {
+    if given is .Null || im.off.is_empty() || depth > 8 { return false }
+    if given is .Ref(n) && im.off.contains(n) { return true }
+    let v = f.follow(given)
+    if v is .Arr(rule) {
+        if rule.len() < 2 || !(rule[0] is .Name(_)) { return false }
+        let .Name(how) = rule[0] else { return false }
+        let rest = rule.slice(1, rule.len())
+        return match how { "Not" => !im.is_off(f, rest[0], depth + 1), "And" => rest.any({ x => im.is_off(f, x, depth + 1) }), "Or" => rest.all({ x => im.is_off(f, x, depth + 1) }), _ => false }
+    }
+    if f.name(v, "Type") != "OCMD" { return false }
+    if v.raw("VE") is .Some(rule) { return im.is_off(f, rule, depth + 1) }
+    let .Some(one) = v.raw("OCGs") else { return false }
+    let all: Vec<PVal> = if one is .Arr(list) { list.clone() } else { [one.to_owned()] }
+    if all.is_empty() { return false }
+    match f.name(v, "P") {
+        "AllOn" => all.any({ x => im.is_off(f, x, depth + 1) }),
+        "AnyOff" => !all.any({ x => im.is_off(f, x, depth + 1) }),
+        "AllOff" => !all.all({ x => im.is_off(f, x, depth + 1) }),
+        _ => all.all({ x => im.is_off(f, x, depth + 1) }),
     }
 }
 
@@ -583,12 +961,21 @@ priv fn Importer.text_element(im: Importer, w: Words, id: u64, fonts: Vec<Face>,
     for _ in text.chars() { count += 1 }
     let bare = text_width(text, font, w.size, fonts)
     let extra = if end > 0.0 && count > 1 { (end - w.x - bare) / (count - 1).to_f64() } else { 0.0 }
-    let out: Vec<JField> = [field("type", js("text")), field("id", .Str("t$id")), field("x", jn(w.x)), field("y", jn(w.base - font_rise(font, w.size, fonts))), field("text", .Str(text.clone())), field("font", js(if places[w.face] > 0 { face.name } else { face.like })), field("font_size", jn(w.size))]
+    // A font that is not in the file can be much narrower than the one that prints for it.
+    let place = w.turned
+    let from = w.x
+    if places[w.face] == 0 && place is .None && std.f64.abs(extra) > w.size * 0.03 && bare > 0.0 && face.like != "Courier" && (end - w.x) / bare > 0.5 && (end - w.x) / bare < 0.93 {
+        place = .Some(Matrix { a: (end - w.x) / bare, b: 0.0, c: 0.0, d: 1.0, e: w.x, f: 0.0 })
+        from = 0.0
+        extra = 0.0
+    }
+    let out: Vec<JField> = [field("type", js("text")), field("id", .Str("t$id")), field("x", jn(from)), field("y", jn(w.base - font_rise(font, w.size, fonts))), field("text", .Str(text.clone())), field("font", js(if places[w.face] > 0 { fonts[places[w.face] - 1].name } else { face.like })), field("font_size", jn(w.size))]
     if w.color != Color.black() { out.push(field("color", hex_color(w.color))) }
     if std.f64.abs(extra) * count.to_f64() > 0.15 && std.f64.abs(extra) < w.size { out.push(field("letter_spacing", jn(extra))) }
+    if w.bold || (places[w.face] == 0 && face.bold) { out.push(field("bold", .Bool(true))) }
     if places[w.face] == 0 && face.italic { out.push(field("italic", .Bool(true))) }
     if w.solid < 0.999 { out.push(field("opacity", jn(w.solid))) }
-    if w.turned is .Some(m) { out.push(field("matrix", m.json())) }
+    if place is .Some(m) { out.push(field("matrix", m.json())) }
     .Obj(out)
 }
 
@@ -638,7 +1025,7 @@ pub const MOST_PAGES: u64 = 60
 /// A font of a PDF often holds only the letters that it prints. `like` is the built-in font for all others.
 pub fn import_pdf(bytes: [u8]) -> Vec<u8> {
     let f = open_pdf(bytes) catch { t => return trouble_json(t) }
-    let im = Importer { faces: [], known: Map.new(), names: Names.new(), items: [], assets: [], pictures: Map.new(), notes: [], page: 0, page_m: Matrix.identity(), commands: 0 }
+    let im = Importer { faces: [], known: Map.new(), names: Names.new(), items: [], assets: [], pictures: Map.new(), shades: Map.new(), notes: [], page: 0, page_m: Matrix.identity(), commands: 0, veils: [], fresh: false, weight: 0, off: f.layers_off(), hidden: 0, words: "" }
     let pages: Vec<(Vec<Drawn>, f64, f64)> = []
     for i in 0..std.num.min(f.pages.len(), MOST_PAGES) {
         let page = f.pages[i].clone()
@@ -647,22 +1034,53 @@ pub fn import_pdf(bytes: [u8]) -> Vec<u8> {
         im.page = i
         im.commands = 0
         im.page_m = sheet.to_top_left()
+        // The size can be counted in other units than points.
+        let unit = std.num.clamp(f.num(page, "UserUnit") ?? 1.0, 0.01, 1000.0)
+        if unit != 1.0 { im.page_m = Matrix.scale(unit, unit).mul(im.page_m); w = w * unit; h = h * unit }
+        // A page of ours has a smallest and a largest side.
+        let grow = if std.f64.min(w, h) < 36.0 { std.f64.min(36.0 / std.f64.min(w, h), 5000.0 / std.f64.max(w, h)) } else if std.f64.max(w, h) > 5000.0 { 5000.0 / std.f64.max(w, h) } else { 1.0 }
+        if grow != 1.0 {
+            im.note(if grow > 1.0 { "The page is smaller than a page can be here, so it is made larger." } else { "The page is larger than a page can be here, so it is made smaller." })
+            im.page_m = Matrix { a: grow, b: 0.0, c: 0.0, d: grow, e: 0.0, f: 0.0 }.mul(im.page_m)
+            w = std.f64.max(w * grow, 36.0)
+            h = std.f64.max(h * grow, 36.0)
+        }
         im.items = []
-        let g = Ink { m: im.page_m, fill: Color.black(), stroke: Color.black(), fill_tones: .Gray, stroke_tones: .Gray, fill_shade: .None, stroke_shade: .None, fill_solid: 1.0, stroke_solid: 1.0, whole: 1.0, width: 1.0, cap: 0, join: 0, dash: [], dash_from: 0.0, face: .None, size: 1.0, letter: 0.0, word: 0.0, stretch: 1.0, leading: 0.0, lift: 0.0, mode: 0, room: (0.0, 0.0, w, h), shape: "" }
+        let g = Ink { m: im.page_m, fill: Color.black(), stroke: Color.black(), fill_tones: .Gray, stroke_tones: .Gray, fill_shade: .None, stroke_shade: .None, fill_tile: .None, fill_solid: 1.0, stroke_solid: 1.0, whole: 1.0, width: 1.0, cap: 0, join: 0, dash: [], dash_from: 0.0, face: .None, size: 1.0, letter: 0.0, word: 0.0, stretch: 1.0, leading: 0.0, lift: 0.0, mode: 0, room: (0.0, 0.0, w, h), shape: "", veil: .None, blend: .Plain, whole_blend: .Plain }
         im.run(f, f.content(page), f.field(page, "Resources"), g, 0)
         im.marks(f, page, g)
         if im.items.is_empty() { im.note("The page looks empty to the engine.") }
         else if !im.items.any({ x => x is .Text(_) }) { im.note("The page is a picture without text, like a scan.") }
         pages.push((std.mem.replace(mut im.items, []), w, h))
     }
+    if f.was_locked { im.note("The owner of this PDF has set limits on it, for example against changes. Make sure that you may change it.") }
     if f.pages.len() > MOST_PAGES { im.note("Only the first $MOST_PAGES pages are read.") }
 
     let fonts: Vec<Face> = []
     let places: Vec<u64> = []
     let files: Vec<JVal> = []
     let likes: Vec<JVal> = []
+    let home: Vec<u64> = []
+    for k in 0..im.faces.len() { im.faces[k].finish(); home.push(k) }
+    // A font that took letters in can have three in common with one that did not fit before.
+    let again = true
+    while again {
+        again = false
+        for k in 1..im.faces.len() {
+            if home[k] != k { continue }
+            let family = family_of(im.faces[k].name)
+            let kin = false
+            for to in 0..k { if home[to] == to && family_of(im.faces[to].name) == family { kin = true; break } }
+            if !kin { continue }
+            let one = im.faces[k].clone()
+            for to in 0..k { if home[to] == to && im.faces[to].take_in(one) { home[k] = to; again = true; break } }
+        }
+    }
     for k in 0..im.faces.len() {
-        im.faces[k].finish()
+        let at = k
+        while home[at] != at { at = home[at] }
+        if at != k { places.push(places[at]); continue }
+        im.faces[k].write()
         let place: u64 = 0
         if !im.faces[k].file.is_empty() {
             let read: Option<TtfFont> = try { .Some(parse_ttf(im.faces[k].file.clone())?) } catch { _ => .None }
@@ -687,7 +1105,7 @@ pub fn import_pdf(bytes: [u8]) -> Vec<u8> {
     let doc: Vec<JField> = [field("version", .Num(1.0)), field("kind", js("document"))]
     if !files.is_empty() { doc.push(field("font_files", .Arr(files))) }
     doc.push(field("pages", .Arr(out)))
-    if !im.assets.is_empty() { doc.push(field("assets", .Obj(im.assets.clone()))) }
+    if !im.assets.is_empty() { doc.push(field("assets", .Obj(std.mem.take(mut im.assets)))) }
     let notes = im.notes.map({ n => JVal.Obj([field("message", js(n.0)), field("pages", .Arr(n.1.map({ p => JVal.Num(p.to_f64()) })))]) })
     dump_json(.Obj([field("ok", .Bool(true)), field("document", .Obj(doc)), field("fonts", .Arr(likes)), field("notes", .Arr(notes))]))
 }

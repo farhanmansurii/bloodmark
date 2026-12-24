@@ -77,3 +77,13 @@ test "packed display list is version 2" {
     assert wrote == n
     assert buf[0] == 'D' && buf[4] == 2
 }
+
+test "the ends of a line get their tips, and a closed path gets none" {
+    let line = "{\"type\":\"line\",\"x1\":10,\"y1\":50,\"x2\":110,\"y2\":50,\"stroke\":\"#111111\",\"stroke_width\":1,\"start\":\"dot\",\"end\":\"triangle\"}"
+    let closed = "{\"type\":\"path\",\"d\":\"M 10 10 L 40 10 L 40 30 Z\",\"fill\":\"none\",\"stroke\":\"#111111\",\"end\":\"arrow\"}"
+    let dl = draw_input(std.bytes.of_str("{\"version\":1,\"pages\":[{\"elements\":[$line,$closed]}]}"), ImageCache.new()) catch { _ => DisplayList.new() }
+    assert dl.ops.len() == 4
+    // The line stops inside the triangle, and the point of the triangle is the end of the line.
+    match dl.ops[0].path[1] { .Line(x, _) => assert std.f64.abs(x - 105.2) < 0.01, _ => assert false }
+    match dl.ops[2].path[0] { .Move(x, _) => assert std.f64.abs(x - 110.0) < 0.01, _ => assert false }
+}

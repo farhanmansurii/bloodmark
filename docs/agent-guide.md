@@ -106,7 +106,7 @@ It needs no other files. The distance prints as 73.50 in the table, and as 73.5 
 | `table` | `x`, `y`, `w`, `columns`, `rows` | see Tables |
 | `graph` | `x`, `y`, `w`, `h`, `rows`, `series` | see Graphs |
 | `rect`, `ellipse` | `x`, `y`, `w`, `h` | `fill`, `stroke`, `stroke_width`, `radius`, `radii` |
-| `line` | `x1`, `y1`, `x2`, `y2` | `stroke`, `stroke_width`, `dash` |
+| `line` | `x1`, `y1`, `x2`, `y2` | `stroke`, `stroke_width`, `dash`; `start` and `end` for a tip: `arrow`, `triangle`, `dot`, `bar` |
 | `path` | `d` (an SVG path) | `fill`, `stroke` |
 | `polygon` | `points` as `[[x, y], ...]` | `fill`, `stroke` |
 | `star` | `cx`, `cy`, `r` | `r2`, `points` (a number), `fill` |

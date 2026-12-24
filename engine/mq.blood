@@ -1,0 +1,70 @@
+namespace bloodmark
+
+// The arithmetic decoder that JBIG2 and JPEG 2000 share. Each decision has a guess, and right guesses take almost no room.
+
+/// For each of 47 states: how unlikely the other answer is, the next state after a right and after a wrong guess, and whether the guess turns.
+const MQ_ODDS: [u32; 47] = [0x5601, 0x3401, 0x1801, 0x0AC1, 0x0521, 0x0221, 0x5601, 0x5401, 0x4801, 0x3801, 0x3001, 0x2401, 0x1C01, 0x1601, 0x5601, 0x5401, 0x5101, 0x4801, 0x3801, 0x3401, 0x3001, 0x2801, 0x2401, 0x2201, 0x1C01, 0x1801, 0x1601, 0x1401, 0x1201, 0x1101, 0x0AC1, 0x09C1, 0x08A1, 0x0521, 0x0441, 0x02A1, 0x0221, 0x0141, 0x0111, 0x0085, 0x0049, 0x0025, 0x0015, 0x0009, 0x0005, 0x0001, 0x5601]
+const MQ_RIGHT: [u8; 47] = [1, 2, 3, 4, 5, 38, 7, 8, 9, 10, 11, 12, 13, 29, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 45, 46]
+const MQ_WRONG: [u8; 47] = [1, 6, 9, 12, 29, 33, 6, 14, 14, 14, 17, 18, 20, 21, 14, 14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 46]
+
+pub struct Mq {
+    data: Vec<u8>
+    at: u64
+    end: u64
+    c: u32
+    a: u32
+    left: u32
+}
+
+pub fn Mq.new(move data: Vec<u8>, from: u64, end: u64) -> Mq {
+    let d = Mq { data, at: from, end, c: 0, a: 0x8000, left: 0 }
+    d.c = d.byte(from) << 16
+    d.more()
+    d.c = (d.c & 0x1FFFFFF) << 7
+    d.left -= 7
+    d
+}
+
+@inline(always)
+priv fn Mq.byte(d: Mq, at: u64) -> u32 { if at < d.end && at < d.data.len() { d.data[at].to_u32() } else { 255 } }
+
+priv fn Mq.more(mut d: Mq) {
+    let next = d.byte(d.at + 1)
+    if d.byte(d.at) == 255 {
+        if next > 0x8F { d.c = d.c.wrapping_add(0xFF00); d.left = 8 } else { d.at += 1; d.c = d.c.wrapping_add(next << 9); d.left = 7 }
+    } else { d.at += 1; d.c = d.c.wrapping_add(next << 8); d.left = 8 }
+}
+
+/// The next decision. `cx` holds the state of each situation, with its guess in the lowest bit.
+@inline(always)
+pub fn Mq.bit(mut d: Mq, mut cx: Vec<u8>, i: u64) -> u32 {
+    let now = cx[i]
+    let state = (now >> 1).to_u64()
+    let guess = (now & 1).to_u32()
+    let odds = MQ_ODDS[state]
+    d.a -= odds
+    let out = guess
+    if (d.c >> 16) < odds {
+        let right = d.a < odds
+        d.a = odds
+        out = d.step(mut cx, i, state, guess, right)
+    } else {
+        d.c -= odds << 16
+        if (d.a & 0x8000) != 0 { return guess }
+        out = d.step(mut cx, i, state, guess, d.a >= odds)
+    }
+    while (d.a & 0x8000) == 0 {
+        if d.left == 0 { d.more() }
+        d.a = d.a << 1
+        d.c = (d.c & 0x7FFFFFFF) << 1
+        d.left -= 1
+    }
+    out
+}
+
+priv fn Mq.step(d: Mq, mut cx: Vec<u8>, i: u64, state: u64, guess: u32, right: bool) -> u32 {
+    if right { cx[i] = (MQ_RIGHT[state] << 1) | guess.to_u8(); return guess }
+    let turns = state == 0 || state == 6 || state == 14
+    cx[i] = (MQ_WRONG[state] << 1) | (if turns { 1 - guess } else { guess }).to_u8()
+    1 - guess
+}
