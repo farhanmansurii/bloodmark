@@ -4,8 +4,8 @@ import { designAt } from "./designs";
 import { GAP, type Field } from "./guests";
 import { calm, clamp, mix, Spring } from "./motion";
 
-/** Everything goes from 0 to 1. `near` is how much one sheet fills the window, `rain` how many sheets have fallen, `red` how many are found to be wrong, and `turn` how many have turned over to the right side. */
-export type Look = { near: number; rain: number; red: number; turn: number; tilt: number };
+/** Everything goes from 0 to 1. `near` is how much one sheet fills the window, `rain` how many sheets have fallen, `red` how many are found to be wrong, `turn` how many have turned over to the right side, `laid` how much the first sheet keeps its own place, and `move` how far that is from the middle, in windows. */
+export type Look = { near: number; rain: number; red: number; turn: number; tilt: number; laid: number; move: [number, number] };
 
 const VS = `#version 300 es
 precision highp float;
@@ -313,7 +313,8 @@ export class Scene {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform2f(u.lean, look.tilt + this.#lean[0].value * (free ? 1 : 0), this.#lean[1].value * (free ? 1 : 0));
     gl.uniform2f(u.nudge, nudge[0], nudge[1]);
-    gl.uniform3f(u.eye, ...eye);
+    const at = middle(home), [x, y] = [W, H].map((n, i) => mix(eye[i], at[i], look.laid) - (look.move[i] * n) / eye[2]);
+    gl.uniform3f(u.eye, x, y, eye[2]);
     for (const [name, [x, y, z]] of [["quick", this.#quick], ["slow", this.#slow]] as const) gl.uniform3f(u[name], x.value, y.value, z.value);
     gl.uniform4f(u.look, look.rain, look.red, look.turn, 0);
     gl.uniform3f(u.open, this.#open, zoom, 0.55 * clamp(zoom));

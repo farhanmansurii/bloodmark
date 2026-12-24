@@ -243,8 +243,8 @@ function App() {
   useEffect(() => {
     void takeOver("bloodmark:tools").then(async (text) => {
       if (!text) return;
-      const { name, job, pdf } = JSON.parse(text) as Sent;
-      setFromEditor(true);
+      const { name, job, pdf, home } = JSON.parse(text) as Sent;
+      setFromEditor(!home);
       await open([new File([await (await fetch(pdf)).blob()], `${name}.pdf`, { type: "application/pdf" })], JOBS.find(({ id }) => id === job));
     }).catch(() => undefined);
   }, []);

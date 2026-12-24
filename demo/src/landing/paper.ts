@@ -26,7 +26,7 @@ export const shout = (id: string, text: string, x: number, y: number, font_size:
 export const ink = (d: string, fill: string): Node[] => (d ? [{ type: "path", d, fill }] : []);
 
 /** A page with a `bg` is paper. A page without it is see-through. */
-const doc = (pages: Page[], fonts = true) => ({
+export const doc = (pages: Page[], fonts = true) => ({
   version: 1, kind: "document", ...(fonts && { font_files: FONT_FILES }),
   pages: pages.map(({ w, h, bg, elements }) => ({ size: [Math.max(36, w), Math.max(36, h)], margins: 0, elements: [...(bg ? [{ type: "rect", x: 0, y: 0, w, h, fill: bg }] : []), ...elements] })),
 });

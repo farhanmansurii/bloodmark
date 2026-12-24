@@ -1,13 +1,15 @@
-/** The landing page: one invoice with a typo in it, what becomes of it, and what Bloodmark does about it. The scroll tells the story. */
+/** The landing page. After the first screen comes one invoice with a typo in it, what becomes of it, and what Bloodmark does about it. The scroll tells the story. */
 
 import { loadEngine } from "@bloodmark/core";
 import "./landing.css";
+import { bars } from "./bars";
+import { openers, price } from "./bring";
 import { INK } from "./colors";
 import { crowd, type Field } from "./guests";
 import { header } from "./header";
 import { complaint, invoice, layout, LINES, type Layout } from "./letter";
 import { calm, keep, later, mix, part, smooth, Spring } from "./motion";
-import { engine, files, listen, make, paint, useEngine, widthOf } from "./paper";
+import { doc, engine, files, listen, make, paint, useEngine, widthOf } from "./paper";
 import { Printer } from "./printer";
 import { Scene, type Look } from "./scene";
 import { shelf as newShelf } from "./shelf";
@@ -17,17 +19,24 @@ const BAR = 64;
 const find = (id: string) => document.getElementById(id)!;
 
 /** Where each part of the story begins, in windows from the top. */
-const AT = { away: 0.06, spread: 0.08, stop: 1.12, repair: 1.85, turn: 2.35, done: 3.3 };
+const AT = { away: 0.06, spread: 0.08, stop: 1.12, arrest: 1.5, repair: 2.25, turn: 2.95, done: 3.9 };
 /** With reduced motion there is no way between the parts, only the parts. */
-const steps = (n: number) => (calm.matches ? (n < 0.4 ? 0 : n < AT.stop ? 0.95 : n < AT.repair ? 1.6 : n < AT.turn ? 2.2 : 9) : n);
+const steps = (n: number) => (calm.matches && n > 0 ? (n < 0.4 ? 0 : n < AT.stop ? 0.95 : n < AT.repair ? AT.repair - 0.01 : n < AT.turn ? AT.turn - 0.06 : 9) : n);
 const over = (n: number, from: number, to: number) => smooth(part(n, from, to));
 
-function look(n: number): Look {
+/** The first sheet lies on the table as a piece of paper: how much of the window it fills, and how far from the middle, for the words in the corner. */
+const LAID = { wide: { size: 0.64, x: 0.13, y: -0.1 }, narrow: { size: 0.72, x: 0, y: -0.11 } };
+
+function look(n: number, wide: boolean, across: number): Look {
+  // Until the story begins, the sheet comes up with the page like everything else.
+  const below = Math.max(0, -n), laid = wide ? LAID.wide : LAID.narrow;
   n = steps(n);
   // The camera stands still between the two flights, where the falling sheets can be read.
   const still = 0.4, first = over(n, AT.away, 1.05), second = over(n, AT.turn - 0.05, AT.done - 0.12);
   return {
-    near: mix(mix(1, still, first), 0, second),
+    near: mix(mix(1 + Math.log(laid.size) / Math.log(across), still, first), 0, second),
+    laid: 1 - first,
+    move: [laid.x * (1 - first), laid.y * (1 - first) + below],
     rain: mix((1 - (1 - part(n, AT.spread, AT.stop + 0.04)) ** 1.7) * 0.56, 1, over(n, AT.turn - 0.05, AT.done - 0.2)),
     red: part(n, AT.stop + 0.05, AT.stop + 0.34),
     turn: part(n, AT.turn + 0.05, AT.done),
@@ -36,32 +45,37 @@ function look(n: number): Look {
 }
 
 function start() {
-  const story = find("story"), first = find("first"), end = find("end"), last = find("last"), stage = find("stage");
+  const story = find("story"), end = find("end"), last = find("last"), stage = find("stage"), jail = find("jail"), hero = document.querySelector<HTMLElement>("#hero .page")!, accused = find("accused"), wrong = find("field");
   const scene = new Scene(find("sheets") as HTMLCanvasElement), printer = new Printer({ engine: new URL("engine.wasm", document.baseURI).href, fonts: files });
   const shelf = newShelf(find("shelf"), printer), drip = header(), said = complaint(engine);
   find("message").textContent = said.message;
   find("hint").textContent = said.hint;
 
-  let L: Layout, field: Field, kinds: Uint8Array, stops = { shelf: 0, end: 0 }, turn = 0;
+  let L: Layout, field: Field, kinds: Uint8Array, stops = { story: 0, own: 0, end: 0 }, turn = 0, cell = { x: 0, y: 0, w: 1, h: 1 };
   const own = () => invoice(L, { name: "Invoice for you", ink: INK }, "nothing");
+
+  const sheet = price((page) => save(doc([page]), "invoice.pdf"));
 
   /* What the scroll shows */
 
-  const words = [...document.querySelectorAll<HTMLElement>("#words > div")], from = [0.55, AT.stop + 0.06, AT.repair, AT.done - 0.28];
+  const words = [...document.querySelectorAll<HTMLElement>("#words > div")], from = [-0.08, 0.55, AT.stop + 0.06, AT.repair, AT.done - 0.28];
   let shown = -2, corrected = false;
   const scroll = new Spring(0, 420);
   let running = false, visible = true;
   function show(dt: number) {
-    const y = scroll.value, H = L.H, n = y / H, ending = y > stops.shelf + 10;
-    visible = y < stops.shelf + BAR || y > stops.end - H - BAR;
-    const now = ending ? { ...look(9), near: calm.matches ? Number(y > stops.end - H * 0.3) : over(y, stops.end - H * 0.66, stops.end - H * 0.04) } : look(n);
+    const y = scroll.value, H = L.H, n = (y - stops.story) / H, ending = y > stops.own + 10;
+    // The first sheet is taken away: it turns a little while it goes up.
+    if (n < 0.1) hero.style.transform = calm.matches ? "" : `rotate(${over(n, -0.9, 0.05) * -3}deg)`;
+    visible = (y > stops.story - H - BAR && y < stops.own + BAR) || y > stops.end - H - BAR;
+    const now = ending ? { ...look(9, L.wide, field.across), near: calm.matches ? Number(y > stops.end - H * 0.3) : over(y, stops.end - H * 0.66, stops.end - H * 0.04) } : look(n, L.wide, field.across);
     const moving = visible ? scene.draw(now, dt) : false;
-    // The words on the first sheet go with it.
-    const gone = part(n, 0.03, 0.2);
-    first.style.opacity = String(1 - gone);
-    first.style.transform = `translate3d(0, ${-gone * 26}px, 0)`;
-    first.inert = gone > 0.5;
-    first.style.visibility = gone < 1 ? "visible" : "hidden";
+    // The bars fall over everything, close around the one wrong word, and go up when its letter is there.
+    const place = ending ? 0 : steps(n), fall = over(place, AT.stop - 0.04, AT.stop + 0.3), close = over(place, AT.arrest, AT.arrest + 0.42), lift = over(place, AT.repair + 0.22, AT.turn - 0.1);
+    const front = over(place, AT.arrest - 0.06, AT.arrest + 0.34), away = over(place, AT.turn, AT.turn + 0.3);
+    jail.style.visibility = fall > 0 && lift < 1 ? "visible" : "hidden";
+    jail.style.transform = `translate3d(${mix(0, cell.x, close)}px, ${mix(mix(-H * 1.02, 0, fall), cell.y, close) - lift * H * 1.02}px, 0) scale(${mix(1, cell.w / L.W, close)}, ${mix(1, cell.h / H, close)})`;
+    accused.style.visibility = front > 0 && away < 1 ? "visible" : "hidden";
+    accused.style.transform = `translate3d(0, ${(1 - front) * H * 0.75 - away * H}px, 0) rotate(${(1 - front) * -5 + away * 4}deg)`;
     const there = ending && now.near > 0.985;
     last.classList.toggle("there", there);
     last.inert = !there;
@@ -71,8 +85,8 @@ function start() {
       words.forEach((one, i) => { one.classList.toggle("there", i === at); one.classList.toggle("past", i < at); });
       find("words").classList.toggle("there", at >= 0);
     }
-    const right = n > AT.repair + 0.16;
-    if (right !== corrected && !ending) { corrected = right; find("line").classList.toggle("right", right); if (right) { drip(); listen("totl is now total."); } }
+    const right = n > AT.repair + 0.12;
+    if (right !== corrected && !ending) { corrected = right; wrong.classList.toggle("right", right); if (right) { drip(); listen("totl is now total."); } }
     stage.classList.toggle("free", !ending && now.turn >= 0.97);
     return moving;
   }
@@ -106,9 +120,15 @@ function start() {
     scene.set(field, face(invoice(L, { name: "Invoice", ink: "#000000" }, "{{totl}}", "#ff0000")), face(own()));
     document.querySelectorAll(".count").forEach((one) => { one.textContent = (across * across).toLocaleString("en-US"); });
     shelf.build(L);
+    sheet();
+    // Where the bars have to stand in the end. The card has no transform while it is measured.
+    accused.style.transform = "none";
+    wrong.style.setProperty("--letter", `${widthOf("a", 100, DISPLAY.name) / 100}em`);
+    const seen = wrong.getBoundingClientRect(), around = stage.getBoundingClientRect(), air = seen.height * 0.06;
+    cell = { x: seen.left - around.left - air, y: seen.top - around.top - air, w: seen.width + air * 2, h: seen.height + air * 2 };
     story.style.height = `${Math.round((AT.done + 0.55) * H + H)}px`;
     end.style.height = `${Math.round(H * 1.3)}px`;
-    stops = { shelf: find("shelf").offsetTop - BAR, end: end.offsetTop + end.offsetHeight - H - BAR };
+    stops = { story: story.offsetTop, own: find("own").offsetTop - BAR, end: end.offsetTop + end.offsetHeight - H - BAR };
     if (old) scrollTo(0, old * (document.documentElement.scrollHeight - innerHeight));
     scroll.jump(scrollY);
     void print(++turn);
@@ -134,7 +154,7 @@ function start() {
       wake();
     }));
     if (mine !== turn) return;
-    if (spent) find("speed").textContent = `Receipts, tickets, payslips, prizes. Your browser printed all of them just now, in ${(spent / 1000).toFixed(1)} seconds.`;
+    if (spent) find("speed").textContent = `Your browser printed all of them just now, in ${(spent / 1000).toFixed(1)} seconds.`;
     later(() => void shelf.open());
   }
   scene.onWant = async (id, tile) => {
@@ -161,18 +181,21 @@ function start() {
 
   /* The end */
 
-  find("save").onclick = async () => {
-    const button = find("save") as HTMLButtonElement;
-    button.disabled = true;
+  async function save(document: object, as: string) {
     try {
-      const { size, elements } = own(), { pdf } = await printer.ask({ do: "pdf", document: { version: 1, kind: "document", font_files: [{ name: DISPLAY.name, src: DISPLAY.file }], pages: [{ size, fill: "#ffffff", elements }] }, files: { [DISPLAY.file]: files[DISPLAY.file] } }, true);
-      const link = make("a", { href: URL.createObjectURL(new Blob([pdf as BlobPart], { type: "application/pdf" })), download: "you-owe-us-nothing.pdf" });
+      const { pdf } = await printer.ask({ do: "pdf", document, files }, true);
+      const link = make("a", { href: URL.createObjectURL(new Blob([pdf as BlobPart], { type: "application/pdf" })), download: as });
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
     } catch (error) {
       console.error("The PDF was not made.", error);
       listen("The PDF was not made. Reload the page and try again.");
     }
+  }
+  find("save").onclick = async () => {
+    const button = find("save") as HTMLButtonElement, { size: [w, h], elements } = own();
+    button.disabled = true;
+    await save(doc([{ w, h, bg: "#ffffff", elements }]), "released.pdf");
     button.disabled = false;
   };
 
@@ -185,6 +208,8 @@ function start() {
   fit();
 }
 
+openers();
+bars();
 // Without the engine or a graphics card, the words of the page stay and every link works.
 Promise.all([loadEngine("engine.wasm"), loadFonts()])
   .then(([one, fonts]) => { useEngine(one, fonts); start(); })

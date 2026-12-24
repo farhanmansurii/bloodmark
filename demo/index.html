@@ -4,7 +4,13 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Bloodmark makes PDFs, and stops the wrong ones</title>
-    <meta name="description" content="Bloodmark turns a template and your data into invoices, letters, tickets and reports. It finds the mistakes before anyone else does." />
+    <meta name="description" content="Open a PDF and change it by hand, sign it or black it out, or fill a template with your data. Free, open source, and your files stay on your computer." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Bloodmark makes PDFs, and stops the wrong ones" />
+    <meta property="og:description" content="Edit, sign, join and black out PDFs in your browser, or make them from a template. Free, open source, and nothing is uploaded." />
+    <meta property="og:url" content="https://bloodmark-pdf.vercel.app/" />
+    <meta property="og:image" content="https://bloodmark-pdf.vercel.app/editor.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#ffffff" />
     <link rel="icon" href="./mark.svg" type="image/svg+xml" />
     <link rel="alternate" type="text/markdown" title="Guide for AI agents" href="./llms.txt" />
@@ -30,41 +36,76 @@
       </nav>
     </header>
     <main id="page">
-      <div id="stage" aria-hidden="true"><canvas id="sheets"></canvas></div>
-      <section id="story">
-        <div id="first">
-          <h1>Bloodmark makes PDFs, and stops the wrong ones.</h1>
-          <p>Write one template and add your data. Before anything goes out, every page is checked.</p>
-          <p class="ways"><a class="button" href="./editor.html">Open the editor</a> <a class="button light" href="./playground.html">Try it with data</a></p>
+      <section id="hero">
+        <div class="page">
+          <h1><span>Some <span class="cell">PDF files<svg viewBox="0 0 4020 1160" preserveAspectRatio="none" aria-hidden="true"><path class="edge" d="M32 0V1160M597 0V1160M1162 0V1160M1727 0V1160M2292 0V1160M2858 0V1160M3423 0V1160M3988 0V1160" /><path class="bar" data-x="32" d="M32 0Q32 580 32 1160" /><path class="bar" data-x="597" d="M597 0Q597 580 597 1160" /><path class="bar" data-x="1162" d="M1162 0Q1162 580 1162 1160" /><path class="bar" data-x="1727" d="M1727 0Q1727 580 1727 1160" /><path class="bar" data-x="2292" d="M2292 0Q2292 580 2292 1160" /><path class="bar" data-x="2858" d="M2858 0Q2858 580 2858 1160" /><path class="bar" data-x="3423" d="M3423 0Q3423 580 3423 1160" /><path class="bar" data-x="3988" d="M3988 0Q3988 580 3988 1160" /><path d="M0 22H4020M0 1138H4020" /></svg></span></span> <span>belong in prison.</span></h1>
+          <div class="yours">
+            <h2>Yours just need editing.</h2>
+            <p>Edit, sign or black out a PDF in your browser. Your file stays with you.</p>
+            <p class="ways"><button class="button" type="button" data-open>Open a PDF</button> <a class="button light" href="./playground.html">Start from a template</a></p>
+            <p class="told"></p>
+          </div>
+          <button id="redacted" type="button" aria-label="Names, blacked out. Try to read them."><b>Names</b> <span class="lines"><i></i><i></i><i></i><span>Nothing to see here. We removed the text.</span></span></button>
         </div>
+      </section>
+      <input id="file" type="file" accept="application/pdf,.pdf" hidden />
+      <div id="stage" aria-hidden="true"><canvas id="sheets"></canvas><div id="accused"><p>You owe us</p><p id="field">{{tot<i>a</i>l}}.</p></div><i id="jail"></i></div>
+      <section id="story">
         <div id="words">
           <div>
-            <h2>One typo.</h2>
-            <p>Twelve documents share the line with it. <span class="count">2,500</span> people are about to get one.</p>
+            <h2>Something is missing.</h2>
+            <p>This invoice comes from a template, and it is about to go out. Can you spot it?</p>
           </div>
           <div>
-            <h2>Stopped.</h2>
-            <p class="said"><b id="message">The data has no "totl".</b> <span id="hint">Did you mean "total"?</span></p>
-            <p>That is what Bloodmark says. Until it is right, there is no PDF.</p>
+            <h2>One missing letter. <span class="count">2,500</span> people.</h2>
+            <p>Bills, tickets and payslips: all of them use the same line.</p>
           </div>
           <div>
-            <h2>Fix it once.</h2>
-            <p id="line" aria-label="amount = {{total}}">amount = {{<b>tot<i>a</i>l</b>}}</p>
-            <p>One line in the template, and all twelve documents have it.</p>
+            <h2>Nobody gets the wrong bill.</h2>
+            <p class="said"><b id="message">The data has no "totl".</b> <b id="hint">Did you mean "total"?</b></p>
+            <p>Bloodmark stops before it makes the PDFs.</p>
           </div>
           <div>
-            <h2>Right <span class="count">2,500</span> times.</h2>
+            <h2>One letter sets them all free.</h2>
+            <p>Fix the template once, and make all <span class="count">2,500</span>.</p>
+          </div>
+          <div>
+            <h2>Released.</h2>
             <p id="speed">Your browser is printing them now.</p>
             <p class="hand">Move over the sheets, and click one to read it.</p>
             <p class="finger">Tap a sheet to read it.</p>
           </div>
         </div>
       </section>
+      <section id="own" class="part">
+        <div class="change">
+          <div>
+            <h2>There is one more.</h2>
+            <p>Try changing the price. The total changes with it.</p>
+            <p>In the editor you do the same to texts, pictures and shapes, also in a PDF that somebody else made.</p>
+            <p class="ways"><button class="button" type="button" data-open>Open your own PDF</button> <button class="button light" id="keep" type="button">Save this sheet</button></p>
+          </div>
+          <div>
+            <div id="paper"><canvas aria-hidden="true"></canvas><input id="price" value="$48.50" inputmode="decimal" maxlength="11" autocomplete="off" aria-label="Price of one tin" aria-describedby="sum" /></div>
+            <p id="sum" aria-live="polite"></p>
+          </div>
+        </div>
+        <h2>What does your PDF need?</h2>
+        <p>Pick a tool. No ads, no account, and your file stays in your browser.</p>
+        <p class="told"></p>
+        <ul id="tools"></ul>
+      </section>
       <section id="shelf"></section>
+      <section id="build" class="part">
+        <h2>Making thousands?</h2>
+        <p>Fill a template with your data in Node, in a browser or from the command line. An AI agent can do it too.</p>
+        <p><code>npx bloodmark render template.json --data data.json -o out.pdf</code></p>
+        <p class="ways"><a class="button light" href="./docs.html">Read the guide</a></p>
+      </section>
       <section id="end">
         <div id="last">
-          <h2>Bloodmark is free.</h2>
-          <p>Open source, with the MIT licence.</p>
+          <h2>You are free to go.</h2>
+          <p>So is Bloodmark: free, and open source. It is also new, so look at your PDF before you send it.</p>
           <p class="ways"><a class="button" href="./editor.html">Open the editor</a> <button class="button light" id="save" type="button">Save this invoice as a PDF</button></p>
           <p class="links"><a href="./tools.html">PDF tools</a> <a href="./playground.html">Playground</a> <a href="./docs.html">Guide</a> <a href="https://github.com/farhanmansurii/bloodmark">GitHub</a></p>
         </div>

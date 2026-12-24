@@ -7,7 +7,7 @@ import { byHand } from "./byhand";
 import { JOBS } from "./jobs";
 
 /** What waits on the desk of the tools. */
-export type Sent = { name: string; job: string; pdf: string };
+export type Sent = { name: string; job: string; pdf: string; /** It comes from the landing page, not from the editor. */ home?: true };
 const toBase64 = (bytes: Uint8Array) => new Promise<string>((done, fail) => {
   const reader = new FileReader();
   reader.onload = () => done(String(reader.result));
