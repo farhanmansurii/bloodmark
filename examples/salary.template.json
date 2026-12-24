@@ -1,0 +1,270 @@
+{
+  "version": 1,
+  "kind": "template",
+  "font_files": [{ "name": "Inter", "src": "fonts/Inter-Regular.ttf" }],
+  "styles": {
+    "text": { "font": "Inter", "font_size": 9.5, "color": "#1a1930", "line_height": 1.45 },
+    "small": { "font": "Inter", "font_size": 8, "color": "#6c6a85", "line_height": 1.4 },
+    "bold": { "font": "Inter", "font_size": 9.5, "color": "#1a1930", "line_height": 1.45, "bold": true }
+  },
+  "pages": [
+    {
+      "size": "A4",
+      "margins": 48,
+      "elements": [
+        {
+          "type": "stack",
+          "x": 48,
+          "y": 48,
+          "w": 499.28,
+          "gap": 26,
+          "elements": [
+            {
+              "type": "row",
+              "gap": 20,
+              "elements": [
+                {
+                  "type": "stack",
+                  "gap": 4,
+                  "elements": [
+                    {
+                      "type": "text",
+                      "text": "Salary slip",
+                      "font": "Inter",
+                      "font_size": 30,
+                      "bold": true,
+                      "color": "#1a1930",
+                      "letter_spacing": -0.9
+                    },
+                    {
+                      "type": "text",
+                      "text": "{{month}}",
+                      "font": "Inter",
+                      "font_size": 14,
+                      "color": "#3b2fc0"
+                    }
+                  ]
+                },
+                {
+                  "type": "stack",
+                  "w": 220,
+                  "gap": 2,
+                  "elements": [
+                    { "type": "text", "text": "{{company.name}}", "style": "bold", "align": "right" },
+                    { "type": "text", "text": "{{company.address}}", "style": "text", "align": "right" }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "stack",
+              "fill": "#3b2fc0",
+              "radius": 10,
+              "padding": [20, 22, 22, 22],
+              "gap": 3,
+              "elements": [
+                {
+                  "type": "text",
+                  "text": "Net pay, sent to the bank on {{paid_on}}",
+                  "font": "Inter",
+                  "font_size": 9.5,
+                  "color": "#ffffff"
+                },
+                {
+                  "type": "text",
+                  "text": "{{inr(tables.earnings.total - tables.deductions.total)}}",
+                  "font": "Inter",
+                  "font_size": 38,
+                  "bold": true,
+                  "color": "#ffffff",
+                  "letter_spacing": -1.2
+                },
+                {
+                  "type": "text",
+                  "text": "{{inr_words(tables.earnings.total - tables.deductions.total)}}",
+                  "font": "Inter",
+                  "font_size": 9.5,
+                  "color": "#ffffff"
+                }
+              ]
+            },
+            {
+              "type": "row",
+              "gap": 16,
+              "elements": [
+                {
+                  "type": "stack",
+                  "gap": 2,
+                  "elements": [
+                    { "type": "text", "text": "Name", "style": "small" },
+                    { "type": "text", "text": "{{employee.name}}", "style": "bold" }
+                  ]
+                },
+                {
+                  "type": "stack",
+                  "gap": 2,
+                  "elements": [
+                    { "type": "text", "text": "Employee number", "style": "small" },
+                    { "type": "text", "text": "{{employee.number}}", "style": "bold" }
+                  ]
+                },
+                {
+                  "type": "stack",
+                  "gap": 2,
+                  "elements": [
+                    { "type": "text", "text": "Role", "style": "small" },
+                    { "type": "text", "text": "{{employee.role}}", "style": "bold" }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "row",
+              "gap": 16,
+              "elements": [
+                {
+                  "type": "stack",
+                  "gap": 2,
+                  "elements": [
+                    { "type": "text", "text": "UAN", "style": "small" },
+                    { "type": "text", "text": "{{employee.uan}}", "style": "bold" }
+                  ]
+                },
+                {
+                  "type": "stack",
+                  "gap": 2,
+                  "elements": [
+                    { "type": "text", "text": "PAN", "style": "small" },
+                    { "type": "text", "text": "{{employee.pan}}", "style": "bold" }
+                  ]
+                },
+                {
+                  "type": "stack",
+                  "gap": 2,
+                  "elements": [
+                    { "type": "text", "text": "Bank account", "style": "small" },
+                    { "type": "text", "text": "{{employee.account}}", "style": "bold" }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "row",
+              "gap": 16,
+              "elements": [
+                {
+                  "type": "stack",
+                  "gap": 2,
+                  "elements": [
+                    { "type": "text", "text": "Days in the month", "style": "small" },
+                    { "type": "text", "text": "{{days.month}}", "style": "bold" }
+                  ]
+                },
+                {
+                  "type": "stack",
+                  "gap": 2,
+                  "elements": [
+                    { "type": "text", "text": "Days paid", "style": "small" },
+                    { "type": "text", "text": "{{days.paid}}", "style": "bold" }
+                  ]
+                },
+                {
+                  "type": "stack",
+                  "gap": 2,
+                  "elements": [
+                    { "type": "text", "text": "Leave without pay", "style": "small" },
+                    { "type": "text", "text": "{{days.month - days.paid}}", "style": "bold" }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "row",
+              "gap": 36,
+              "elements": [
+                {
+                  "type": "table",
+                  "id": "earnings",
+                  "rows": "{{earnings}}",
+                  "font": "Inter",
+                  "font_size": 9.5,
+                  "color": "#1a1930",
+                  "border": false,
+                  "cell_padding": 0,
+                  "row_height": 23,
+                  "header_height": 24,
+                  "header_fill": "none",
+                  "header_color": "#3b2fc0",
+                  "rule_color": "#dcdbe9",
+                  "columns": [
+                    { "key": "name", "label": "Earnings" },
+                    { "key": "amount", "label": "", "width": 90, "align": "right", "format": "inr" }
+                  ],
+                  "footer": [
+                    {
+                      "key": "total",
+                      "label": "Gross pay",
+                      "value": "sum(amount)",
+                      "format": "inr",
+                      "bold": true
+                    }
+                  ]
+                },
+                {
+                  "type": "table",
+                  "id": "deductions",
+                  "rows": "{{deductions}}",
+                  "font": "Inter",
+                  "font_size": 9.5,
+                  "color": "#1a1930",
+                  "border": false,
+                  "cell_padding": 0,
+                  "row_height": 23,
+                  "header_height": 24,
+                  "header_fill": "none",
+                  "header_color": "#3b2fc0",
+                  "rule_color": "#dcdbe9",
+                  "columns": [
+                    { "key": "name", "label": "Deductions" },
+                    { "key": "amount", "label": "", "width": 90, "align": "right", "format": "inr" }
+                  ],
+                  "footer": [
+                    {
+                      "key": "total",
+                      "label": "Total deductions",
+                      "value": "sum(amount)",
+                      "format": "inr",
+                      "bold": true
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "if",
+              "when": "len(employer) > 0",
+              "elements": [
+                {
+                  "type": "stack",
+                  "gap": 3,
+                  "elements": [
+                    { "type": "text", "text": "Paid by the company on top", "style": "small" },
+                    {
+                      "type": "repeat",
+                      "each": "employer",
+                      "as": "part",
+                      "elements": [
+                        { "type": "text", "text": "{{part.name}}: {{inr(part.amount)}}", "style": "text" }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            { "type": "text", "text": "{{note}}", "style": "small" }
+          ]
+        }
+      ]
+    }
+  ]
+}

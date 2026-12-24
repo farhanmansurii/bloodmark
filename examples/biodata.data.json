@@ -1,0 +1,41 @@
+{
+  "blessing": "With the blessings of our families",
+  "name": "Kavya Menon",
+  "line": "Architect in Kochi, and happiest near water",
+  "sections": [
+    {
+      "title": "About me",
+      "facts": [
+        ["Born", "14 March 1998, Thrissur"],
+        ["Height", "5 ft 5 in (165 cm)"],
+        ["Languages", "Malayalam, English, Hindi and Tamil"],
+        ["Food", "Vegetarian, and a serious cook"],
+        ["I like", "Long train rides, classical music and old houses"]
+      ]
+    },
+    {
+      "title": "Education and work",
+      "facts": [
+        ["Studied", "Bachelor of Architecture, 2021"],
+        ["Works as", "Architect at a small studio in Kochi"]
+      ]
+    },
+    {
+      "title": "Family",
+      "facts": [
+        ["Father", "Suresh Menon, retired teacher"],
+        ["Mother", "Latha Menon, runs a bookshop"],
+        ["Brother", "Arjun, engineer in Chennai"],
+        ["Home", "Thrissur, Kerala"]
+      ]
+    },
+    {
+      "title": "Contact",
+      "facts": [
+        ["Speak to", "Suresh Menon"],
+        ["Phone", "+91 00000 00000"],
+        ["Email", "menon.family@example.org"]
+      ]
+    }
+  ]
+}

@@ -7,9 +7,9 @@ import { canvas, make, pieces, place, ratio, say, shout, widthOf, words, type No
 import { TEXT } from "./type";
 import type { Printer } from "./printer";
 
-/** Two rows that are equally long, and pairs on a narrow window. */
-const WIDE = [["poster", "report", "year", "parts", "certificate"], ["letter", "badges", "menu", "ticket", "course", "card"]];
-const NARROW = [["poster", "report", "year"], ["parts", "certificate", "letter"], ["badges", "menu", "ticket"], ["course", "card"]];
+/** Two rows that are equally long, one row for India, and pairs on a narrow window. */
+const WIDE = [["poster", "report", "year", "parts", "certificate"], ["letter", "badges", "menu", "ticket", "course", "card"], ["gst", "rent", "salary", "biodata", "upi"]];
+const NARROW = [["poster", "report", "year"], ["parts", "certificate", "letter"], ["badges", "menu", "ticket"], ["course", "card"], ["gst", "rent", "salary"], ["biodata", "upi"]];
 const find = (id: string) => EXAMPLES.find((one) => one.id === id)!;
 const sizeOf = (id: string) => find(id).size ?? [595.28, 841.89];
 
@@ -24,8 +24,8 @@ export function shelf(host: HTMLElement, printer: Printer) {
     const long = Math.max(...rows.map((row) => row.reduce((sum, id) => sum + sizeOf(id)[0], 0))), most = Math.max(...rows.map((row) => row.length));
     const big = wide ? Math.round(clamp(W * 0.052, 44, 92)) : 38, top = wide ? Math.round(H * 0.08) : 48, lead = wide ? 19 : 16, head = top + big * (wide ? 1.15 : 2.1) + lead * 1.42 * (wide ? 1 : 3) + (wide ? 52 : 36);
     const tall = rows.reduce((sum, row) => sum + Math.max(...row.map((id) => sizeOf(id)[1])), 0), below = name * 1.4 + (wide ? 46 : 30);
-    // Wide, all of them fit in little more than one window.
-    const scale = Math.min((W - 2 * side - (wide ? W * 0.022 : 16) * (most - 1)) / long, wide ? Math.max(0.2, (H * 1.2 - head - rows.length * below) / tall) : 1);
+    // Wide, two rows fit in one window.
+    const scale = Math.min((W - 2 * side - (wide ? W * 0.022 : 16) * (most - 1)) / long, wide ? Math.max(0.2, (H * 1.7 - head - rows.length * below) / tall) : 1);
     let y = head;
     shown = rows.flatMap((row) => {
       const high = Math.max(...row.map((id) => sizeOf(id)[1])) * scale;
@@ -45,8 +45,8 @@ export function shelf(host: HTMLElement, printer: Printer) {
   function nodes(): Node[] {
     const m = measure(), { W, side, wide } = L;
     return [
-      shout("h2.shelf", wide ? "Begin with one of these." : "Begin with\none of these.", side, m.top, m.big),
-      say("p.shelf", "Eleven real documents, all at the same scale. Open one and put in your own words and numbers.", side, m.top + m.big * (wide ? 1.15 : 2.1) + 14, m.lead, { max_width: W - 2 * side }),
+      shout("h2.shelf", wide ? "Making another one?" : "Making\nanother one?", side, m.top, m.big),
+      say("p.shelf", "Start with one of sixteen templates, all at the same scale. Five are made for India. Change the words, pictures and numbers.", side, m.top + m.big * (wide ? 1.15 : 2.1) + 14, m.lead, { max_width: W - 2 * side }),
       ...shown.map(({ id, name, x, y, h }) => say(`name.${id}`, name, x, y + h + 12, m.name, { line_height: 1.4 })),
     ];
   }

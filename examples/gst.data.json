@@ -1,0 +1,48 @@
+{
+  "copy": "Original for recipient",
+  "number": "KH/26-27/0148",
+  "date": "18 December 2026",
+  "reverse_charge": false,
+  "seller": {
+    "name": "Kaveri Home & Hardware",
+    "address": "14 Lakshmi Road\nPune 411030",
+    "state_code": "27",
+    "gstin": "27ABCDE1234F1Z5",
+    "upi": "kaverihome@example"
+  },
+  "buyer": {
+    "name": "Sahyadri Interiors",
+    "address": "Office 3, Banyan Court\nNashik 422001",
+    "gstin": "27PQRSX5678K1Z2"
+  },
+  "supply": { "state": "Maharashtra", "state_code": "27" },
+  "items": [
+    {
+      "item": "Wall paint, matt white, 20 litres",
+      "hsn": "3209",
+      "qty": 4,
+      "unit": "tin",
+      "rate": 3850,
+      "tax_rate": 18
+    },
+    {
+      "item": "LED panel light, 18 watt",
+      "hsn": "9405",
+      "qty": 12,
+      "unit": "pcs",
+      "rate": 640,
+      "tax_rate": 18
+    },
+    {
+      "item": "Door handle, brushed steel",
+      "hsn": "8302",
+      "qty": 8,
+      "unit": "set",
+      "rate": 1125.5,
+      "tax_rate": 18
+    },
+    { "item": "Cement, 50 kg bag", "hsn": "2523", "qty": 25, "unit": "bag", "rate": 352.75, "tax_rate": 18 }
+  ],
+  "bank": { "name": "Example Bank, Pune", "account": "000011112222", "ifsc": "EXMP0000123" },
+  "note": "Goods once fitted cannot be returned. Please pay within 15 days."
+}

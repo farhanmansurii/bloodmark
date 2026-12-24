@@ -1,0 +1,104 @@
+{
+  "tenant": "Ananya Rao",
+  "home": "Flat 12, Gulmohar Apartments, 5th Cross, Bengaluru 560038",
+  "rent": 18500,
+  "landlord": { "name": "Joseph D'Souza", "pan": "ABCDE1234F" },
+  "receipts": [
+    {
+      "month": "Apr",
+      "year": "2026",
+      "from": "1 April",
+      "to": "30 April 2026",
+      "received": "3 April 2026",
+      "paid_by": "Bank transfer"
+    },
+    {
+      "month": "May",
+      "year": "2026",
+      "from": "1 May",
+      "to": "31 May 2026",
+      "received": "2 May 2026",
+      "paid_by": "Cash"
+    },
+    {
+      "month": "Jun",
+      "year": "2026",
+      "from": "1 June",
+      "to": "30 June 2026",
+      "received": "4 June 2026",
+      "paid_by": "Bank transfer"
+    },
+    {
+      "month": "Jul",
+      "year": "2026",
+      "from": "1 July",
+      "to": "31 July 2026",
+      "received": "1 July 2026",
+      "paid_by": "Bank transfer"
+    },
+    {
+      "month": "Aug",
+      "year": "2026",
+      "from": "1 August",
+      "to": "31 August 2026",
+      "received": "3 August 2026",
+      "paid_by": "Bank transfer"
+    },
+    {
+      "month": "Sep",
+      "year": "2026",
+      "from": "1 September",
+      "to": "30 September 2026",
+      "received": "5 September 2026",
+      "paid_by": "Bank transfer"
+    },
+    {
+      "month": "Oct",
+      "year": "2026",
+      "from": "1 October",
+      "to": "31 October 2026",
+      "received": "2 October 2026",
+      "paid_by": "Bank transfer"
+    },
+    {
+      "month": "Nov",
+      "year": "2026",
+      "from": "1 November",
+      "to": "30 November 2026",
+      "received": "3 November 2026",
+      "paid_by": "Bank transfer"
+    },
+    {
+      "month": "Dec",
+      "year": "2026",
+      "from": "1 December",
+      "to": "31 December 2026",
+      "received": "1 December 2026",
+      "paid_by": "Bank transfer"
+    },
+    {
+      "month": "Jan",
+      "year": "2027",
+      "from": "1 January",
+      "to": "31 January 2027",
+      "received": "4 January 2027",
+      "paid_by": "Bank transfer"
+    },
+    {
+      "month": "Feb",
+      "year": "2027",
+      "from": "1 February",
+      "to": "28 February 2027",
+      "received": "2 February 2027",
+      "paid_by": "Bank transfer"
+    },
+    {
+      "month": "Mar",
+      "year": "2027",
+      "from": "1 March",
+      "to": "31 March 2027",
+      "received": "3 March 2027",
+      "paid_by": "Bank transfer"
+    }
+  ]
+}

@@ -1,0 +1,138 @@
+{
+  "version": 1,
+  "kind": "template",
+  "font_files": [
+    { "name": "Inter", "src": "fonts/Inter-Regular.ttf" },
+    { "name": "Devanagari", "src": "fonts/NotoSansDevanagari-Regular.ttf" }
+  ],
+  "pages": [
+    {
+      "size": "A5",
+      "margins": 0,
+      "fill": "#ff9f1c",
+      "elements": [
+        {
+          "type": "repeat",
+          "each": "[0, 1, 2, 3]",
+          "as": "swag",
+          "elements": [
+            {
+              "type": "repeat",
+              "each": "[0, 1, 2, 3, 4, 5, 6, 7]",
+              "as": "bead",
+              "elements": [
+                {
+                  "type": "star",
+                  "cx": "{{swag * 104.88 + bead * 13.11 + 6.5}}",
+                  "cy": "{{14 + 46 * (1 - (bead - 3.5) * (bead - 3.5) / 12.25)}}",
+                  "r": 11,
+                  "r2": 8.6,
+                  "points": 13,
+                  "fill": "{{bead % 2 == 0 ? '#ffffff' : '#ffd84d'}}"
+                },
+                {
+                  "type": "star",
+                  "cx": "{{swag * 104.88 + bead * 13.11 + 6.5}}",
+                  "cy": "{{14 + 46 * (1 - (bead - 3.5) * (bead - 3.5) / 12.25)}}",
+                  "r": 5.6,
+                  "r2": 4,
+                  "points": 11,
+                  "fill": "{{bead % 2 == 0 ? '#ffd84d' : '#ff7a00'}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "repeat",
+          "each": "[0, 1, 2, 3, 4]",
+          "as": "leaf",
+          "elements": [
+            {
+              "type": "group",
+              "transform": { "translate": ["{{leaf * 104.88}}", 0] },
+              "elements": [
+                { "type": "path", "d": "M0 6C-13 30 -11 62 0 84C11 62 13 30 0 6Z", "fill": "#0c7a43" },
+                { "type": "path", "d": "M0 14V74", "stroke": "#7ed09c", "stroke_width": 1, "fill": "none" },
+                { "type": "rect", "x": -60, "y": 0, "w": 120, "h": 6, "fill": "#8d0f4f" }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "x": 24,
+          "y": 106,
+          "text": "{{shop}}",
+          "font": "Inter",
+          "bold": true,
+          "font_size": 34,
+          "shrink": true,
+          "max_width": 371.5,
+          "align": "center",
+          "color": "#8d0f4f",
+          "letter_spacing": -0.8
+        },
+        { "type": "rect", "x": 84.76, "y": 166, "w": 250, "h": 250, "fill": "#ffffff", "radius": 14 },
+        {
+          "type": "qr",
+          "x": 101.76,
+          "y": 183,
+          "w": 216,
+          "text": "upi://pay?pa={{upi}}&pn={{url(shop)}}&cu=INR",
+          "color": "#2a0618",
+          "level": "Q"
+        },
+        {
+          "type": "text",
+          "x": 24,
+          "y": 434,
+          "text": "{{hindi}}",
+          "font": "Devanagari",
+          "bold": true,
+          "font_size": 31,
+          "max_width": 371.5,
+          "align": "center",
+          "color": "#8d0f4f",
+          "line_height": 1.3
+        },
+        {
+          "type": "text",
+          "x": 24,
+          "y": 482,
+          "text": "{{english}}",
+          "font": "Inter",
+          "font_size": 17,
+          "max_width": 371.5,
+          "align": "center",
+          "color": "#8d0f4f"
+        },
+        { "type": "rect", "x": 0, "y": 528, "w": 419.53, "h": 67.28, "fill": "#8d0f4f" },
+        {
+          "type": "text",
+          "x": 24,
+          "y": 541,
+          "text": "UPI ID",
+          "font": "Inter",
+          "font_size": 9,
+          "max_width": 371.5,
+          "align": "center",
+          "color": "#ffd84d"
+        },
+        {
+          "type": "text",
+          "x": 24,
+          "y": 553,
+          "text": "{{upi}}",
+          "font": "Inter",
+          "bold": true,
+          "font_size": 18,
+          "shrink": true,
+          "max_width": 371.5,
+          "align": "center",
+          "color": "#ffffff"
+        }
+      ]
+    }
+  ]
+}

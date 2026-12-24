@@ -1,0 +1,27 @@
+{
+  "month": "November 2026",
+  "paid_on": "30 November 2026",
+  "company": { "name": "Neelgiri Tea Works", "address": "7 Station Road\nCoonoor 643101" },
+  "employee": {
+    "name": "Imran Sheikh",
+    "number": "NTW-0231",
+    "role": "Production planner",
+    "uan": "100000000000",
+    "pan": "ABCDE1234F",
+    "account": "Ending in 4417"
+  },
+  "days": { "month": 30, "paid": 30 },
+  "earnings": [
+    { "name": "Basic pay", "amount": 42000 },
+    { "name": "House rent allowance", "amount": 16800 },
+    { "name": "Special allowance", "amount": 14200 },
+    { "name": "Festival bonus", "amount": 5000 }
+  ],
+  "deductions": [
+    { "name": "Provident fund", "amount": 1800 },
+    { "name": "Professional tax", "amount": 200 },
+    { "name": "Salary advance", "amount": 5000 }
+  ],
+  "employer": [{ "name": "Provident fund", "amount": 1800 }],
+  "note": "Made by computer, so it needs no signature. Questions? Write to the payroll team before the 10th."
+}

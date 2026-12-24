@@ -1,0 +1,195 @@
+{
+  "version": 1,
+  "kind": "template",
+  "font_files": [{ "name": "Inter", "src": "fonts/Inter-Regular.ttf" }],
+  "styles": {
+    "text": { "font": "Inter", "font_size": 9.5, "color": "#1c1a17", "line_height": 1.45 },
+    "small": { "font": "Inter", "font_size": 8, "color": "#6d675c", "line_height": 1.4 },
+    "bold": { "font": "Inter", "font_size": 9.5, "color": "#1c1a17", "line_height": 1.45, "bold": true }
+  },
+  "pages": [
+    {
+      "type": "repeat",
+      "each": "chunk(receipts, 3)",
+      "as": "sheet",
+      "pages": [
+        {
+          "size": "A4",
+          "margins": 0,
+          "elements": [
+            {
+              "type": "repeat",
+              "each": "[index * 3]",
+              "as": "before",
+              "elements": [
+                {
+                  "type": "repeat",
+                  "each": "sheet",
+                  "as": "receipt",
+                  "elements": [
+                    {
+                      "type": "group",
+                      "id": "receipt",
+                      "transform": { "translate": [0, "{{index * 280.63}}"] },
+                      "elements": [
+                        { "type": "rect", "x": 0, "y": 0, "w": 138, "h": 280.63, "fill": "#ffce2e" },
+                        {
+                          "type": "text",
+                          "x": 24,
+                          "y": 26,
+                          "text": "{{receipt.month}}",
+                          "font": "Inter",
+                          "font_size": 50,
+                          "bold": true,
+                          "color": "#1c1a17",
+                          "letter_spacing": -2.4
+                        },
+                        {
+                          "type": "text",
+                          "x": 26,
+                          "y": 86,
+                          "text": "{{receipt.year}}",
+                          "font": "Inter",
+                          "font_size": 17,
+                          "color": "#1c1a17"
+                        },
+                        {
+                          "type": "text",
+                          "x": 26,
+                          "y": 226,
+                          "text": "Receipt",
+                          "style": "small",
+                          "color": "#1c1a17"
+                        },
+                        {
+                          "type": "text",
+                          "x": 26,
+                          "y": 237,
+                          "text": "{{before + index + 1}} of {{len(receipts)}}",
+                          "style": "bold"
+                        },
+                        {
+                          "type": "text",
+                          "x": 166,
+                          "y": 30,
+                          "text": "Rent receipt",
+                          "font": "Inter",
+                          "font_size": 17,
+                          "bold": true,
+                          "color": "#1c1a17",
+                          "letter_spacing": -0.3
+                        },
+                        {
+                          "type": "text",
+                          "x": 391,
+                          "y": 28,
+                          "text": "{{inr(rent)}}",
+                          "font": "Inter",
+                          "font_size": 20,
+                          "bold": true,
+                          "color": "#1c1a17",
+                          "max_width": 168,
+                          "align": "right",
+                          "letter_spacing": -0.4
+                        },
+                        {
+                          "type": "text",
+                          "x": 166,
+                          "y": 66,
+                          "text": "",
+                          "max_width": 393,
+                          "font": "Inter",
+                          "font_size": 10.5,
+                          "color": "#1c1a17",
+                          "line_height": 1.55,
+                          "markdown": "Received from **{{tenant}}** the sum of **{{inr_words(rent)}}** as rent for {{receipt.from}} to {{receipt.to}}, for the home at {{home}}."
+                        },
+                        { "type": "text", "x": 166, "y": 150, "text": "Paid by", "style": "small" },
+                        { "type": "text", "x": 166, "y": 161, "text": "{{receipt.paid_by}}", "style": "bold" },
+                        { "type": "text", "x": 276, "y": 150, "text": "Received on", "style": "small" },
+                        {
+                          "type": "text",
+                          "x": 276,
+                          "y": 161,
+                          "text": "{{receipt.received}}",
+                          "style": "bold"
+                        },
+                        { "type": "text", "x": 166, "y": 212, "text": "Landlord", "style": "small" },
+                        { "type": "text", "x": 166, "y": 223, "text": "{{landlord.name}}", "style": "bold" },
+                        {
+                          "type": "text",
+                          "x": 166,
+                          "y": 237,
+                          "text": "PAN {{landlord.pan}}",
+                          "style": "text"
+                        },
+                        {
+                          "type": "line",
+                          "x1": 414,
+                          "y1": 236,
+                          "x2": 559,
+                          "y2": 236,
+                          "stroke": "#1c1a17",
+                          "stroke_width": 0.75
+                        },
+                        {
+                          "type": "text",
+                          "x": 414,
+                          "y": 241,
+                          "text": "Signature of the landlord",
+                          "style": "small"
+                        },
+                        {
+                          "type": "if",
+                          "when": "receipt.paid_by == 'Cash' && rent > 5000",
+                          "elements": [
+                            {
+                              "type": "rect",
+                              "x": 504,
+                              "y": 146,
+                              "w": 55,
+                              "h": 66,
+                              "fill": "none",
+                              "stroke": "#a39c8e",
+                              "stroke_width": 0.75,
+                              "dash": [2, 2]
+                            },
+                            {
+                              "type": "text",
+                              "x": 504,
+                              "y": 163,
+                              "text": "Revenue\nstamp\nhere",
+                              "style": "small",
+                              "max_width": 55,
+                              "align": "center"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "if",
+                          "when": "index > 0",
+                          "elements": [
+                            {
+                              "type": "line",
+                              "x1": 0,
+                              "y1": 0,
+                              "x2": 595.28,
+                              "y2": 0,
+                              "stroke": "#1c1a17",
+                              "stroke_width": 0.5,
+                              "dash": [4, 4]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

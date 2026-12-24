@@ -6,7 +6,7 @@ import { loadEngine } from "../packages/core/src/index.ts";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url));
 const engine = await loadEngine(read("demo/public/engine.wasm"));
-const files = { "fonts/Inter-Regular.ttf": `data:font/ttf;base64,${read("examples/fonts/Inter-Regular.ttf").toString("base64")}` };
+const files = Object.fromEntries(["Inter", "NotoSansDevanagari"].map((name) => `fonts/${name}-Regular.ttf`).map((path) => [path, `data:font/ttf;base64,${read(`examples/${path}`).toString("base64")}`]));
 const example = (name) => [read(`examples/${name}.template.json`).toString(), read(`examples/${name}.data.json`).toString()];
 const guide = read("docs/agent-guide.md").toString().split("## A complete example")[1].split("```json\n").slice(1, 3).map((part) => part.split("\n```")[0]);
 
@@ -65,4 +65,33 @@ printed("menu", ...example("menu"), 1);
 printed("ticket", ...example("ticket"), 1);
 printed("course", ...example("course"), 4);
 assert.equal(times(printed("card", ...example("card"), 1), "Kittiwake"), 2, "card: the name of the boat in the text and on its side");
+
+// The Indian ones. The tax is split inside the state of the seller, and is one tax outside it.
+const rupees = (n) => `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const [gstTemplate, gstData] = example("gst");
+const bill = JSON.parse(gstData);
+const taxable = sum(bill.items.map(({ qty, rate }) => qty * rate));
+const tax = sum(bill.items.map(({ qty, rate, tax_rate }) => Math.round(qty * rate * tax_rate) / 100));
+const total = Math.round(taxable + tax);
+const home = printed("gst", gstTemplate, gstData, 1);
+for (const amount of [taxable, tax, total]) assert.ok(home.includes(`"${rupees(amount)}"`), `gst: ${rupees(amount)}`);
+assert.equal(total, 48265);
+assert.match(home, /Rupees Forty Eight Thousand Two Hundred Sixty Five Only/);
+assert.match(home, /"CGST".*"SGST"/s);
+assert.doesNotMatch(home, /IGST/);
+const away = printed("gst, another state", gstTemplate, JSON.stringify({ ...bill, supply: { state: "Kerala", state_code: "32" } }), 1);
+assert.match(away, /"IGST"/);
+assert.doesNotMatch(away, /CGST|SGST/);
+assert.ok(away.includes(`"${rupees(total)}"`), "gst: the same total in another state");
+
+const rent = printed("rent", ...example("rent"), 4);
+assert.equal(times(rent, "Signature of the landlord"), 12, "rent: one receipt for each month");
+assert.equal(times(rent, "Revenue"), JSON.parse(example("rent")[1]).receipts.filter((one) => one.paid_by === "Cash").length, "rent: a stamp only for cash");
+
+const [salaryTemplate, salaryData] = example("salary");
+const { earnings, deductions } = JSON.parse(salaryData);
+const net = sum(earnings.map((one) => one.amount)) - sum(deductions.map((one) => one.amount));
+assert.ok(printed("salary", salaryTemplate, salaryData, 1).includes(`"${rupees(net)}"`), "salary: the net pay");
+assert.match(printed("upi", ...example("upi"), 1), /upi:\/\/pay\?pa=meenatea@example/);
+printed("biodata", ...example("biodata"), 1);
 console.log("examples ok");

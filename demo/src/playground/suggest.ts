@@ -19,10 +19,10 @@ export type Blank = {
 };
 
 const FUNCTIONS: [string, string][] = [
-  ["sum", "Adds up a list"], ["inr", "₹1,71,000.00"], ["number", "171,000.00"], ["percent", "0.18 becomes 18%"], ["round", "Rounds to 2 places"],
+  ["sum", "Adds up a list"], ["inr", "₹1,71,000.00"], ["inr_words", "Rupees One Lakh Only"], ["number", "171,000.00"], ["percent", "0.18 becomes 18%"], ["round", "Rounds to 2 places"],
   ["if", "if(test, yes, no)"], ["count", "How many entries"], ["avg", "The average"], ["min", "The smallest"], ["max", "The largest"],
   ["floor", "Rounds down"], ["ceil", "Rounds up"], ["abs", "Without the minus"], ["upper", "ALL CAPITALS"], ["lower", "all small letters"],
-  ["len", "How many letters"], ["concat", "Joins texts"],
+  ["len", "How many letters"], ["concat", "Joins texts"], ["url", "Safe in a link or QR code"],
 ];
 
 /** The placeholder around the caret, also while it has no end yet. */
