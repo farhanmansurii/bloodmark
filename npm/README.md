@@ -122,6 +122,10 @@ You can step in at each point, because everything between the steps is plain JSO
 
 Bloodmark is new. Look at your PDFs before you depend on them.
 
-The engine is written in [Blood](https://blood-lang.org), a new language by Anomaly. Thanks to its makers. Bloodmark is an independent project and is not endorsed by Anomaly.
+## Thanks
+
+The engine is written in [Blood](https://blood-lang.org), a new language by [Anomaly](https://anoma.ly). Its code is [on GitHub](https://github.com/anomalyco/blood). Thanks to its developers: [kitlangton](https://github.com/kitlangton), [hearnadam](https://github.com/hearnadam), [kommander](https://github.com/kommander) and [all the other contributors](https://github.com/anomalyco/blood/graphs/contributors).
+
+Bloodmark is an independent project and is not endorsed by Anomaly.
 
 MIT licence

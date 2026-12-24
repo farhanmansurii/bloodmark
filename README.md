@@ -163,7 +163,9 @@ If you are curious about Blood, start with [the engine](engine) and the [archite
 
 ## Thanks
 
-To the makers of [Blood](https://blood-lang.org) at Anomaly, for the language and its `image` package. The site uses the fonts [Gloock](demo/public/fonts/Gloock-OFL.txt) and [Familjen Grotesk](demo/public/fonts/FamiljenGrotesk-OFL.txt), both under the Open Font License.
+To the developers of [Blood](https://github.com/anomalyco/blood) at [Anomaly](https://anoma.ly), for the language and its `image` package: [kitlangton](https://github.com/kitlangton), [hearnadam](https://github.com/hearnadam), [kommander](https://github.com/kommander) and [all the other contributors](https://github.com/anomalyco/blood/graphs/contributors). If you like Bloodmark, give [their repository](https://github.com/anomalyco/blood) a star too.
+
+The site uses the fonts [Gloock](demo/public/fonts/Gloock-OFL.txt) and [Familjen Grotesk](demo/public/fonts/FamiljenGrotesk-OFL.txt), both under the Open Font License.
 
 Bloodmark is an independent project. It is not made or endorsed by Anomaly.
 
