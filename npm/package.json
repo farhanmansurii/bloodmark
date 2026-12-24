@@ -1,6 +1,6 @@
 {
   "name": "bloodmark",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Makes PDFs from a template and data, and stops the wrong ones. For the command line, Node and the browser.",
   "keywords": ["pdf", "pdf-generation", "template", "invoice", "report", "certificate", "json", "webassembly", "blood", "ai-agents"],
   "homepage": "https://bloodmark-pdf.vercel.app",

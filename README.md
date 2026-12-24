@@ -14,6 +14,8 @@ Somebody writes `{{totl}}` in a template, and 2,500 people get a broken invoice.
 The data has no "totl". Did you mean "total"?
 ```
 
+**Design a page once. Fill it with any data. Free and open source.**
+
 Bloodmark is a PDF engine. A template and data go in, a correct PDF comes out: an invoice, a ticket, a report, a certificate, any document. It is made for people and for AI agents, and it is written in [Blood](https://blood-lang.org).
 
 - **Numbers you can trust.** Totals are exact and count every row, also when a table runs over three pages.
@@ -36,6 +38,37 @@ You give it two files. The **template** is the look of the page, with gaps such 
 4. **Write.** It writes these places as a PDF, or hands them to the browser, which paints them on the screen.
 
 Steps 1 to 3 are the same for the PDF and the screen, so what you see is what you print. No web browser is involved in making the PDF. That makes it small and quick.
+
+## Use it anywhere
+
+Think of Bloodmark as a transformer: JSON goes in, a finished page comes out. It opens no files and calls no network by itself, so it fits wherever your data is. This is a whole invoice service in Node:
+
+```js
+import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
+import { loadEngine } from "bloodmark";
+
+const engine = await loadEngine();
+const template = readFileSync("invoice.json", "utf8");
+
+createServer(async (request, response) => {
+  const data = await new Response(request).text();
+  const filled = engine.fill(template, data);
+  if (filled.ok) response.setHeader("content-type", "application/pdf").end(engine.pdf(filled.document));
+  else response.writeHead(422, { "content-type": "application/json" }).end(JSON.stringify(filled.problems));
+}).listen(3000);
+```
+
+You can step in at each point, because everything between the steps is plain JSON:
+
+| You want to | Do this |
+|---|---|
+| change the look | edit the template: page size, colors, places, your own TrueType fonts and pictures |
+| use one look for many people | keep the template and send other data |
+| make templates from code | build the JSON in any language, there is no special syntax around it |
+| change a page after it is filled | edit the document that `fill` returns, then draw it |
+| show it on the screen | `render` and `paintPage` draw the same page on a canvas |
+| only find mistakes | `check` returns a list of problems and makes no PDF |
 
 ## What it can do
 
