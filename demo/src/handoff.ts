@@ -2,10 +2,14 @@
 
 const CACHE = "bloodmark-handoff";
 
+/** True when the work already goes to another page, so leaving loses nothing. */
+export let isLeaving = false;
+
 /** `mark` is the key that the other page looks for. */
 export async function handOver(mark: string, work: object, page: string) {
   await (await caches.open(CACHE)).put("/work", new Response(JSON.stringify(work)));
   sessionStorage.setItem(mark, "cache");
+  isLeaving = true;
   location.assign(page);
 }
 

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { formatJson, isName, makeTemplate, nameFrom, readPicture, textsOf, type Blank, type Box, type Picture, type Problem, type Words } from "@bloodmark/core";
 import { Button, IconButton, Menu, toast } from "@bloodmark/react/ui";
 import { handOver } from "../handoff";
+import { editByHand } from "./byhand";
 import { ChatGPT } from "./ChatGPT";
 import { fileName, save } from "./desk";
 import { run } from "./engine";
@@ -111,7 +112,7 @@ export function Template({ name, reading, onClose }: { name: string; reading: Re
     toast("Saved the template and its data", { note: "npx bloodmark render template.json --data data.json -o new.pdf" });
   };
   const files = () => Object.fromEntries(Object.entries((assets ?? {}) as Record<string, { data: string }>).map(([name, { data }]) => [name, data.startsWith("data:") ? data : `data:${name.endsWith(".png") ? "image/png" : name.endsWith(".jpg") ? "image/jpeg" : "font/ttf"};base64,${data}`]));
-  const go_on = (mark: string, work: object, page: string) => handOver(mark, work, page).catch(() => toast("This browser window cannot keep files", { tone: "problem", note: "Save the template, and open it there." }));
+  const tooFull = () => { toast("This browser window cannot keep files", { tone: "problem", note: "Save the template, and open it there." }); };
   const { assets: _, ...open } = template as Record<string, unknown>;
 
   const words = at ? texts.get(blankOf.get(at)?.id ?? "") : undefined;
@@ -120,10 +121,10 @@ export function Template({ name, reading, onClose }: { name: string; reading: Re
       <header className="tl-bar">
         <Button kind="ghost" icon="left" onClick={onClose}>All pages</Button>
         <h1>{name}</h1>
+        <Button icon="pencil" onClick={() => editByHand(name, drawn.document).catch(tooFull)}><span className="tl-wide">Edit by hand</span><span className="tl-short">Edit</span></Button>
         <Menu label="More" align="end" items={[
           { label: "Save the template and data", icon: "download", onSelect: saveTemplate },
-          { label: "Go on in the playground", icon: "code", onSelect: () => go_on("bloodmark:template", { name, template: formatJson(open), data: formatJson(data), files: files() }, "playground.html") },
-          { label: "Edit this page by hand", icon: "pencil", onSelect: () => go_on("bloodmark:handoff", { name, document: drawn.document, files: {} }, "editor.html") },
+          { label: "Go on in the playground", icon: "code", onSelect: () => handOver("bloodmark:template", { name, template: formatJson(open), data: formatJson(data), files: files() }, "playground.html").catch(tooFull) },
         ]}>More</Menu>
         <Button kind="primary" icon="download" busy={saving} onClick={savePdf}>Save PDF</Button>
       </header>

@@ -11,9 +11,12 @@ import "@bloodmark/react/editor.css";
 import "./editor.css";
 import { takeOver } from "./handoff";
 import { EXAMPLES } from "./playground/examples";
+import { pdfTools } from "./tools/plugin";
 
 const LAST = "bloodmark:document";
 const FILES = "bloodmark-document-files";
+
+const PLUGINS = [pdfTools];
 
 type Work = { id?: string; name: string; document?: Doc; notice?: string };
 
@@ -35,11 +38,11 @@ const withFiles = (document: Doc, files: Files): Doc => ({ ...document, assets: 
 async function handedOver(): Promise<Work | null> {
   try {
     const text = await takeOver("bloodmark:handoff");
-    const { name, document, files } = JSON.parse(text!) as { name: string; document: Doc | string; files?: Files };
+    const { name, document, files, notice = "This is a copy. Changes here do not go back to the template." } = JSON.parse(text!) as { name: string; document: Doc | string; files?: Files; notice?: string };
     const plain = typeof document === "string" ? (JSON.parse(document) as Doc) : document;
     // Large photos do not fit in the message. The playground also keeps them in this cache.
     const images = files ?? await filesIn("bloodmark-files");
-    return { name, document: withFiles(plain, images), notice: "This is a copy. Changes here do not go back to the template." };
+    return { name, document: withFiles(plain, images), notice };
   } catch {
     return null;
   }
@@ -127,6 +130,7 @@ function EditorPage(first: Work) {
       brand={<h1><a href="./playground.html" data-tip="Go to the playground">Bloodmark</a></h1>}
       actions={<ThemeMenu />}
       designs={DESIGNS}
+      plugins={PLUGINS}
     />
   );
 }

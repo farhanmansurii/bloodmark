@@ -48,8 +48,12 @@ npx bloodmark render invoice.json --data data.json -o invoice.pdf
 Drop a PDF on [the tools page](https://bloodmark-pdf.vercel.app/tools.html). Your browser does the work, so the file is not uploaded. There are no ads, no account and no watermark.
 
 - **Make it a template.** Your old invoice becomes a form. Type new values and save a new PDF with the same look, or take the template with you.
-- **Split and join** PDFs, and **reorder, turn or remove** pages. The pages are copied as they are, so nothing gets blurred.
-- **Sign** with your mouse or finger.
+- **Put pages in order.** Split, join, reorder, turn and remove. The pages are copied as they are, so nothing gets blurred. Photos become pages too.
+- **Write, sign and black out.** A page with a black box is saved as a picture, so what was under the box is gone and not only covered.
+- **Page numbers and a watermark** on every page.
+- **Make it smaller**, for mail and forms with a limit.
+- **Lock and unlock.** Save with a password (AES-256), or open a locked PDF with the password that you know.
+- **Take things out.** Pages as pictures, or the words as text or Markdown, for example for an AI.
 
 To run the same page on your own computer, also without internet:
 
@@ -67,7 +71,7 @@ npx bloodmark import invoice.pdf -o invoice.document.json   # its texts, shapes,
 
 **With your ChatGPT plan.** Bloodmark finds most blanks by itself. ChatGPT can find more and give them better names. OpenAI allows this only for a program on your own computer, so it works after `npx bloodmark tools` and not on the website. It sends the words of the PDF to OpenAI, never the file, and only when you press the button.
 
-A new PDF looks very close to the old one, not always the same to the last pixel. These parts are left out, and the page tells you when that happens: emoji fonts, soft shadows, some old kinds of pictures, and PDFs with a password. A scan is one picture, so it has no words to change. The fonts come out of your PDF and still belong to their makers. The signature is a drawing of your name, not a digital certificate.
+A new PDF looks very close to the old one, not always the same to the last pixel. Bloodmark reads all the usual kinds of fonts and pictures. We test it with 700 difficult PDFs from the tests of other readers. When something is left out or changed, the page tells you: for example, a font that is not in the PDF prints in a similar one, and some mixed colours are only close. A scan is one picture, so it has no words to change, and Bloodmark does not read them from the picture. It does not make Word or Excel files. The fonts come out of your PDF and still belong to their makers. The signature is a drawing of your name, not a digital certificate.
 
 ## With an AI agent
 

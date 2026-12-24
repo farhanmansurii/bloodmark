@@ -16,12 +16,20 @@ The data has no "totl". Did you mean "total"?
 
 **Design a page once. Fill it with any data. Free and open source.**
 
-Bloodmark is a PDF engine. A template and data go in, a correct PDF comes out: an invoice, a ticket, a report, a certificate, any document. It is made for people and for AI agents, and it is written in [Blood](https://blood-lang.org).
+Bloodmark is one PDF engine that does three jobs, on your own machine or in your browser:
+
+| | You give it | You get |
+|---|---|---|
+| **Make** | a template and data | a correct PDF, or a list of what is wrong: an invoice, a ticket, a report, any document |
+| **Reuse** | a PDF that you already have | a template with the same look, which you fill again and again |
+| **Handle** | any PDFs | the pages in a new order, signed, numbered, blacked out, smaller, locked, or as text |
+
+It is made for people and for AI agents, and it is written in [Blood](https://blood-lang.org).
 
 - **Numbers you can trust.** Totals are exact and count every row, also when a table runs over three pages.
 - **Problems, not surprises.** A wrong name, a missing file or a letter that the font does not have is reported with its line and a way to fix it.
 - **The same page everywhere.** The browser, Node and the command line use one engine, so the preview is the PDF.
-- **No browser on the server.** It is one program of 2.7 MB. It prints the example report in about 0.02 seconds on an Apple M1.
+- **No browser on the server.** It is one program of 3.3 MB. It prints the example report in about 0.02 seconds on an Apple M1.
 
 > [!NOTE]
 > Bloodmark is new, and so is Blood, which is early pre-alpha. Try it, and look at your PDFs before you depend on them. The [JSON format](FORMAT.md) is the part that we promise to keep stable.
@@ -33,8 +41,12 @@ Bloodmark is a PDF engine. A template and data go in, a correct PDF comes out: a
 Drop a PDF on [the tools page](https://bloodmark-pdf.vercel.app/tools.html). Your browser does the work, so the file is not uploaded. There are no ads, no account and no watermark.
 
 - **Make it a template.** Your old invoice becomes a form. Type new values and save a new PDF with the same look, or take the template with you.
-- **Split and join** PDFs, and **reorder, turn or remove** pages. The pages are copied as they are, so nothing gets blurred.
-- **Sign** with your mouse or finger.
+- **Put pages in order.** Split, join, reorder, turn and remove. The pages are copied as they are, so nothing gets blurred. Photos become pages too.
+- **Write, sign and black out.** A page with a black box is saved as a picture, so what was under the box is gone and not only covered.
+- **Page numbers and a watermark** on every page.
+- **Make it smaller**, for mail and forms with a limit.
+- **Lock and unlock.** Save with a password (AES-256), or open a locked PDF with the password that you know.
+- **Take things out.** Pages as pictures, or the words as text or Markdown, for example for an AI.
 
 To run the same page on your own computer, also without internet:
 
@@ -44,7 +56,7 @@ npx bloodmark tools
 
 **With your ChatGPT plan.** Bloodmark finds most blanks by itself. ChatGPT can find more and give them better names. OpenAI allows this only for a program on your own computer, so it works after `npx bloodmark tools` and not on the website. It sends the words of the PDF to OpenAI, never the file, and only when you press the button.
 
-A new PDF looks very close to the old one, not always the same to the last pixel. These parts are left out, and the page tells you when that happens: emoji fonts, soft shadows, some old kinds of pictures, and PDFs with a password. A scan is one picture, so it has no words to change. The fonts come out of your PDF and still belong to their makers. The signature is a drawing of your name, not a digital certificate.
+A new PDF looks very close to the old one, not always the same to the last pixel. Bloodmark reads all the usual kinds of fonts and pictures. We test it with 700 difficult PDFs from the tests of other readers. When something is left out or changed, the page tells you: for example, a font that is not in the PDF prints in a similar one, and some mixed colours are only close. A scan is one picture, so it has no words to change, and Bloodmark does not read them from the picture. It does not make Word or Excel files. The fonts come out of your PDF and still belong to their makers. The signature is a drawing of your name, not a digital certificate.
 
 ## How it works
 
@@ -173,13 +185,13 @@ More in [the package](npm/README.md) and in [docs/sdk.md](docs/sdk.md), also for
 
 ## Built with Blood
 
-[Blood](https://github.com/anomalyco/blood) is a new systems language by [Anomaly](https://github.com/anomalyco). Its compiler became public in December 2026. Bloodmark shows what a whole program in it looks like: about 16,900 lines of Blood that read fonts, set text, divide tables over pages, and read and write PDF files.
+[Blood](https://github.com/anomalyco/blood) is a new systems language by [Anomaly](https://github.com/anomalyco). Its compiler became public in December 2026. Bloodmark shows what a whole program in it looks like: about 21,100 lines of Blood that read fonts, set text, divide tables over pages, and read and write PDF files.
 
 What Blood gives us:
 
-- **One engine, two homes.** The same code becomes a native command and the WebAssembly file that draws the page in your browser, 1.5 MB with gzip.
+- **One engine, two homes.** The same code becomes a native command and the WebAssembly file that draws the page in your browser, 1.7 MB with gzip.
 - **Services in the signature.** A function lists what it uses, such as the file system. So the browser and the tests can put something else in its place.
-- **Tests next to the code.** The engine has 129, and `blood test` repeats only those whose result can have changed.
+- **Tests next to the code.** The engine has 136, and `blood test` repeats only those whose result can have changed.
 - **Libraries in the box.** The engine uses Blood's own `image` package, and no other library.
 
 If you are curious about Blood, start with [the engine](engine) and the [architecture](ARCHITECTURE.md).

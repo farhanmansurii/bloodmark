@@ -27,7 +27,7 @@ A PDF from another program goes the other way:
 ```
 PDF --> objects and streams      engine/pdf_read.blood
           |
-          +--> copied pages      engine/pdf_pages.blood, for split, join, turn and sign
+          +--> copied pages      engine/pdf_pages.blood, for split, join, turn, sign, shrink and lock
           +--> document          engine/pdf_import.blood, with pdf_face.blood and font_build.blood for the fonts
                   |
                template + data   packages/core/src/template.ts, which finds the values that change
@@ -67,7 +67,7 @@ An agent in the browser uses `window.bloodmark`, which is made in `agent.ts` fro
 
 ## The PDF tools
 
-`demo/src/tools/` is one page for PDFs that exist. The engine runs in a worker. The pages on the screen are drawn from the imported document, but split, join, turn and sign copy the pages of the PDF itself, so a part that the import leaves out is still in the saved file.
+`demo/src/tools/` is one page for PDFs that exist. The engine runs in a worker. The pages on the screen are drawn from the imported document, but split, join, turn and sign copy the pages of the PDF itself, so a part that the import leaves out is still in the saved file. A page with a black box is the exception: `desk.ts` paints it as one picture and the old page is not copied, so nothing stays under the box.
 
 `npx bloodmark tools` (`npm/tools.mjs`) serves the same page on `127.0.0.1`. Only there can `npm/chatgpt.mjs` use the ChatGPT plan of the user, because OpenAI allows that login only for a program on their computer. The login stays in a file that only they can read. `npm/mcp.mjs` gives agents the same work as tools.
 
