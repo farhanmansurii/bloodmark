@@ -43,7 +43,7 @@ display list          letters, shapes and images, each with its place
 | `packages/editor` | The editor without a screen: commands, undo, snapping |
 | `packages/react` | The editor for React, and the shared parts of the interface in `ui/` |
 | `packages/elements` | The editor as the custom element `<page-editor>` |
-| `demo/` | The site: the landing page, the playground, the editor page and the docs page. The landing page is itself a Bloodmark template, in `demo/src/landing/page.ts` |
+| `demo/` | The site: the landing page, the playground, the editor page and the docs page. The documents on the landing page are one Bloodmark template, in `demo/src/landing/designs.ts` |
 
 ## The playground
 
