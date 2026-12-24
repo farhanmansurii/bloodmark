@@ -124,7 +124,7 @@ function EditorPage(first: Work) {
       autoFocus
       document={document} onChange={setDocument} name={name} onRename={setName} keep={keep}
       notice={first.notice}
-      brand={<h1><a href="./" data-tip="Go to the playground">Bloodmark</a></h1>}
+      brand={<h1><a href="./playground.html" data-tip="Go to the playground">Bloodmark</a></h1>}
       actions={<ThemeMenu />}
       designs={DESIGNS}
     />

@@ -27,6 +27,18 @@ npm run build:engine
 
 Add a small test when you change how something is calculated, placed or read.
 
+## Put the site online
+
+The site is a folder of plain files. Vercel cannot build the engine, so build on your machine and send the result:
+
+```sh
+npm run build:engine
+npx vercel build --prod
+npx vercel deploy --prebuilt --prod
+```
+
+The first time, `npx vercel login` and `npx vercel link` connect this folder to a Vercel project. Do not connect the Git repository there: a build on Vercel has no `engine.wasm`.
+
 ## Pull requests
 
 - One subject line per commit: `feat(editor): Add selection`.

@@ -113,7 +113,7 @@ function Docs() {
         <nav aria-label="Documents">
           {PAGES.map((p) => <a key={p.id} className="bm-btn" data-kind="ghost" href={`#${p.id}`} aria-current={p === page ? "page" : undefined} data-on={p === page || undefined}>{p.name}</a>)}
         </nav>
-        <a className="bm-btn docs-open" data-kind="secondary" href="./">Open the playground</a>
+        <a className="bm-btn docs-open" data-kind="secondary" href="./playground.html">Open the playground</a>
       </header>
       <div className="docs">
         <nav className="docs-list" aria-label="On this page">

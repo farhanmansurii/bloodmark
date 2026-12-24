@@ -1,0 +1,125 @@
+/* The engine draws the page. Here is only what a drawing cannot do: places, controls, focus, and the words before the engine is ready. */
+:root { color-scheme: light; --display: serif; --weight: 800; --ink: #1c1f26; --red: #d0121d; --pen: #1d3fb0; --bar: 64px; --out: cubic-bezier(0.22, 1, 0.36, 1); -webkit-text-size-adjust: 100%; scrollbar-width: thin; }
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; overflow-x: clip; background: #fff; color: var(--ink); font: 400 17px/1.42 Familjen, sans-serif; -webkit-font-smoothing: antialiased; font-kerning: none; -webkit-tap-highlight-color: transparent; }
+h1, h2, p { margin: 0; }
+button { font: inherit; color: inherit; }
+#page { overflow-x: clip; }
+canvas { display: block; pointer-events: none; }
+:focus-visible { outline: 3px solid var(--pen); outline-offset: 3px; border-radius: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* The bar */
+#bar { position: fixed; inset: 0 0 auto; z-index: 10; display: flex; align-items: center; height: var(--bar); padding: 0 max(32px, 2.8vw); background: #fff; overflow: hidden; user-select: none; -webkit-user-select: none; }
+#bar a { color: inherit; text-decoration: none; }
+.brand { display: flex; align-items: center; gap: 10px; font: var(--weight) 25px/1 var(--display), serif; letter-spacing: -0.01em; }
+.brand svg { display: block; overflow: visible; }
+#bar nav { display: flex; align-items: center; gap: 26px; margin-left: auto; }
+#bar nav a { position: relative; padding: 10px 0; }
+#bar .more { background: linear-gradient(currentColor, currentColor) 0 calc(100% - 9px) / 0 1.5px no-repeat; transition: background-size 260ms var(--out); }
+#bar .go { padding: 11px 17px; border-radius: 2px; background: var(--ink); color: #fff; font: inherit; transition: background-color 160ms, transform 160ms var(--out); }
+#bar .go:active { transform: scale(0.96); }
+
+/* The words of the bar wait for their font, but not for ever. */
+body:not(.ready) :is(.brand span, #bar nav) { animation: come 1ms 2500ms backwards; }
+@keyframes come { from { opacity: 0; } to { opacity: 1; } }
+
+/* The sheets lie behind everything, and the parts of the page go over them. */
+#stage { position: fixed; inset: var(--bar) 0 auto; height: var(--high, 100svh); touch-action: pan-y; }
+#sheets { width: 100%; height: 100%; opacity: 0; transition: opacity 300ms; }
+.ready #sheets { opacity: 1; }
+#stage.free { cursor: zoom-in; }
+#stage.free.open { cursor: zoom-out; }
+#story, #end { position: relative; z-index: 2; pointer-events: none; }
+:is(#first, #last, #words) :is(a, button, h1, h2, p) { pointer-events: auto; }
+h1, h2 { font: var(--weight) 44px/1.04 var(--display), serif; letter-spacing: -0.015em; text-wrap: balance; }
+
+/* The first sheet, and the last one */
+#first, #last { display: grid; justify-items: start; gap: 12px; }
+#first { position: fixed; right: max(32px, 2.8vw); bottom: 40px; width: min(560px, 42vw); }
+#last { position: absolute; right: max(32px, 2.8vw); bottom: 40px; width: min(560px, 42vw); opacity: 0; visibility: hidden; translate: 0 16px; transition: opacity 240ms, translate 240ms, visibility 0s 240ms; }
+#last.there { opacity: 1; visibility: visible; translate: 0 0; transition: opacity 420ms, translate 700ms var(--out); }
+:is(#first, #last) :is(h1, h2) { font-size: clamp(30px, 3vw, 50px); }
+:is(#first, #last) p { font-size: 18px; max-width: 46ch; }
+.ways { display: flex; flex-wrap: wrap; gap: 10px 12px; margin-top: 6px; }
+/* On a wide window the bar has the same links. */
+.links { display: none; gap: 22px; }
+.links a { color: inherit; text-underline-offset: 4px; }
+
+/* The words of the story. The next ones push the last ones out. */
+#words { position: sticky; top: calc(var(--bar) + var(--high)); width: fit-content; height: 0; }
+#words > div { position: absolute; left: 0; bottom: 0; width: min(620px, 100vw); padding: 30px 44px 36px max(32px, 2.8vw); background: #fff; clip-path: inset(100% 0 0 0); visibility: hidden; transition: clip-path 420ms var(--out), visibility 0s 420ms; }
+#words > div.past { clip-path: inset(0 0 100% 0); }
+#words > div.there { clip-path: inset(0); visibility: visible; transition: clip-path 640ms var(--out); }
+#words > div > * { translate: 0 40px; transition: translate 420ms var(--out); }
+#words > div.past > * { translate: 0 -40px; }
+#words.away > div.there { clip-path: inset(100% 0 0 0); }
+#words > div.there > * { translate: 0 0; transition: translate 800ms var(--out); }
+#words h2 { font-size: clamp(46px, 6vw, 96px); line-height: 1; }
+#words p { margin-top: 14px; font-size: clamp(17px, 1.35vw, 21px); max-width: 44ch; text-wrap: pretty; }
+.said { color: var(--red); }
+.said b { font: var(--weight) 1.45em/1.2 var(--display), serif; display: block; }
+#words #line { font: 700 clamp(17px, 1.75vw, 27px)/1.4 "Courier New", Courier, monospace; white-space: nowrap; }
+#line b { color: var(--red); transition: color 300ms 260ms; }
+#line i { display: inline-block; width: 0; overflow: hidden; vertical-align: bottom; font-style: normal; transition: width 420ms var(--out); }
+#line.right b { color: var(--ink); box-shadow: 0 2px 0 var(--ink); }
+#line.right i { width: 1ch; }
+#words :is(.hand, .finger) { margin-top: 4px; }
+#words .finger { display: none; }
+@media (hover: none) { #words .hand { display: none; } #words .finger { display: block; } }
+
+/* Buttons */
+.button { display: inline-block; padding: 13px 20px; border: 0; border-radius: 2px; background: var(--ink); color: #fff; font-size: 17px; line-height: 1.3; text-decoration: none; cursor: pointer; touch-action: manipulation; transition: transform 220ms var(--out), background-color 160ms; }
+.button.light { background: #e6eaee; color: var(--ink); }
+.button:active { transform: scale(0.96); transition-duration: 70ms; }
+.button:disabled { opacity: 0.6; cursor: progress; }
+
+/* Drawn words, with the real ones over them */
+.words { position: absolute; margin: 0; color: transparent; white-space: pre-wrap; }
+.words::selection { background: rgb(174 219 238 / 0.6); }
+
+/* The designs */
+#shelf { position: relative; z-index: 2; overflow: clip; background: #fff; }
+.design { position: absolute; display: block; }
+.design canvas { width: 100%; height: var(--high); background: #fff; box-shadow: 0 0 0 1px #d3dbe1; opacity: 0; position: relative; transform: perspective(900px) translateY(-90px) rotateX(-38deg) scale(1.12); transition: opacity 260ms calc(var(--nth, 0) * 45ms), transform 1000ms calc(var(--nth, 0) * 45ms) var(--out), box-shadow 200ms; }
+.design::before { content: ""; position: absolute; inset: 0 0 auto; height: var(--high); box-shadow: 0 0 0 1px #d3dbe1; }
+.seen .design.there::before { opacity: 0; }
+.seen .design.there canvas { opacity: 1; transform: none; }
+.seen .design.landed canvas { transition: transform 420ms var(--out), box-shadow 200ms; }
+.design::after { content: ""; position: absolute; left: 0; top: calc(var(--high) + 35px); width: var(--long); height: 1.5px; background: var(--ink); scale: 0 1; transform-origin: 0 50%; transition: scale 320ms var(--out); }
+.design:focus-visible::after { scale: 1 1; }
+
+/* Without the engine there are only the words. */
+.plain :is(#stage, #words, #shelf, #save) { display: none; }
+.plain :is(#first, #last) { position: static; width: auto; padding: 120px max(32px, 2.8vw) 40px; opacity: 1; visibility: visible; }
+body:not(.ready, .plain) :is(#first, #words, #last) { opacity: 0; }
+
+@media (hover: hover) {
+  #bar .more:hover { background-size: 100% 1.5px; }
+  #bar .go:hover, .button:hover { background: #343a46; }
+  .button.light:hover { background: #d6dde3; }
+  .seen .design.landed:hover canvas { transform: perspective(900px) translateY(-14px) rotateX(9deg) scale(1.04); box-shadow: 0 0 0 1px #aab4bd, 0 26px 30px -16px rgb(28 31 38 / 0.42); }
+  .design:hover::after { scale: 1 1; }
+}
+/* A phone on its side */
+@media (max-height: 499px) and (min-aspect-ratio: 105/100) {
+  #bar .more { display: none; }
+  #first, #last { gap: 8px; bottom: 20px; }
+  :is(#first, #last) p { font-size: 15px; }
+  :is(#first, #last) :is(h1, h2) { font-size: 26px; }
+  #words > div { width: 390px; padding: 16px 24px 18px max(32px, 2.8vw); }
+  #words h2 { font-size: 34px; }
+  #words p { margin-top: 6px; font-size: 15px; }
+}
+@media (max-width: 859px) and (min-height: 500px), (max-aspect-ratio: 105/100) {
+  #bar { padding: 0 20px; }
+  #bar .more, .brand span { display: none; }
+  #first, #last { left: 20px; right: 20px; bottom: auto; width: auto; }
+  #first { top: calc(var(--bar) + var(--foot)); }
+  #last { top: calc(100% - var(--high) + var(--foot)); }
+  :is(#first, #last) p { font-size: 16px; }
+  .links { display: flex; }
+  #words > div { width: 100vw; padding: 20px 20px 24px; }
+  #words p { margin-top: 8px; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }

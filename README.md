@@ -27,7 +27,7 @@ npm run build:engine
 npm run dev
 ```
 
-Open the address that it prints. The left side holds the data, the right side shows the pages while you type.
+Open the address that it prints for the landing page, and `/playground.html` to work with a template. There, the left side holds the data, the right side shows the pages while you type.
 
 ## Edit by hand
 

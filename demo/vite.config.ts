@@ -6,10 +6,13 @@ export default defineConfig({
   base: "./",
   build: {
     outDir: "dist",
+    // The editor waits for its document at the top level of a module.
+    target: "es2022",
     assetsInlineLimit: 0,
     rollupOptions: {
       input: {
-        playground: "index.html",
+        landing: "index.html",
+        playground: "playground.html",
         editor: "editor.html",
         docs: "docs.html",
       },
