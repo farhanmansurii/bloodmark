@@ -4,6 +4,8 @@ Every key that Bloodmark knows. To write your first file, start with the [guide]
 
 A file is a **template**, a design with `{{placeholders}}`, or a **document**, the filled result. Both have the same shape. The folder `schema/` has it as JSON Schema.
 
+Some keys are marked *(planned)*. The schema and this page have them, but the engine does not read them yet, and `check` tells you so. The [roadmap](ROADMAP.md) lists them.
+
 ## The file
 
 | Key | Meaning |
@@ -56,8 +58,8 @@ For a sheet with eight cards, `"each": "chunk(people, 8)", "as": "sheet"` gives 
 | `matrix` | the same as six numbers |
 | `clip` | shows only what is inside a shape: `{ "type": "rect", "x": 0, "y": 0, "w": 200, "h": 100, "radius": 8 }`, an `ellipse` with the same keys, or `{ "type": "path", "d": "..." }` |
 | `clip_rule` | `nonzero` or `evenodd` |
-| `hidden` | `true` leaves the element out, on the screen and in the PDF |
-| `name`, `meta` | for programs: a name for a list, and any JSON of your own. They never print and do not go into a PDF |
+| `hidden` *(planned)* | `true` leaves the element out, on the screen and in the PDF |
+| `name`, `meta` *(planned)* | for programs: a name for a list, and any JSON of your own. They never print and do not go into a PDF |
 | `locked`, `selectable`, `keep_inside`, `min_w`, `min_h`, `max_w`, `max_h` | limits for the editor. `keep_inside` is `page` or `parent` |
 
 ## Shapes
@@ -127,7 +129,7 @@ A scanner needs white around a code. When the page around it is not empty, set `
 | `align` | `left`, `center`, `right` or `justify`, inside `max_width` |
 | `line_height` | up to 4 it is a factor of the size, above 4 it is points. `1.2` without the key. A line with larger words grows with them |
 | `bold`, `italic`, `underline`, `strike`, `highlight`, `position`, `letter_spacing` | for the whole text, as in a run. A run turns one off with `false`, or with `"highlight": "none"` |
-| `fill`, `stroke`, `stroke_width`, `radius`, `padding` | a box around the words that grows with them, for a label or a note. `x`, `y` and `max_width` are then the box. `padding` is one number or `[top, right, bottom, left]` |
+| `fill`, `stroke`, `stroke_width`, `radius`, `padding` *(planned)* | a box around the words that grows with them, for a label or a note. `x`, `y` and `max_width` are then the box. `padding` is one number or `[top, right, bottom, left]`. Today, put the text in a `stack` with these keys |
 | `wrap` | `false` keeps the text on one line, also with a `max_width` |
 | `shrink` | template only: `true` makes the letters smaller until every line fits `max_width` without wrapping. `font_size` is then the largest size. The first line stays where it is, on the same height |
 | `auto_grow` | for the editor: the box gets wider while someone types |
@@ -140,10 +142,10 @@ A paragraph is a line of its own:
 |---|---|
 | `runs` | its words, see below |
 | `align`, `line_height` | for this paragraph only |
-| `space_before`, `space_after` | points above and below it |
-| `list` | `bullet`, `number`, or `check` with a small box. `"checked": true` ticks the box |
-| `level` | `1` to `3` puts a list inside a list. Numbers go 1. 2., then a. b., then i. ii. |
-| `quote` | `true` moves the words in and puts a bar on their left |
+| `space_before`, `space_after` *(planned)* | points above and below it |
+| `list` | `bullet` or `number`. Planned: `check` with a small box, and `"checked": true` ticks it |
+| `level` *(planned)* | `1` to `3` puts a list inside a list. Numbers go 1. 2., then a. b., then i. ii. |
+| `quote` *(planned)* | `true` moves the words in and puts a bar on their left |
 
 A run is a piece of text with one look:
 
@@ -307,16 +309,18 @@ A document has no stacks and rows: filling gives every element its place.
 |---|---|
 | `"text": "Sailed by {{boat.skipper}}"` | a value or a formula inside a text |
 | `"x": "{{48 + index * 40}}"` | one formula alone keeps its kind, here a number |
-| `{ "type": "repeat", "each": "rooms", "as": "room", "elements": [] }` | prints the elements once for each item. `index` counts from 0. Without `as`, the item is called `item`. A `repeat` inside has its own `index`; a `let` keeps the one from outside |
+| `{ "type": "repeat", "each": "rooms", "as": "room", "elements": [] }` | prints the elements once for each item. `index` counts from 0. Without `as`, the item is called `item`. A `repeat` inside has its own `index` |
 | `{ "type": "if", "when": "boat.phone ?? false", "elements": [] }` | prints the elements when the value is there and is not `0`, `false` or empty |
 
-A value that is used more than once gets a name with `let`, on the file or on a `repeat`: `"let": { "size": "{{min(90, 400 / len(person.name))}}", "blue": "#0b44b5" }`. On a `repeat` it is worked out for each item. A name can use the ones before it.
+Planned: a value that is used more than once gets a name with `let`, on the file or on a `repeat`: `"let": { "size": "{{min(90, 400 / len(person.name))}}", "blue": "#0b44b5" }`. On a `repeat` it is worked out for each item. A name can use the ones before it.
 
-- Operators: `+ - * / %`, `== != < <= > >=`, `&& || !`, `a ? b : c`, and `a ?? b`, which is `b` when `a` is empty or missing.
-- Numbers to text: `inr(x)`, `number(x, 2)`, `percent(x, 0)`, `round(x, 2)`.
+- Operators: `+ - * / %`, `== != < <= > >=`, `&& || !`, `a ? b : c`, and `a ?? b`, which is `b` when `a` is `null` or missing. An empty text counts as a value.
+- Numbers to text: `inr(x)`, `inr_words(x)`, `number(x, 2)`, `percent(x, 0)`, `round(x, 2)`.
 - Lists: `sum`, `avg`, `min`, `max`, `count`, `len`. A name after a list takes that field of every item: `sum(days.km)`. Others: `floor`, `ceil`, `abs`, `if`, `concat`, `upper`, `lower`.
+- `inr_words(59019.5)` is "Rupees Fifty Nine Thousand Nineteen and Fifty Paise Only".
+- `url(name)` makes a text safe inside a link or a QR code: `"upi://pay?pa={{upi}}&pn={{url(name)}}&cu=INR"`.
 - More for lists: `chunk(people, 8)` makes lists of 8, `join(people.name, ", ", " and ")` makes "Asha, José and Zoë" and leaves out empty ones.
-- Days: `date(day, "D MMMM YYYY")` prints `2026-12-23` as 23 December 2026. `add_days(day, 30)` and `days_between(from, to)` count with them. The signs are `D DD`, `ddd dddd`, `M MM MMM MMMM`, `YY YYYY`, `H HH mm`. Words stand in `[ ]`. A time that ends in `Z` needs the clock that counts: `date(sent, "D MMM YYYY", "+05:30")`.
+- Planned, days: `date(day, "D MMMM YYYY")` prints `2026-12-23` as 23 December 2026. `add_days(day, 30)` and `days_between(from, to)` count with them. Until then, write a date in the data as it has to print. The signs are `D DD`, `ddd dddd`, `M MM MMM MMMM`, `YY YYYY`, `H HH mm`. Words stand in `[ ]`. A time that ends in `Z` needs the clock that counts: `date(sent, "D MMM YYYY", "+05:30")`.
 - Inside a `repeat`, `tables.id` is the table of the same item.
 - Numbers are exact to six decimals, up to about 9 trillion. Sums of money do not drift.
 - A name that the data does not have is a problem, never a silent zero. `null` prints as nothing.

@@ -135,8 +135,10 @@ Any value in the template can be a formula in `{{ }}`: `"text": "Sailed by {{boa
 
 - Names: `boat.name`, `days[0].km`. A name that the data does not have is an error. For an optional value write `{{boat.phone ?? ""}}`.
 - Operators: `+ - * / %`, `== != < <= > >=`, `&& || !`, `a ? b : c`, `a ?? b`.
-- Numbers to text: `inr(484300)` is ₹4,84,300.00, `number(8020, 0)` is 8,020, `percent(0.18)` is 18%.
+- Numbers to text: `inr(484300)` is ₹4,84,300.00, `inr_words(484300)` is Rupees Four Lakh Eighty Four Thousand Three Hundred Only, `number(8020, 0)` is 8,020, `percent(0.18)` is 18%.
 - Lists: `sum`, `avg`, `min`, `max`, `count`, `len`, over one field of every item: `{{sum(days.km)}}`. Others: `round(x, 2)`, `floor`, `ceil`, `abs`, `upper`, `lower`, `concat`.
+- There is no function for dates. Write a date in the data as it has to print, such as `"18 December 2026"`.
+- `url(name)` makes a text safe inside a link or a QR code: `"upi://pay?pa={{upi}}&pn={{url(name)}}&cu=INR"`.
 - `{ "type": "if", "when": "boat.phone ?? false", "elements": [...] }` prints its elements only when the value is there.
 - `{ "type": "repeat", "each": "rooms", "as": "room", "elements": [{ "type": "text", "x": 48, "y": "{{100 + index * 20}}", "text": "{{room.name}}" }] }` prints them once for each item.
 

@@ -106,6 +106,7 @@ You can step in at each point, because everything between the steps is plain JSO
 
 - **Text** with Markdown, mixed looks, and your own TrueType fonts.
 - **Tables** with totals, striped rows, cells with their own look, and a header on every page.
+- **Indian amounts**: `inr(484300)` prints ₹4,84,300.00, and `inr_words(484300)` prints it in words, with lakh and crore.
 - **Graphs**, QR codes, bar codes, pictures and shapes.
 - **Stacks and rows** that place their elements, so what comes after a long table moves down with it.
 - **Pages** of any size, with page numbers, a part that repeats on every page, and one page for each item of a list.
@@ -150,7 +151,25 @@ bloodmark check  examples/report.template.json --data examples/report.data.json
 bloodmark render examples/report.template.json --data examples/report.data.json -o report.pdf
 ```
 
-`check` lists every problem and changes nothing. `render` writes the PDF. The folder [examples](examples) has eleven templates to start from, such as a report, a certificate, a poster, a menu and name badges.
+`check` lists every problem and changes nothing. `render` writes the PDF.
+
+## Ready-made templates
+
+The folder [examples](examples) has sixteen, such as a report, a certificate, a poster, a menu and name badges. You can open each one in the [playground](https://bloodmark-pdf.vercel.app/playground.html) and change it there.
+
+Five are made for India:
+
+[![A GST invoice, rent receipts, a salary slip, a UPI poster and a biodata](docs/images/india.jpg)](https://bloodmark-pdf.vercel.app/playground.html?example=gst)
+
+| Template | What it does |
+|---|---|
+| [GST invoice](https://bloodmark-pdf.vercel.app/playground.html?example=gst) | CGST and SGST, or IGST for another state, the total in words, and a UPI code with the amount |
+| [Rent receipts](https://bloodmark-pdf.vercel.app/playground.html?example=rent) | twelve months on four pages, with a place for the revenue stamp when the rent is paid in cash |
+| [Salary slip](https://bloodmark-pdf.vercel.app/playground.html?example=salary) | earnings, deductions, and the net pay in words |
+| [UPI poster](https://bloodmark-pdf.vercel.app/playground.html?example=upi) | a payment code for the counter, in Hindi and English |
+| [Biodata](https://bloodmark-pdf.vercel.app/playground.html?example=biodata) | one page for the family |
+
+The names and numbers in them are made up. They are a start and no legal or tax advice, so check them with your accountant.
 
 ## With an AI agent
 
@@ -185,13 +204,13 @@ More in [the package](npm/README.md) and in [docs/sdk.md](docs/sdk.md), also for
 
 ## Built with Blood
 
-[Blood](https://github.com/anomalyco/blood) is a new systems language by [Anomaly](https://github.com/anomalyco). Its compiler became public in December 2026. Bloodmark shows what a whole program in it looks like: about 21,100 lines of Blood that read fonts, set text, divide tables over pages, and read and write PDF files.
+[Blood](https://github.com/anomalyco/blood) is a new systems language by [Anomaly](https://github.com/anomalyco). Its compiler became public in December 2026. Bloodmark shows what a whole program in it looks like: about 21,400 lines of Blood that read fonts, set text, divide tables over pages, and read and write PDF files.
 
 What Blood gives us:
 
 - **One engine, two homes.** The same code becomes a native command and the WebAssembly file that draws the page in your browser, 1.7 MB with gzip.
 - **Services in the signature.** A function lists what it uses, such as the file system. So the browser and the tests can put something else in its place.
-- **Tests next to the code.** The engine has 136, and `blood test` repeats only those whose result can have changed.
+- **Tests next to the code.** The engine has 137, and `blood test` repeats only those whose result can have changed.
 - **Libraries in the box.** The engine uses Blood's own `image` package, and no other library.
 
 If you are curious about Blood, start with [the engine](engine) and the [architecture](ARCHITECTURE.md).
