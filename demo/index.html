@@ -3,15 +3,24 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Bloodmark makes PDFs, and stops the wrong ones</title>
-    <meta name="description" content="Open a PDF and change it by hand, sign it or black it out, or fill a template with your data. Free, open source, and your files stay on your computer." />
+    <title>Free PDF editor, PDF tools and templates | Bloodmark</title>
+    <meta name="description" content="Edit, sign, merge and shrink PDFs in your browser, or make them from a template: GST invoice, rent receipt, salary slip and more. Free, no login, no upload." />
+    <link rel="canonical" href="https://bloodmark-pdf.vercel.app/" />
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Bloodmark" />
     <meta property="og:title" content="Bloodmark makes PDFs, and stops the wrong ones" />
-    <meta property="og:description" content="Edit, sign, join and black out PDFs in your browser, or make them from a template. Free, open source, and nothing is uploaded." />
+    <meta property="og:description" content="Edit, sign, merge and shrink PDFs in your browser, or make them from a template: GST invoice, rent receipt, salary slip and more. Free, no login, no upload." />
     <meta property="og:url" content="https://bloodmark-pdf.vercel.app/" />
-    <meta property="og:image" content="https://bloodmark-pdf.vercel.app/editor.jpg" />
+    <meta property="og:image" content="https://bloodmark-pdf.vercel.app/og/home.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="An invoice that says: You owe us {{totl}}. The wrong word is behind bars." />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#ffffff" />
+    <script type="application/ld+json">{ "@context": "https://schema.org", "@graph": [
+      { "@type": "WebSite", "name": "Bloodmark", "url": "https://bloodmark-pdf.vercel.app/" },
+      { "@type": "SoftwareApplication", "name": "Bloodmark", "url": "https://bloodmark-pdf.vercel.app/", "description": "A free, open source PDF engine with an editor, PDF tools and templates. It runs in the browser, in Node and on the command line.", "applicationCategory": "BusinessApplication", "operatingSystem": "Any, in a web browser", "isAccessibleForFree": true, "license": "https://opensource.org/license/mit", "image": "https://bloodmark-pdf.vercel.app/og/home.jpg", "offers": { "@type": "Offer", "price": 0, "priceCurrency": "INR" }, "sameAs": ["https://github.com/farhanmansurii/bloodmark", "https://www.npmjs.com/package/bloodmark"] }
+    ] }</script>
     <link rel="icon" href="./mark.svg" type="image/svg+xml" />
     <link rel="alternate" type="text/markdown" title="Guide for AI agents" href="./llms.txt" />
     <link rel="preload" href="./engine.wasm" as="fetch" crossorigin />
@@ -93,9 +102,21 @@
         <h2>What does your PDF need?</h2>
         <p>Pick a tool. No ads, no account, and your file stays in your browser.</p>
         <p class="told"></p>
-        <ul id="tools"></ul>
+        <ul id="tools" class="list"></ul>
       </section>
       <section id="shelf"></section>
+      <section id="india" class="part">
+        <h2>Made for India</h2>
+        <p>Fill one in and save the PDF. The rupees, the tax and the words follow by themselves.</p>
+        <ul class="list">
+          <li><a href="./gst-invoice-format.html"><b>GST invoice</b><span>CGST and SGST, or IGST, with a UPI code.</span></a></li>
+          <li><a href="./rent-receipt-format.html"><b>Rent receipts</b><span>Twelve months for your HRA claim.</span></a></li>
+          <li><a href="./salary-slip-format.html"><b>Salary slip</b><span>Earnings, deductions and the net pay.</span></a></li>
+          <li><a href="./upi-qr-code-poster.html"><b>UPI poster</b><span>For the counter, in Hindi and English.</span></a></li>
+          <li><a href="./biodata-format.html"><b>Biodata</b><span>One page for the family.</span></a></li>
+        </ul>
+        <p class="ways"><a class="button light" href="./formats.html">See them with pictures</a></p>
+      </section>
       <section id="build" class="part">
         <h2>Making thousands?</h2>
         <p>Fill a template with your data in Node, in a browser or from the command line. An AI agent can do it too.</p>

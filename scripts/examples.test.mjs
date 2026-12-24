@@ -94,4 +94,8 @@ const net = sum(earnings.map((one) => one.amount)) - sum(deductions.map((one) =>
 assert.ok(printed("salary", salaryTemplate, salaryData, 1).includes(`"${rupees(net)}"`), "salary: the net pay");
 assert.match(printed("upi", ...example("upi"), 1), /upi:\/\/pay\?pa=meenatea@example/);
 printed("biodata", ...example("biodata"), 1);
+for (const name of ["gst", "rent", "salary", "upi", "biodata"]) {
+  const { document } = engine.fill(...example(name), files);
+  assert.ok(Buffer.from(engine.pdf(document, { files })).equals(read(`demo/public/formats/${name}.pdf`)), `The sample PDF of "${name}" is old. Run: node --experimental-strip-types scripts/pictures.mjs`);
+}
 console.log("examples ok");

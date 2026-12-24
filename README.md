@@ -157,17 +157,17 @@ bloodmark render examples/report.template.json --data examples/report.data.json 
 
 The folder [examples](examples) has sixteen, such as a report, a certificate, a poster, a menu and name badges. You can open each one in the [playground](https://bloodmark-pdf.vercel.app/playground.html) and change it there.
 
-Five are made for India:
+Five are [made for India](https://bloodmark-pdf.vercel.app/formats.html):
 
-[![A GST invoice, rent receipts, a salary slip, a UPI poster and a biodata](docs/images/india.jpg)](https://bloodmark-pdf.vercel.app/playground.html?example=gst)
+[![A GST invoice, rent receipts, a salary slip, a UPI poster and a biodata](docs/images/india.jpg)](https://bloodmark-pdf.vercel.app/gst-invoice-format.html)
 
 | Template | What it does |
 |---|---|
-| [GST invoice](https://bloodmark-pdf.vercel.app/playground.html?example=gst) | CGST and SGST, or IGST for another state, the total in words, and a UPI code with the amount |
-| [Rent receipts](https://bloodmark-pdf.vercel.app/playground.html?example=rent) | twelve months on four pages, with a place for the revenue stamp when the rent is paid in cash |
-| [Salary slip](https://bloodmark-pdf.vercel.app/playground.html?example=salary) | earnings, deductions, and the net pay in words |
-| [UPI poster](https://bloodmark-pdf.vercel.app/playground.html?example=upi) | a payment code for the counter, in Hindi and English |
-| [Biodata](https://bloodmark-pdf.vercel.app/playground.html?example=biodata) | one page for the family |
+| [GST invoice](https://bloodmark-pdf.vercel.app/gst-invoice-format.html) | CGST and SGST, or IGST for another state, the total in words, and a UPI code with the amount |
+| [Rent receipts](https://bloodmark-pdf.vercel.app/rent-receipt-format.html) | twelve months on four pages, with a place for the revenue stamp when the rent is paid in cash |
+| [Salary slip](https://bloodmark-pdf.vercel.app/salary-slip-format.html) | earnings, deductions, and the net pay in words |
+| [UPI poster](https://bloodmark-pdf.vercel.app/upi-qr-code-poster.html) | a payment code for the counter, in Hindi and English |
+| [Biodata](https://bloodmark-pdf.vercel.app/biodata-format.html) | one page for the family |
 
 The names and numbers in them are made up. They are a start and no legal or tax advice, so check them with your accountant.
 

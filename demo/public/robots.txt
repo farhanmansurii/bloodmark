@@ -1,0 +1,5 @@
+# Everybody may read the site, also search engines and assistants that work with AI.
+User-agent: *
+Allow: /
+
+Sitemap: https://bloodmark-pdf.vercel.app/sitemap.xml

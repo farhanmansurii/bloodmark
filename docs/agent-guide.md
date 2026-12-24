@@ -197,6 +197,9 @@ In the folder `examples/` of the repository, and under the same path on the play
 | `year.template.json` | `year.data.json` | three graphs, a table and big numbers from the same rows |
 | `parts.template.json` | `parts.data.json` | a technical drawing, a table over three pages with sums |
 | `certificate.template.json` | `certificate.data.json` | a pattern from a `repeat`, centred text, a line that depends on the data |
+| `gst.template.json` | `gst.data.json` | an Indian invoice: CGST and SGST or IGST, `inr`, `inr_words`, a UPI code |
+| `rent.template.json` | `rent.data.json` | twelve rent receipts, three on a page, from one list |
+| `salary.template.json` | `salary.data.json` | an Indian salary slip with two tables beside each other |
 | `letter.template.json` | `letter.data.json` | a long text from the data with bold words and a list, a drawn signature, no files |
 
 A filled template is a **document**: fixed text, with no placeholders. `bloodmark fill template.json --data data.json -o document.json` writes one, and `render` accepts it. `--embed-source` stores that document inside the PDF, so `bloodmark pdf2json file.pdf` can read it back.

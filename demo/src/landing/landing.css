@@ -88,10 +88,12 @@ h1, h2 { font: var(--weight) 44px/1.04 var(--display), serif; letter-spacing: -0
 #price:focus { outline-width: 3px; }
 #sum { font-size: 17px; }
 #sum.wrong { color: var(--red); }
-#tools { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 0 40px; margin: 34px 0 0; padding: 0; list-style: none; }
-#tools :is(a, button) { display: grid; align-content: start; gap: 3px; width: 100%; height: 100%; padding: 17px 0 19px; border: 0; border-top: 1.5px solid var(--ink); background: none; color: inherit; font-size: 17px; text-align: left; text-decoration: none; cursor: pointer; }
-#tools b { font: var(--weight) 25px/1.2 var(--display), serif; }
-#build { padding-top: 60px; }
+.list { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 0 40px; margin: 34px 0 0; padding: 0; list-style: none; }
+.list :is(a, button) { display: grid; align-content: start; gap: 3px; width: 100%; height: 100%; padding: 17px 0 19px; border: 0; border-top: 1.5px solid var(--ink); background: none; color: inherit; font-size: 17px; text-align: left; text-decoration: none; cursor: pointer; }
+.list b { font: var(--weight) 25px/1.2 var(--display), serif; }
+:is(#india, #build) { padding-top: 60px; }
+#india { padding-bottom: 60px; }
+#india .list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 215px), 1fr)); }
 #build code { display: inline-block; max-width: 100%; padding: 14px 18px; border-radius: 2px; background: #e6eaee; font: 700 16px/1.5 "Courier New", Courier, monospace; overflow-wrap: anywhere; }
 
 /* The words on the last sheet */
@@ -150,7 +152,7 @@ body:not(.ready, .plain) :is(#words, #last) { opacity: 0; }
 
 @media (hover: hover) {
   #bar .more:hover { background-size: 100% 1.5px; }
-  #tools :is(a, button):hover b { text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 4px; }
+  .list :is(a, button):hover b { text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 4px; }
   #bar .go:hover, .button:hover { background: #343a46; }
   .button.light:hover { background: #d6dde3; }
   .seen .design.landed:hover canvas { transform: perspective(900px) translateY(-14px) rotateX(9deg) scale(1.04); box-shadow: 0 0 0 1px #aab4bd, 0 26px 30px -16px rgb(28 31 38 / 0.42); }

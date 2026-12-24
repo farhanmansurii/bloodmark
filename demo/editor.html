@@ -3,8 +3,19 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-    <title>Editor | Bloodmark</title>
-    <meta name="description" content="Open a PDF or start from a design, and change every text, table and picture by hand. Free, no account, and your files stay on your computer." />
+    <title>Free PDF editor online, no login or upload | Bloodmark</title>
+    <meta name="description" content="Open a PDF and change its texts, tables and pictures by hand, or start from a ready design. Free, no login, and your file stays on your computer." />
+    <link rel="canonical" href="https://bloodmark-pdf.vercel.app/editor.html" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Bloodmark" />
+    <meta property="og:title" content="Free PDF editor, no login or upload" />
+    <meta property="og:description" content="Open a PDF and change its texts, tables and pictures by hand, or start from a ready design. Free, no login, and your file stays on your computer." />
+    <meta property="og:url" content="https://bloodmark-pdf.vercel.app/editor.html" />
+    <meta property="og:image" content="https://bloodmark-pdf.vercel.app/og/home.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="An invoice that says: You owe us {{totl}}. The wrong word is behind bars." />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#e6e8ea" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#343638" />
     <link rel="icon" href="./mark.svg" type="image/svg+xml" />
@@ -15,6 +26,11 @@
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <h1>Free PDF editor</h1>
+      <p>Open a PDF or start from a ready design, and change texts, tables, pictures and shapes on the page. The editor runs in your browser, so it needs JavaScript. Your file is not uploaded.</p>
+      <p><a href="./tools.html">PDF tools</a> <a href="./formats.html">Free PDF formats for India</a> <a href="./">Bloodmark</a></p>
+    </noscript>
     <script type="module" src="/src/editor.tsx"></script>
   </body>
 </html>

@@ -1,8 +1,9 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { formats, inputs } from "./formats";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), formats()],
   base: "./",
   build: {
     outDir: "dist",
@@ -16,6 +17,7 @@ export default defineConfig({
         editor: "editor.html",
         docs: "docs.html",
         tools: "tools.html",
+        ...inputs,
       },
     },
   },

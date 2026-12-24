@@ -55,7 +55,7 @@ PDF --> objects and streams      engine/pdf_read.blood
 | `packages/editor` | The editor without a screen: commands, undo, snapping |
 | `packages/react` | The editor for React, and the shared parts of the interface in `ui/` |
 | `packages/elements` | The editor as the custom element `<page-editor>` |
-| `demo/` | The site: the landing page, the PDF tools, the playground, the editor page and the docs page. The documents on the landing page are one Bloodmark template, in `demo/src/landing/designs.ts` |
+| `demo/` | The site: the landing page, the PDF tools, the playground, the editor page and the docs page. The documents on the landing page are one Bloodmark template, in `demo/src/landing/designs.ts`. The pages about the Indian formats and the sitemap are made in `demo/formats.ts`, and their pictures and sample PDFs by `scripts/pictures.mjs` |
 
 ## The playground
 
