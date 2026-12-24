@@ -44,3 +44,15 @@ The first time, `npx vercel login` and `npx vercel link` connect this folder to 
 - One subject line per commit: `feat(editor): Add selection`.
 - Describe what a person sees differently. Add a picture when a page or the UI looks different.
 - The rules in [AGENTS.md](AGENTS.md) are for people too.
+
+## Publish to npm
+
+The package `bloodmark` is the folder `npm/`. Raise the `version` in `npm/package.json`, then:
+
+```sh
+npm run build:engine
+npm test
+cd npm && npm publish
+```
+
+`npm publish` puts the engine and the code of `packages/core` into the package first. npm can hold a new version until you approve it with your second factor on npmjs.com, or with `npm stage approve`. `npm view bloodmark version` shows what is public.

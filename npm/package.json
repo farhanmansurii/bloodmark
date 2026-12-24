@@ -1,0 +1,22 @@
+{
+  "name": "bloodmark",
+  "version": "0.1.0",
+  "description": "Makes PDFs from a template and data, and stops the wrong ones. For the command line, Node and the browser.",
+  "keywords": ["pdf", "pdf-generation", "template", "invoice", "report", "certificate", "json", "webassembly", "blood", "ai-agents"],
+  "homepage": "https://bloodmark-pdf.vercel.app",
+  "repository": { "type": "git", "url": "git+https://github.com/farhanmansurii/bloodmark.git", "directory": "npm" },
+  "bugs": "https://github.com/farhanmansurii/bloodmark/issues",
+  "license": "MIT",
+  "author": "Farhan Mansuri",
+  "type": "module",
+  "bin": { "bloodmark": "cli.mjs" },
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/types/index.d.ts", "node": "./node.mjs", "default": "./dist/index.js" },
+    "./engine.wasm": "./dist/engine.wasm",
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "cli.mjs", "node.mjs", "THIRD-PARTY-NOTICES.txt"],
+  "engines": { "node": ">=20" },
+  "scripts": { "prepack": "node ../scripts/build-npm.mjs" }
+}

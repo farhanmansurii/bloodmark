@@ -41,8 +41,11 @@ import { Editor } from "@bloodmark/react";
 
 ## Packages
 
+Only `bloodmark` is on npm. It has the engine, all of `@bloodmark/core` and the command, see [its README](../npm/README.md). The others are for work inside this repository.
+
 | Package | What it is for |
 |---|---|
+| `bloodmark` | the npm package, in the folder `npm/` |
 | `@bloodmark/core` | check, fill, draw and export in the browser and in Node, and read the source back out of a PDF |
 | `@bloodmark/schema` | the format as a Zod schema and as JSON Schema |
 | `@bloodmark/editor` | the editor without a screen: commands, undo, selection, mentions, limits |

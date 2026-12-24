@@ -40,10 +40,6 @@ export function pdfToJson(pdf: Uint8Array): unknown {
 }
 
 async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
-  if (typeof DecompressionStream === "undefined") {
-    const zlib = await import("node:zlib");
-    return new Uint8Array(zlib.inflateSync(bytes));
-  }
   const stream = new Blob([bytes as Uint8Array<ArrayBuffer>])
     .stream()
     .pipeThrough(new DecompressionStream("deflate"));

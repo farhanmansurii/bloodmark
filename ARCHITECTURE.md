@@ -39,6 +39,7 @@ display list          letters, shapes and images, each with its place
 | `packages/schema` | The format in Zod. It makes the JSON Schema in `schema/` and types a template for TypeScript |
 | `packages/core` | Loads the engine in the browser and in Node, paints pages, reads the document back out of a PDF |
 | `packages/node` | Runs the command line program from Node |
+| `npm/` | The npm package `bloodmark`: the engine, `packages/core` and the command in one. `scripts/build-npm.mjs` puts them together |
 | `packages/cli` | The `bloodmark` command as an npm package |
 | `packages/editor` | The editor without a screen: commands, undo, snapping |
 | `packages/react` | The editor for React, and the shared parts of the interface in `ui/` |

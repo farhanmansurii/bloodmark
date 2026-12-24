@@ -14,7 +14,7 @@ Somebody writes `{{totl}}` in a template, and 2,500 people get a broken invoice.
 The data has no "totl". Did you mean "total"?
 ```
 
-A template and data go in, a correct PDF comes out: an invoice, a ticket, a report, a certificate, any document. It is made for people and for AI agents, and its engine is written in [Blood](https://blood-lang.org).
+Bloodmark is a PDF engine. A template and data go in, a correct PDF comes out: an invoice, a ticket, a report, a certificate, any document. It is made for people and for AI agents, and it is written in [Blood](https://blood-lang.org).
 
 - **Numbers you can trust.** Totals are exact and count every row, also when a table runs over three pages.
 - **Problems, not surprises.** A wrong name, a missing file or a letter that the font does not have is reported with its line and a way to fix it.
@@ -23,6 +23,19 @@ A template and data go in, a correct PDF comes out: an invoice, a ticket, a repo
 
 > [!NOTE]
 > Bloodmark is new, and so is Blood, which is early pre-alpha. Try it, and look at your PDFs before you depend on them. The [JSON format](FORMAT.md) is the part that we promise to keep stable.
+
+## How it works
+
+Bloodmark is an engine: the part that does the work, without a window of its own. The [editor](https://bloodmark-pdf.vercel.app/editor.html), the [playground](https://bloodmark-pdf.vercel.app/playground.html) and the command line all call the same one, and so can your app.
+
+You give it two files. The **template** is the look of the page, with gaps such as `{{total}}`. The **data** is what goes in the gaps. Then the engine takes four steps:
+
+1. **Check.** It reads both files and collects every problem, each with its line and a way to fix it. With an error, it stops here and there is no PDF.
+2. **Fill.** It puts the data in the gaps, works out the sums, repeats what has to repeat, and divides long tables over pages. The result is a *document*: plain JSON in which nothing is left to work out.
+3. **Place.** It reads the shapes of the letters from the font, breaks the lines, and gives each letter, line and picture its exact place on the page.
+4. **Write.** It writes these places as a PDF, or hands them to the browser, which paints them on the screen.
+
+Steps 1 to 3 are the same for the PDF and the screen, so what you see is what you print. No web browser is involved in making the PDF. That makes it small and quick.
 
 ## What it can do
 
@@ -36,7 +49,13 @@ A template and data go in, a correct PDF comes out: an invoice, a ticket, a repo
 
 The quickest way is the [playground](https://bloodmark-pdf.vercel.app/playground.html): it runs in your browser and needs no account.
 
-To run it on your machine, you need Node 22 and [Blood 0.0.19 with its build tools](CONTRIBUTING.md#set-up), because the built engine is not in the repository.
+On your machine, with Node 20 or newer:
+
+```sh
+npx bloodmark render template.json --data data.json -o out.pdf
+```
+
+To work on Bloodmark itself, you need Node 22 and [Blood 0.0.19 with its build tools](CONTRIBUTING.md#set-up), because the built engine is not in the repository.
 
 ```sh
 npm install
@@ -52,7 +71,7 @@ Press **Edit by hand** in the playground, or open the [editor](https://bloodmark
 
 ## Make a PDF
 
-Build the command once:
+`npx bloodmark` needs only Node. The native program does the same and starts faster. Build it once:
 
 ```sh
 cd engine && blood build bloodmark.main --release -o .blood/bloodmark && cd ..
@@ -75,14 +94,14 @@ Give your agent [docs/agent-guide.md](docs/agent-guide.md). It is one page. The 
 ## In your app
 
 ```js
-import { loadEngine } from "@bloodmark/core";
+import { loadEngine } from "bloodmark"; // npm install bloodmark
 
-const engine = await loadEngine("/engine.wasm");
+const engine = await loadEngine(); // in the browser: loadEngine(address of bloodmark/engine.wasm)
 const { document } = engine.fill(template, data, files);
 const pdf = engine.pdf(document, { files });
 ```
 
-More in [docs/sdk.md](docs/sdk.md), also for the editor as a React component. The packages are not on npm yet.
+More in [the package](npm/README.md) and in [docs/sdk.md](docs/sdk.md), also for the editor as a React component. The editor is not on npm yet.
 
 ## Built with Blood
 
