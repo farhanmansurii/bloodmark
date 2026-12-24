@@ -335,7 +335,7 @@ pub fn parse_path(d: str) -> Vec<PathCmd> fails { Error } {
 }
 
 pub fn transform_path(cmds: Vec<PathCmd>, m: Matrix, page_h: f64) -> Vec<PathCmd> {
-    let out: Vec<PathCmd> = []
+    let out: Vec<PathCmd> = Vec.with_capacity(cmds.len())
     for cmd in cmds {
         match cmd {
             .Move(x, y) => {

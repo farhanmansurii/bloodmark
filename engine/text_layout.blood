@@ -381,7 +381,7 @@ priv fn emit_spaced(mut dl: DisplayList, text: str, font: Font, size: f64, extra
     let path: Vec<PathCmd> = []
     let at = 0.0
     for g in glyphs {
-        for cmd in move glyph_path(face, g.gid, at + g.x_off, g.y_off, size) { path.push(cmd) }
+        path = add_glyph(face, g.gid, at + g.x_off, g.y_off, size, move path)
         at += g.advance
     }
     if path.is_empty() { return }

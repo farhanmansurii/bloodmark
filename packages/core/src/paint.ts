@@ -50,7 +50,12 @@ export function readPicture(packed: Uint8Array): Picture {
   const u8 = () => packed[at++];
   const u32 = () => { at += 4; return view.getUint32(at - 4, true); };
   const f32 = () => { at += 4; return view.getFloat32(at - 4, true); };
-  const list = <T,>(n: number, read: () => T): T[] => Array.from({ length: n }, read);
+  // A plain loop: a page has thousands of path steps, and `Array.from` takes several times as long.
+  const list = <T,>(n: number, read: () => T): T[] => {
+    const all: T[] = [];
+    for (let i = 0; i < n; i++) all.push(read());
+    return all;
+  };
   const bytes = (n: number) => { at += n; return packed.subarray(at - n, at); };
 
   const version = u32();
@@ -82,7 +87,7 @@ export function readPicture(packed: Uint8Array): Picture {
         dash: list(u32(), f32),
         path: list(u32(), () => {
           const step = u8();
-          return { kind: step, p: list(step === 3 ? 6 : step === 4 ? 0 : 2, f32) };
+          return { kind: step, p: step === 3 ? [f32(), f32(), f32(), f32(), f32(), f32()] : step === 4 ? [] : [f32(), f32()] };
         }),
         // The built-in fonts have their own letter codes. The letters of a font file come as a shape with the words in UTF-8.
         text: (kind === 9 ? winAnsi : utf8).decode(bytes(u32())),

@@ -628,7 +628,7 @@ priv fn glyph_simple(font: TtfFont, at: u64, contours: i32, ox: f64, oy: f64, sc
     let inst_at = at + 10 + contours.to_u64() * 2
     let inst_len = ttf_u16(font.bytes, inst_at)
     let flag_at = inst_at + 2 + inst_len.to_u64()
-    let flags: Vec<u32> = []
+    let flags: Vec<u32> = Vec.with_capacity(points)
     let cursor = flag_at
     while flags.len() < points {
         if cursor >= font.bytes.len() { return path }
@@ -646,7 +646,7 @@ priv fn glyph_simple(font: TtfFont, at: u64, contours: i32, ox: f64, oy: f64, sc
             }
         }
     }
-    let xs: Vec<i32> = []
+    let xs: Vec<f64> = Vec.with_capacity(points)
     let x = 0
     for f in flags {
         if (f & 2) != 0 {
@@ -658,9 +658,9 @@ priv fn glyph_simple(font: TtfFont, at: u64, contours: i32, ox: f64, oy: f64, sc
             x += ttf_i16(font.bytes, cursor)
             cursor += 2
         }
-        xs.push(x)
+        xs.push(ox + x.to_f64() * scale)
     }
-    let ys: Vec<i32> = []
+    let ys: Vec<f64> = Vec.with_capacity(points)
     let y = 0
     for f in flags {
         if (f & 4) != 0 {
@@ -672,59 +672,43 @@ priv fn glyph_simple(font: TtfFont, at: u64, contours: i32, ox: f64, oy: f64, sc
             y += ttf_i16(font.bytes, cursor)
             cursor += 2
         }
-        ys.push(y)
+        ys.push(oy + y.to_f64() * scale)
     }
     let start: u64 = 0
     for end in ends {
         let last = end.to_u64()
         if start > last || last >= xs.len() { return path }
         // Build contour with implied on-curve midpoints.
-        let cx: Vec<f64> = []
-        let cy: Vec<f64> = []
-        let on: Vec<bool> = []
-        for p in start..=last {
-            cx.push(ox + xs[p].to_f64() * scale)
-            cy.push(oy + ys[p].to_f64() * scale)
-            on.push((flags[p] & 1) != 0)
-        }
-        let n = cx.len()
-        if n == 0 { start = last + 1; continue }
+        let n = last - start + 1
         let first_on = 0
         let found = false
         for p in 0..n {
-            if on[p] { first_on = p; found = true; break }
+            if (flags[start + p] & 1) != 0 { first_on = p; found = true; break }
         }
-        let sx = cx[0]
-        let sy = cy[0]
-        if !found {
-            sx = (cx[0] + cx[n - 1]) / 2.0
-            sy = (cy[0] + cy[n - 1]) / 2.0
-        } else {
-            sx = cx[first_on]
-            sy = cy[first_on]
-        }
+        let sx = if found { xs[start + first_on] } else { (xs[start] + xs[start + n - 1]) / 2.0 }
+        let sy = if found { ys[start + first_on] } else { (ys[start] + ys[start + n - 1]) / 2.0 }
         path.push(.Move(sx, sy))
         let px = sx
         let py = sy
         let step: u64 = 1
         while step <= n {
             let idx = (first_on + step) % n
-            if on[idx] {
-                path.push(.Line(cx[idx], cy[idx]))
-                px = cx[idx]
-                py = cy[idx]
+            if (flags[start + idx] & 1) != 0 {
+                path.push(.Line(xs[start + idx], ys[start + idx]))
+                px = xs[start + idx]
+                py = ys[start + idx]
             } else {
                 let next = (idx + 1) % n
-                let ex = cx[next]
-                let ey = cy[next]
-                if !on[next] {
-                    ex = (cx[idx] + cx[next]) / 2.0
-                    ey = (cy[idx] + cy[next]) / 2.0
+                let ex = xs[start + next]
+                let ey = ys[start + next]
+                if (flags[start + next] & 1) == 0 {
+                    ex = (xs[start + idx] + xs[start + next]) / 2.0
+                    ey = (ys[start + idx] + ys[start + next]) / 2.0
                 }
-                path = quad_to(move path, px, py, cx[idx], cy[idx], ex, ey)
+                path = quad_to(move path, px, py, xs[start + idx], ys[start + idx], ex, ey)
                 px = ex
                 py = ey
-                if on[next] { step += 1 }
+                if (flags[start + next] & 1) != 0 { step += 1 }
             }
             step += 1
         }
@@ -785,9 +769,12 @@ pub fn ttf_x_height(font: TtfFont) -> f64 {
 
 /// Glyph outline in a Y-up em square scaled to `size`, origin at the glyph position.
 pub fn glyph_path(font: TtfFont, gid: u32, x: f64, y: f64, size: f64) -> Vec<PathCmd> {
-    let scale = size / font.units.to_f64()
-    let path: Vec<PathCmd> = []
-    glyph_outline_at(font, gid, x, y, scale, 0, move path)
+    add_glyph(font, gid, x, y, size, [])
+}
+
+/// The same, at the end of a path that has other letters already.
+pub fn add_glyph(font: TtfFont, gid: u32, x: f64, y: f64, size: f64, move path: Vec<PathCmd>) -> Vec<PathCmd> {
+    glyph_outline_at(font, gid, x, y, size / font.units.to_f64(), 0, move path)
 }
 
 priv fn push_u16(mut out: Vec<u8>, v: u32) {
