@@ -168,3 +168,12 @@ export async function decode(uri: string): Promise<Photo> {
   ctx.drawImage(photo, 0, 0, canvas.width, canvas.height);
   return { w: photo.width, h: photo.height, canvas };
 }
+
+export function pickFiles(accept: string): Promise<File[]> {
+  const input = Object.assign(document.createElement("input"), { type: "file", accept });
+  return new Promise((done) => {
+    input.onchange = () => done([...(input.files ?? [])]);
+    input.oncancel = () => done([]);
+    input.click();
+  });
+}

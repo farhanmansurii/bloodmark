@@ -6,9 +6,10 @@ import { Icon } from "./ui";
 import type { Frame } from "./draw.ts";
 import { Guides, Tag } from "./canvas/Guides";
 import { Spaces } from "./canvas/Spaces";
-import { angleOf, center, map, MM, number, type Handle, type Matrix, type Rect } from "./geometry.ts";
+import { angleOf, center, map, number, type Handle, type Matrix, type Rect } from "./geometry.ts";
 import { blockOf } from "./insert/make.ts";
 import { canTurn, endsOf, gripOf, isPlainLine } from "./moves.ts";
+import { lengthIn, useUnit } from "./units.ts";
 import { boxAround, boxOnPage, useNow, useSession, useView, type Session } from "./session.ts";
 
 const HANDLES: Handle[] = ["n", "e", "s", "w", "nw", "ne", "se", "sw"];
@@ -45,6 +46,8 @@ function along({ el, m }: Frame, page: { w: number; h: number }): CSSProperties 
   };
 }
 
+const isText = ({ el }: Frame) => (el.type === "text" ? "" : undefined);
+
 export function Marks({ index }: { index: number }) {
   const session = useSession();
   useNow((s) => s.doc.pages[index]);
@@ -62,11 +65,14 @@ export function Marks({ index }: { index: number }) {
   const echoes = selection.flatMap((id) => { const frame = drawn.frames.get(id); return frame && !picked.includes(frame) ? [frame] : []; });
   const pointed = acting ? [] : hover.flatMap((id) => (selection.includes(id) ? [] : drawn.frames.get(id) ?? []));
   const outline = (frame: Frame) => { const { box, m } = gripOf(frame); return isPlainLine(frame.el) ? along(frame, drawn) : onPage(box, drawn, m); };
+  /** The group that people went into. */
+  const around = picked.length ? drawn.frames.get(picked[0].group ?? "") : undefined;
   return (
     <div className="ed-marks" aria-hidden="true">
-      {pointed.map((frame) => <i key={frame.el.id} className="ed-hover" data-every={frame.every || undefined} style={outline(frame)} />)}
+      {around && !acting && <i className="ed-around" style={outline(around)} />}
+      {pointed.map((frame) => <i key={frame.el.id} className="ed-hover" data-words-in={isText(frame)} data-every={frame.every || undefined} style={outline(frame)} />)}
       {echoes.map((frame) => <i key={frame.el.id} className="ed-one" data-every="" style={outline(frame)} />)}
-      {picked.length > 1 && picked.map((frame) => <i key={frame.el.id} className="ed-one" data-every={frame.every || undefined} style={outline(frame)} />)}
+      {picked.length > 1 && picked.map((frame) => <i key={frame.el.id} className="ed-one" data-words-in={isText(frame)} data-every={frame.every || undefined} style={outline(frame)} />)}
       {picked.length > 1 && <Several frames={picked} page={drawn} />}
       {picked.length === 1 && <Selected frame={picked[0]} page={drawn} />}
       <Guides index={index} page={drawn} />
@@ -79,9 +85,10 @@ export function Marks({ index }: { index: number }) {
 /** The places to pull at. A side shows its handle when there is room for it, and can be pulled without one too. None goes away during a drag: a finger holds on to it. */
 function Handles({ sides, wide, high, angle = 0 }: { sides: Handle[]; wide: number; high: number; angle?: number }) {
   const low = high < 20 && sides.length < 8;
+  const small = Math.min(wide, high) < 32 && !low ? "" : undefined;
   return sides.map((side) => {
-    const room = side === "n" || side === "s" ? wide > 44 : high > 44 || low || sides.length === 2;
-    return <b key={side} data-handle={side} data-quiet={side.length === 1 && !room ? "" : undefined} data-off={(low && side.length === 2) || undefined} style={{ cursor: cursorOf(side, angle) }} />;
+    const room = side === "n" || side === "s" ? wide > 44 : (high > 44 && (wide > 24 || sides.length < 8)) || low || sides.length === 2;
+    return <b key={side} data-handle={side} data-small={small} data-quiet={side.length === 1 && !room ? "" : undefined} data-off={(low && side.length === 2) || undefined} style={{ cursor: cursorOf(side, angle) }} />;
   });
 }
 
@@ -99,11 +106,11 @@ function Selected({ frame, page }: { frame: Frame; page: { w: number; h: number 
   const { el } = frame;
   const { box, m } = gripOf(frame);
   const still = session.isLocked([el.id!]) || frame.hidden;
-  if (typing || inPart) return <i className="ed-frame" data-quiet={inPart || undefined} style={onPage(box, page, m)} />;
+  if (typing || inPart) return <i className="ed-frame" data-words-in={isText(frame)} data-quiet={inPart || undefined} style={onPage(box, page, m)} />;
   if (isPlainLine(el)) return <LineEnds frame={frame} page={page} still={still} />;
   return (
     <>
-      <i className="ed-frame" data-still={still || undefined} data-every={frame.every || undefined} style={onPage(box, page, m)}>
+      <i className="ed-frame" data-words-in={isText(frame)} data-still={still || undefined} data-every={frame.every || undefined} style={onPage(box, page, m)}>
         {still ? <span className="ed-badge"><Icon name={frame.hidden ? "eye-off" : "lock"} size={12} /></span> : <Handles sides={sidesOf(session, el)} wide={box.w * scale} high={box.h * scale} angle={angleOf(m)} />}
         {!still && canTurn(el) && <Turn />}
       </i>
@@ -135,13 +142,15 @@ function LineEnds({ frame, page, still }: { frame: Frame; page: { w: number; h: 
   return <i className="ed-line" data-still={still || undefined} data-every={frame.every || undefined} style={along(frame, page)}>{!still && <><b data-handle="1" /><b data-handle="2" /></>}</i>;
 }
 
-/** The size, while people change it. The place stands on the rulers. */
+/** The size or the place, while people change it. */
 function Label({ box, own, el, page }: { box: Rect; own: Rect; el?: Element; page: { w: number; h: number } }) {
   const session = useSession();
   const acting = useNow((s) => s.acting);
+  const unit = useUnit();
+  if (acting === "move") return <span className="ed-size" style={{ left: `${((box.x + box.w / 2) / page.w) * 100}%`, top: `${((box.y + box.h) / page.h) * 100}%` }}>{`X ${lengthIn(box.x, unit)}   Y ${lengthIn(box.y, unit)}`}</span>;
   if (acting !== "size" && acting !== "draw") return null;
   const letters = (one?: Element) => number(one?.font_size, 12);
   const before = el?.type === "text" ? session.savedFrames([el.id!])[0]?.el : undefined;
-  const text = before && letters(before) !== letters(el) ? `${letters(el)} pt` : `${(own.w / MM).toFixed(1)} × ${(own.h / MM).toFixed(1)} mm`;
+  const text = before && letters(before) !== letters(el) ? `${letters(el)} pt` : `${lengthIn(own.w, unit)} × ${lengthIn(own.h, unit)} ${unit}`;
   return <span className="ed-size" style={{ left: `${((box.x + box.w / 2) / page.w) * 100}%`, top: `${((box.y + box.h) / page.h) * 100}%` }}>{text}</span>;
 }

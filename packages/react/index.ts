@@ -5,7 +5,7 @@ export type { EditorAppProps } from "./EditorApp";
 export type { Action, ActionGroup } from "./actions";
 export { lastWork } from "./pages/room";
 export type { Block, BlockGroup, Field, Look } from "./blocks";
-export type { PanelGroup, Plugin } from "./plugins";
+export type { PanelGroup, Plugin, PluginMenu, Reader } from "./plugins";
 export type { Design } from "./start/begin";
 export { useEditor } from "./hooks";
 export { themeVars, type EditorTheme } from "./theme";

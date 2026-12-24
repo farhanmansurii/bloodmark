@@ -4,7 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEven
 import type { Element, Json } from "@bloodmark/editor";
 import type { Data, Field, Look } from "../blocks.ts";
 import { ColorField } from "../ColorField";
-import { fontsOf } from "../faces.ts";
+import { FontPicker } from "../fonts/FontPicker";
 import { Choice, Group, NumberField, Options } from "../fields";
 import { number } from "../geometry.ts";
 import { pullRow, type Gap } from "../reorder.ts";
@@ -228,7 +228,7 @@ export function BlockLook({ el, children }: { el: Element; children: ReactNode }
       {colour("accent", "Colour")}
       {colour("soft", "Ground")}
       {colour("ink", "Words")}
-      {(uses.has("font") || uses.has("bold")) && <Choice label={t("Font")} value={look.font} options={fontsOf(doc)} onChange={(font) => change({ font, bold: boldOf(doc, font) })} />}
+      {(uses.has("font") || uses.has("bold")) && <div className="ed-choice"><FontPicker value={look.font} onPick={(font) => change({ font, bold: session.hasFont(`${font} Bold`) ? `${font} Bold` : boldOf(doc, font) })} /></div>}
       <div className={uses.has("size") ? "ed-pair" : "ed-fields"}>
         {uses.has("size") && <NumberField name={t("Size")} label={t("Size of the letters")} value={look.size} unit=" pt" min={4} max={96} onChange={(size, done) => change({ size }, done)} />}
         {children}

@@ -2,10 +2,10 @@
 
 import type { ClipboardEvent } from "react";
 import type { Doc, Element } from "@bloodmark/editor";
-import { packFiles, takeFiles, type FontFile } from "./files.ts";
-import { between, type Point } from "./geometry.ts";
+import { packFiles, pickFiles, takeFiles, type FontFile } from "./files.ts";
+import { between, type Point, type Rect } from "./geometry.ts";
 import { commonText, made } from "./gestures.ts";
-import { IMAGES, pickFiles } from "./groups";
+import { IMAGES } from "./groups";
 import { wordsOf } from "./names.ts";
 import type { Session } from "./session.ts";
 import { pastedIn, pasteTable, takeCells, type Pasted } from "./table/clip.ts";
@@ -115,20 +115,24 @@ export async function pasteNow(session: Session, at?: At) {
   }
 }
 
+/** A text that a new image hangs under, at its left edge. */
+export type Under = { page: number; box: Rect };
 /** Asks for an image and puts it on the page. */
-export async function pickImage(session: Session) {
+export async function pickImage(session: Session, under?: Under) {
   const [file] = await pickFiles(IMAGES);
-  if (file) await addImage(session, file);
+  if (file) await addImage(session, file, session.middle(), under);
 }
 
 /** Puts an image on a page, in the middle of the view or around a point. */
-export async function addImage(session: Session, file: File, at = session.middle()) {
+export async function addImage(session: Session, file: File, at = session.middle(), under?: Under) {
+  const page = under?.page ?? at.page;
   const image = await session.takeImage(file);
   if (!image) return;
-  const size = session.sizeOf(session.now.doc.pages[at.page]);
+  const size = session.sizeOf(session.now.doc.pages[page]);
   const w = between(image.w * 0.75, 24, size.w * 0.5);
   const h = (w * image.h) / image.w;
   const fix = (value: number) => Math.round(value * 100) / 100;
-  const element: Element = { type: "image", src: image.src, x: fix(between(at.x - w / 2, 0, size.w - w)), y: fix(between(at.y - h / 2, 0, Math.max(0, size.h - h))), w: fix(w), h: fix(h), fit: "cover" };
-  session.add(element, at.page);
+  const [x, y] = under ? [under.box.x, under.box.y + under.box.h + 12] : [at.x - w / 2, at.y - h / 2];
+  const element: Element = { type: "image", src: image.src, x: fix(between(x, 0, size.w - w)), y: fix(between(y, 0, Math.max(0, size.h - h))), w: fix(w), h: fix(h), fit: "cover" };
+  session.add(element, page);
 }

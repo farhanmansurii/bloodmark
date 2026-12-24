@@ -7,6 +7,13 @@
 .ed-cells { background: color-mix(in oklab, var(--blue), transparent 90%); outline: 1px solid var(--blue); outline-offset: -0.5px; }
 .ed-cell { outline: 2px solid var(--blue); outline-offset: -1px; }
 
+/* What a formula looks at */
+.ed-looked { background: color-mix(in oklab, #0a9f6b, transparent 86%); box-shadow: inset 0 0 0 1px color-mix(in oklab, #0a9f6b, transparent 45%); }
+.ed-formula { display: block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.ed-result { max-width: 280px; margin: 0; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.ed-result b { color: var(--ink); font-weight: 600; }
+.ed-result[data-wrong] { color: var(--blood); }
+
 /* The field fills the cell, so a click beside the words stays in it. */
 .ed-cell-type > .ed-field { box-sizing: border-box; height: 100%; }
 
@@ -26,6 +33,12 @@
 .ed-table [data-grip^="bar"][data-on="all"]::after { background: var(--blue); }
 .ed-table [data-grip^="bar"]:active { cursor: grabbing; }
 .ed-table [data-ends] { transition: transform 160ms var(--ease-out); }
+
+/* While a formula is in play the columns have letters and the rows numbers. */
+.ed-table [data-grip^="bar"][data-name] { padding: 0 1px 3px; }
+.ed-rows > div > b[data-name] { width: 20px; padding: 1px 3px 1px 0; }
+.ed-table [data-grip^="bar"][data-name]::after { content: attr(data-name); display: grid; place-items: center; background: color-mix(in oklab, var(--blue), white 80%); color: color-mix(in oklab, var(--blue), black 35%); font: 600 10px/1 var(--sans); }
+.ed-table [data-grip^="bar"][data-name][data-on]::after { background: var(--blue); color: white; }
 
 /* All cells, and the whole table on its way to another place */
 .ed-whole { left: -18px; top: -18px; width: 16px; height: 16px; cursor: move; }

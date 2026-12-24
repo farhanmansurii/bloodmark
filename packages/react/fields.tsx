@@ -1,6 +1,7 @@
 /** The controls of the right panel. A value of `null` means that the selected elements differ. */
 
 import { useId, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { calculate } from "@bloodmark/editor/formulas";
 import { Icon, Menu, type IconName } from "./ui";
 import { between, round } from "./geometry.ts";
 import { useSession } from "./session.ts";
@@ -81,6 +82,13 @@ function Pull({ name, label, value, step = 1, grain = step, digits = 2, min = -I
   );
 }
 
+/** What someone typed: `12,5`, or a sum such as `210/3`. */
+function numberOf(typed: string): number {
+  if (!/\d\s*[-+*/]\s*[\d(]/.test(typed)) return parseFloat(typed.replace(",", "."));
+  const { text, wrong } = calculate(typed.replace(/(\d),(\d)/g, "$1.$2"));
+  return wrong ? NaN : parseFloat(text.replace(/,/g, ""));
+}
+
 /** Only the number, for a place that already has a name. */
 export function NumberInput({ label, value, unit = "", step = 1, digits = 2, min = -Infinity, max = Infinity, disabled, focus, onChange }: Num) {
   const { t } = useSession();
@@ -88,7 +96,7 @@ export function NumberInput({ label, value, unit = "", step = 1, digits = 2, min
   const shown = useRef<number | null>(null);
 
   const finish = () => {
-    const typed = draft === null ? NaN : parseFloat(draft.replace(",", "."));
+    const typed = draft === null ? NaN : numberOf(draft);
     const next = Number.isFinite(typed) ? round(between(typed, min, max)) : shown.current;
     setDraft(null);
     shown.current = null;
@@ -102,7 +110,7 @@ export function NumberInput({ label, value, unit = "", step = 1, digits = 2, min
       const typed = parseFloat((draft ?? "").replace(",", "."));
       const from = shown.current ?? (Number.isFinite(typed) ? typed : value ?? 0);
       setDraft(null);
-      shown.current = round(between(from + (event.key === "ArrowUp" ? 1 : -1) * step * (event.shiftKey ? 10 : 1), min, max));
+      shown.current = round(between(from + (event.key === "ArrowUp" ? 1 : -1) * step * (event.shiftKey ? 10 : event.altKey ? 0.1 : 1), min, max));
       onChange(shown.current, false);
     }
   }

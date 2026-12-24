@@ -7,6 +7,7 @@ import { t } from "@bloodmark/editor/i18n";
 import { ACTIONS, type Action } from "./actions.ts";
 import type { Block } from "./blocks.ts";
 import { BLOCKS } from "./insert/blocks.ts";
+import { lookOf, readable } from "./insert/look.ts";
 import { apart, blockAround, comesApart, keptOf, redrawn, retyped, wordsInside } from "./insert/make.ts";
 import { Desk, type View } from "./desk.ts";
 import { isGroup, kidsOf, Painter, type Drawn, type Frame } from "./draw.ts";
@@ -114,7 +115,7 @@ export class Session {
   designs: Design[] = [];
   /** Commands of an app come last, and take the place of our own with the same `id`. */
   get actions(): Action[] {
-    const all = [...new Map([...ACTIONS, ...this.plugins.flatMap((plugin) => plugin.actions ?? [])].map((action) => [action.id, action])).values()];
+    const all = [...new Map([...ACTIONS, ...this.plugins.flatMap((plugin) => [...(plugin.actions ?? []), ...(plugin.menus ?? []).flatMap((menu) => menu.actions)])].map((action) => [action.id, action])).values()];
     return this.now.part ? all.map((action) => (IN_CELLS[action.id] ? { ...action, ...IN_CELLS[action.id] } : action)) : all;
   }
   get blocks(): Block[] { return [...new Map([...BLOCKS, ...this.plugins.flatMap((plugin) => plugin.blocks ?? [])].map((block) => [block.id, block])).values()]; }
@@ -192,6 +193,8 @@ export class Session {
     const { mentionProvider, mentionTriggers, mentionHooks, selectionPolicy, constraints } = this.editor;
     this.editor = Object.assign(new Editor(doc), { mentionProvider, mentionTriggers, mentionHooks, selectionPolicy, constraints });
     this.#painter?.forget();
+    this.#written.clear();
+    this.#shelf.clear();
     loadFaces(doc, files);
     this.store.set({ files, part: null, hover: NONE, tool: "select", acting: null, typing: null, look: null, guides: [], marquee: null, problems: [], note: null });
     void this.#painter?.load(files);
@@ -224,6 +227,23 @@ export class Session {
     const page = { id: "sketch", size: "A4", plain: true, elements: elements.map((el, i) => ({ ...el, id: `${i}` })) };
     return this.page(0, { ...this.now.doc, pages: [page] });
   }
+  /** Which fonts of this document can write new words. */
+  #written = new Map<string, boolean>();
+  hasLetters = (font: string): boolean => {
+    const own = this.editor.doc.font_files as { name: string }[] | undefined;
+    const file = own?.find(({ name }) => name === font);
+    if (!file || !this.#live) return true;
+    let has = this.#written.get(font);
+    if (has === undefined) {
+      const text = "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 .,:%-";
+      const doc = { version: 1, font_files: [file], pages: [{ elements: [{ type: "text", x: 9, y: 9, font, text }] }] };
+      has = !this.#live.check(doc, "{}", usedFiles(doc as Doc, this.now.files)).problems.some(({ code }) => code === "missing_character");
+      this.#written.set(font, has);
+    }
+    return has;
+  };
+  /** The look that new things get. */
+  lookNow = () => readable(lookOf(this.editor.doc), this.hasLetters);
   /** The first page of another document, as a picture. */
   async cover({ pages, ...given }: Doc): Promise<Picture> {
     const { doc, files } = takeFiles({ ...given, pages: pages.slice(0, 1) });
@@ -301,10 +321,38 @@ export class Session {
     const { frames } = this.page(Math.min(this.desk.view.now.page, doc.pages.length - 1), doc)!;
     this.editor.bounds = [...frames].map(([id, { ink }]) => ({ id, x: ink.x, y: ink.y, w: ink.w, h: ink.h }));
   }
-  #preview(commands: Command[]) {
+  #preview(given: Command[]) {
+    const commands = this.#withFonts(given);
     this.#measure();
     const doc = this.#apply(this.editor.doc, commands);
     if (doc) this.store.set({ doc });
+  }
+  /** Font files that are here, but in no document yet. The first text that uses one brings it in, so both are one step of undo. */
+  #shelf = new Map<string, FontFile>();
+  hasFont = (name: string) => this.#shelf.has(name) || ((this.editor.doc.font_files ?? []) as FontFile[]).some((font) => font.name === name);
+  async shelve(fonts: { name: string; uri: string }[]) {
+    if (!fonts.length) return;
+    const engine = await this.#engine;
+    const files = { ...this.now.files };
+    const made = fonts.map(({ name, uri }): FontFile => {
+      const src = Object.keys(files).find((one) => files[one] === uri) ?? freeName(`fonts/${name}.ttf`, files);
+      files[src] = uri;
+      return { name, src };
+    });
+    // A broken file says so here, and not in the document.
+    engine.render({ version: 1, kind: "document", font_files: made, pages: [{ size: "A4", elements: made.map(({ name }) => ({ type: "text", x: 9, y: 9, font: name, text: "A" })) }] }, files);
+    await this.keepFiles(files);
+    loadFaces({ ...this.editor.doc, font_files: made as unknown as Json }, files);
+    for (const font of made) this.#shelf.set(font.name, font);
+  }
+  #withFonts(commands: Command[]): Command[] {
+    if (!this.#shelf.size || !commands.length) return commands;
+    const { doc } = this.editor;
+    const own = (doc.font_files ?? []) as FontFile[];
+    const words = JSON.stringify(commands);
+    const used = [...this.#shelf.keys()].filter((name) => words.includes(JSON.stringify(name)));
+    const missing = [...this.#shelf.values()].filter(({ name }) => !own.some((font) => font.name === name) && used.some((one) => name === one || name === `${one} Bold`));
+    return missing.length ? [{ op: "replace", doc: { ...doc, font_files: [...own, ...missing] as unknown as Json } }, ...commands] : commands;
   }
   /** Shows what commands would do. Nothing is saved before `run`. */
   preview(commands: Command[]) {
@@ -319,16 +367,17 @@ export class Session {
     else this.#sync();
   }
   /** Runs commands as one step that undo takes back. */
-  run(commands: Command[]): boolean {
-    if (this.#trying && commands.length) {
-      this.preview(commands);
+  run(given: Command[]): boolean {
+    if (this.#trying && given.length) {
+      this.preview(given);
       return false;
     }
     this.endTyping();
-    if (!commands.length) {
+    if (!given.length) {
       this.#sync();
       return false;
     }
+    const commands = this.#withFonts(given);
     this.#measure();
     // A new size can become a new drawing, which is more than one command.
     const many = commands.length > 1 || commands[0].op === "resize";
@@ -378,6 +427,8 @@ export class Session {
   }
   /** Keeps what someone types inside an element, such as in a cell. A field sets it while it is open. */
   keep: (() => void) | null = null;
+  /** While someone types a formula in a cell: a press on another cell, and a name from the bar, go into it. */
+  formula: { press: (event: PointerEvent) => boolean; put: (words: string) => void } | null = null;
   /** Keeps what was typed as one step. A text without words goes away, but in a block it only stays empty. */
   endTyping() {
     const { keep } = this;

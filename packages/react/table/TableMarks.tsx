@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent } from "react";
 import { isMention, plainText, runLabel, type Block, type Element } from "@bloodmark/editor";
+import { cellsOf, formulaAt, formulaOf, isFormula, nameOf, tryFormula } from "@bloodmark/editor/formulas";
 import { firstRow, lookAt, slotAt, type At, type Cell, type Table } from "@bloodmark/editor/table";
 import { printedIn, type Drawn, type Frame } from "../draw.ts";
 import { faceOf } from "../faces.ts";
@@ -14,6 +15,7 @@ import { familyOf, heightOf, layOut, paragraphsOf, wordAt, type Row } from "../w
 import { Writer } from "../writer.ts";
 import { areaOf, below, boxOf, cellsIn, draft, next, openTable, walk, write, type Typing } from "./cells.ts";
 import { pastedIn, pasteTable, tableFrom } from "./clip.ts";
+import { picks } from "./formula.ts";
 import { Handles, Lifted } from "./Handles";
 
 /** A box in shares of the table, so it stays in place while the page grows. */
@@ -42,15 +44,18 @@ export function TableMarks({ index }: { index: number }) {
   const lift = now?.part.lift;
   const still = session.isLocked(selection) || frame.hidden;
   const least = (lines: number[]) => Math.min(...lines.slice(1).map((line, i) => line - lines[i])) * scale;
+  /** The formula of the chosen cell, and what it looks at. */
+  const formula = now && !several && !lift ? now.part.typing ? now.part.typing.formula : formulaAt(table, now.at) : undefined;
   const place = lift && boxOf(table, parts, now.area)[lift.axis];
   return (
     <>
       <div className="ed-marks ed-table" aria-hidden="true" style={onPage(box, drawn!, m)}>
+        {formula !== undefined && cellsOf(table, now!.at, formula).map((at) => <i key={nameOf(at)} className="ed-looked" style={inside(boxOf(table, parts, areaOf(table, at, at)), box)} />)}
         {several && <i className="ed-cells" data-free={lift ? "" : undefined} style={inside(several, box)} />}
         {own && !lift && <i className="ed-cell" style={inside(own, box)} />}
         {!still && (
           <Handles
-            x={parts.x.map((x) => (x - box.x) / box.w)} y={parts.y.map((y) => (y - box.y) / box.h)} first={firstRow(table)} rows={table.rows.length} cols={least(parts.x) > 9} bars={least(parts.y) > 5}
+            x={parts.x.map((x) => (x - box.x) / box.w)} y={parts.y.map((y) => (y - box.y) / box.h)} first={firstRow(table)} rows={table.rows.length} cols={least(parts.x) > 9} bars={least(parts.y) > 5} names={formula !== undefined}
             area={now ? now.area : null} shift={lift ? { axis: lift.axis, by: (lift.box[lift.axis] + lift.by - place!) * scale, ends: lift.ends } : null} quiet={busy}
           />
         )}
@@ -62,11 +67,11 @@ export function TableMarks({ index }: { index: number }) {
 }
 
 /** The words of a cell as lines, and back. */
-const linesOf = (cell: Cell | undefined): Block[] => paragraphsOf((typeof cell === "object" && cell.runs ? { type: "text", paragraphs: [{ runs: cell.runs }] } : { type: "text", text: typeof cell === "object" ? cell.text ?? "" : cell ?? "" }) as Element);
+const linesOf = (cell: Cell | undefined): Block[] => paragraphsOf((formulaOf(cell) !== undefined ? { type: "text", text: `=${formulaOf(cell)}` } : typeof cell === "object" && cell.runs ? { type: "text", paragraphs: [{ runs: cell.runs }] } : { type: "text", text: typeof cell === "object" ? cell.text ?? "" : cell ?? "" }) as Element);
 function cellOf(blocks: Block[], before: Cell | undefined): Cell {
   const runs = blocks.flatMap((block, i) => (i ? [{ text: "\n" }, ...block.runs] : block.runs));
   if (!runs.some((run) => isMention(run) || Object.entries(run).some(([key, value]) => key !== "text" && value))) return runs.map(runLabel).join("");
-  return { ...(typeof before === "object" ? before : {}), text: undefined, runs: runs.filter(runLabel) };
+  return { ...(typeof before === "object" ? before : {}), text: undefined, formula: undefined, runs: runs.filter(runLabel) };
 }
 
 /** Covers the cell. As in every text, the engine prints the words, and the field in front of them has the same letters in the same places. */
@@ -110,7 +115,14 @@ function Field({ page, frame, table, at, box, typing }: { page: Drawn; frame: Fr
     const before = cellsIn(session, editor.doc)!.table;
     const old = slotAt(before, at)?.cell;
     const { bold, align } = lookAt(before, at);
-    const show = (blocks: Block[]) => draft(session, before, at, cellOf(blocks, old));
+    const show = (blocks: Block[]) => {
+      const words = plainText(blocks);
+      const formula = at.row >= 0 && isFormula(words) ? words : undefined;
+      const { part } = session.now;
+      session.formula = formula === undefined ? null : picks(session, id, at, field.current!, writer);
+      if (part?.typing && part.typing.formula !== formula) session.store.set({ part: { ...part, typing: { ...part.typing, formula } } });
+      draft(session, before, at, cellOf(blocks, old));
+    };
     const own = new Writer(field.current!, linesOf(old), {
       marks: [], lists: false,
       draw(blocks) {
@@ -140,11 +152,14 @@ function Field({ page, frame, table, at, box, typing }: { page: Drawn; frame: Fr
     session.keep = () => {
       const { part } = session.now;
       session.store.set({ part: part && { ...part, typing: null } });
+      session.formula = null;
       write(session, id, at, cellOf(own.blocks, old));
     };
+    if (typing.start !== undefined) own.put(paragraphsOf({ type: "text", text: typing.start } as Element), 0, plainText(own.blocks).length);
     const words = plainText(own.blocks);
     const letter = typing.point && letterAt(field.current!, typing.point);
-    own.select(...(typeof letter === "number" ? wordAt(words, letter) : [0, words.length] as [number, number]));
+    if (typing.start !== undefined) own.select(words.length, words.length);
+    else own.select(...(typeof letter === "number" ? wordAt(words, letter) : [0, words.length] as [number, number]));
     return () => {
       own.stop();
       if (field.current?.contains(document.activeElement) || document.activeElement === document.body) back();
@@ -158,11 +173,15 @@ function Field({ page, frame, table, at, box, typing }: { page: Drawn; frame: Fr
     const mod = event.metaKey || event.ctrlKey;
     const done = (run: () => void) => { event.preventDefault(); run(); };
     const ways: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-    if (key === "Escape") done(drop);
+    // A formula that is not finished keeps people in the cell. The bar says what it needs.
+    const words = plainText(writer.current!.blocks);
+    if ((key === "Enter" || key === "Tab") && session.formula && words.replace("=", "").trim() && tryFormula(cellsIn(session, editor.doc)!.table, at, words).text === "#ERROR!") done(() => {});
+    else if (key === "Escape") done(drop);
     else if (key === "Tab") done(() => leave(() => next(session, shiftKey ? -1 : 1)));
     else if (key === "Enter" && altKey) done(() => writer.current!.put([{ runs: [{ text: "" }] }, { runs: [{ text: "" }] }]));
     else if (key === "Enter" && !shiftKey) done(() => leave(mod ? undefined : () => below(session)));
-    else if (fresh.current && ways[key] && !shiftKey && !altKey && !mod) done(() => leave(() => walk(session, ways[key])));
+    // The arrow keys walk through a formula, and do not leave it half-written.
+    else if (fresh.current && !session.formula && ways[key] && !shiftKey && !altKey && !mod) done(() => leave(() => walk(session, ways[key])));
   }
 
   /** A table fills the cells from here on. Other words go in between the letters. */

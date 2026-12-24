@@ -1,9 +1,11 @@
 /** What people can do with a table and its cells. */
 
 import type { Json } from "@bloodmark/editor";
+import { TOTALS, lineOf, switchTotal, type TotalKind } from "@bloodmark/editor/totals";
+import { formulaAt } from "@bloodmark/editor/formulas";
 import type { Action } from "../actions.ts";
 import type { Session } from "../session.ts";
-import { hasHead, merge, sameWidths, setHead, slotsOf, sortRows } from "@bloodmark/editor/table";
+import { hasHead, isNumeric, merge, sameWidths, setHead, slotsOf, sortRows } from "@bloodmark/editor/table";
 import { add, cellsIn, chooseAll, copyBelow, edit, empty, leaveCells, next, shift, tableIn, takeOut, typeIn, walk } from "./cells.ts";
 import { fit } from "./pull.ts";
 
@@ -29,6 +31,32 @@ export const IN_CELLS: Record<string, Partial<Action>> = {
   delete: { label: "Empty the cells", run: empty },
   duplicate: { label: "Copy the rows below", when: inRows, run: copyBelow },
 };
+
+/** What a total is called in a menu, and in front of the number. */
+const TOTAL: Record<TotalKind, [label: string, name: string, words: string]> = {
+  sum: ["Sum", "Total", "add up total calculate plus"], average: ["Average", "Average", "mean calculate"], count: ["Count", "Count", "how many calculate"],
+  smallest: ["Smallest", "Smallest", "min minimum least calculate"], largest: ["Largest", "Largest", "max maximum most calculate"],
+};
+/** The columns that a total is for: the ones with numbers among the chosen ones, or in the whole table. */
+function countable(session: Session, kind: TotalKind): number[] {
+  const table = tableIn(session);
+  if (!table) return [];
+  const { left, right } = cellsIn(session)?.area ?? { left: 0, right: table.columns.length - 1 };
+  return table.columns.flatMap((_, col) => (col >= left && col <= right && (isNumeric(table, col) || (kind === "count" && inCells(session) && table.rows.length > 0)) ? [col] : []));
+}
+const isOn = (session: Session, kind: TotalKind) => { const cols = countable(session, kind); return cols.length > 0 && cols.every((col) => lineOf(tableIn(session)!, col, kind) >= 0); };
+const totals = TOTALS.map((kind): Action => {
+  const [label, name, words] = TOTAL[kind];
+  return {
+    id: `total-${kind}`, label, group: "table", icon: "sum", words, live: true, needs: "Click a column with numbers first",
+    when: (session) => inTable(session) && countable(session, kind).length > 0, on: (session) => isOn(session, kind),
+    run(session) {
+      const cols = countable(session, kind);
+      const on = isOn(session, kind);
+      edit(session, (table) => cols.reduce((next, col) => (on || lineOf(next, col, kind) < 0 ? switchTotal(next, col, kind, session.t(name)) : next), table));
+    },
+  };
+});
 
 /** Only `actions.ts` imports this list. */
 export const TABLE_ACTIONS: Action[] = [
@@ -56,6 +84,8 @@ export const TABLE_ACTIONS: Action[] = [
     id: "same-widths", label: "Same width for all columns", group: "table", icon: "space-across", words: "even equal distribute", menu: true, live: true, needs: "Select a table first", when: (session) => inTable(session) && tableIn(session)!.columns.length > 1,
     run: (session) => edit(session, (table, { left, right }) => (inCells(session) && right > left ? sameWidths(table, left, right) : sameWidths(table))),
   },
+  { id: "formula", label: "Write a formula", group: "table", icon: "formula", words: "calculate equals function multiply excel", needs: NEEDS, when: (session) => open(session) && cellsIn(session)!.at.row >= 0, run: (session) => typeIn(session, { start: formulaAt(tableIn(session)!, cellsIn(session)!.at) === undefined ? "=" : undefined }) },
+  ...totals,
   { id: "header", label: "Header", group: "table", icon: "table-head", words: "names of the columns first row title on off", live: true, needs: "Select a table first", when: inTable, on: (session) => hasHead(tableIn(session)!), run: (session) => edit(session, (table) => setHead(table, !hasHead(table))) },
   {
     id: "cell-far", label: "Go to the last cell", group: "table", words: "jump end start first", when: inCells, keysIn: "pages",

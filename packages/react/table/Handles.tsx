@@ -2,6 +2,7 @@
 
 import { memo, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { paintPage } from "@bloodmark/core";
+import { letterOf } from "@bloodmark/editor/formulas";
 import type { Area } from "@bloodmark/editor/table";
 import { inverse, map, STILL, type Rect } from "../geometry.ts";
 import { useSession, useView } from "../session.ts";
@@ -19,11 +20,13 @@ type Lines = {
   /** A small table on a small page has no room for them. */
   cols: boolean;
   bars: boolean;
+  /** The columns get letters and the rows numbers, as a formula calls them. */
+  names: boolean;
 };
 const share = (at: number) => `${at * 100}%`;
 
 /** Typing in a cell changes none of this, so a long table does not draw them again with each letter. */
-export const Handles = memo(function Handles({ x, y, first, rows, cols, bars, area, shift, quiet }: Lines & { area: Area | null; shift: { axis: Axis; by: number; ends?: boolean } | null; quiet: boolean }) {
+export const Handles = memo(function Handles({ x, y, first, rows, cols, bars, names, area, shift, quiet }: Lines & { area: Area | null; shift: { axis: Axis; by: number; ends?: boolean } | null; quiet: boolean }) {
   /** Are whole columns or rows chosen, or only cells in them? */
   const isWhole = (axis: Axis) => Boolean(area) && (axis === "x" ? area!.top === first && area!.bottom >= rows - 1 : area!.left === 0 && area!.right >= x.length - 2);
   /** With a whole column, the rows have nothing to say. */
@@ -33,7 +36,7 @@ export const Handles = memo(function Handles({ x, y, first, rows, cols, bars, ar
     const on = isOn(axis, i);
     const move = on && shift?.axis === axis ? shift : null;
     const [at, size] = axis === "x" ? (["left", "width"] as const) : (["top", "height"] as const);
-    return <b key={i} data-grip={`bar ${axis} ${i}`} data-on={on ? (isWhole(axis) ? "all" : "some") : undefined} data-ends={move?.ends || undefined} style={{ [at]: share(lines[k]), [size]: share(end - lines[k]), transform: move ? `translate${axis.toUpperCase()}(${move.by}px)` : undefined }} />;
+    return <b key={i} data-name={names && i >= 0 ? (axis === "x" ? letterOf(i) : i + 1) : undefined} data-grip={`bar ${axis} ${i}`} data-on={on ? (isWhole(axis) ? "all" : "some") : undefined} data-ends={move?.ends || undefined} style={{ [at]: share(lines[k]), [size]: share(end - lines[k]), transform: move ? `translate${axis.toUpperCase()}(${move.by}px)` : undefined }} />;
   });
   return (
     <>

@@ -1,6 +1,7 @@
 /** The pages on the desk, and everything that lies on them. */
 
 import { useEffect, useLayoutEffect, useRef, type PointerEvent, type SyntheticEvent } from "react";
+import { openFile } from "./save.ts";
 import { Button } from "./ui";
 import { Bar } from "./canvas/Bar";
 import { addImage } from "./clipboard.ts";
@@ -55,6 +56,7 @@ export function Stage() {
     const page = (event.target as Element).closest<HTMLElement>(".ed-paper")?.dataset.page;
     if (page && !past) session.pages.only(Number(page));
     if (isOwn(event)) return;
+    if (session.formula?.press(event.nativeEvent)) return;
     // The focus goes to the pages first. A field that is in use then saves what was typed, for the element that was selected.
     scroller.current!.focus({ preventScroll: true });
     if (event.pointerType === "touch" && event.isPrimary) rest(event.nativeEvent, () => openMenu(session, event.clientX, event.clientY, true));
@@ -73,7 +75,7 @@ export function Stage() {
         }}
         onPointerLeave={() => { spot.current = null; if (!past) { session.hover(); measure(session); } }}
         onClick={(e) => { if (past) session.versions.hint(); else if ((e.nativeEvent as globalThis.PointerEvent).pointerType === "touch" && !session.now.menu && !isOwn(e) && !(e.target as Element).closest("[data-handle]")) tap(session, e.clientX, e.clientY); }}
-        onDoubleClick={(e) => { if (!isOwn(e)) twice(session, e); }}
+        onDoubleClick={(e) => { if (!isOwn(e) && !session.formula) twice(session, e); }}
         onContextMenu={(e) => {
           // The words that someone types keep the menu of the browser, with its help for spelling.
           if ((e.target as Element).closest("[data-words]")) return;
@@ -86,8 +88,10 @@ export function Stage() {
         onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
         onDrop={(e) => {
           e.preventDefault();
-          const image = [...e.dataTransfer.files].find((file) => file.type.startsWith("image/"));
+          const files = [...e.dataTransfer.files];
+          const image = files.find((file) => file.type.startsWith("image/"));
           if (image) void addImage(session, image, desk.spot(e.clientX, e.clientY));
+          else if (files[0]) void openFile(session, files[0]);
         }}
       >
         <div className="ed-space">

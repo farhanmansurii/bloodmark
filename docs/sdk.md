@@ -34,7 +34,7 @@ const next = engine.pdf(engine.fill(template, data).document);
 
 `importPdf` reads the texts, shapes, pictures and fonts. `notes` says what it had to leave out, and a PDF that it cannot read gives `ok: false` with a `message`. `findBlanks` guesses what changes from one PDF to the next. You can also give your own list: `{ id, from, to, name }` is a part of one text. The boxes of `allBounds` let `makeTemplate` keep amounts on their right edge and repeat the rows of a table.
 
-`engine.pdfInfo(pdf)` gives the sizes of the pages. `engine.pdfPages([one, two], [{ file: 1, page: 0, turn: 90 }])` makes a new PDF from pages of others. It copies them as they are.
+`engine.pdfInfo(pdf)` gives the sizes of the pages. `engine.pdfPages([one, two], [{ file: 1, page: 0, turn: 90 }])` makes a new PDF from pages of others. It copies them as they are. Instead of the list, `null` takes all pages. A third argument opens and finishes: `{ passwords: ["old"] }` opens locked files, `{ password: "new" }` locks the new one, and `{ dpi: 110 }` makes it smaller.
 
 ## On a server
 
@@ -53,6 +53,23 @@ import { Editor } from "@bloodmark/react";
 
 <Editor document={document} onChange={setDocument} />
 ```
+
+### Add your own tools
+
+A plugin adds to the editor without a change to it. All keys but `name` are optional.
+
+```tsx
+const mine: Plugin = {
+  name: "mine",
+  // A button at the head of the right panel. The search has its commands too.
+  menus: [{ label: "Send", icon: "agent", actions: [{ id: "send", label: "Send for approval", group: "file", run: async (session) => upload(await session.pdf()) }] }],
+  // Another kind of file, to open or to drop on the page.
+  readers: [{ accept: ".csv", fits: (file) => file.name.endsWith(".csv"), read: async (file) => documentFrom(await file.text()) }],
+};
+<EditorApp plugins={[mine]} />
+```
+
+`blocks`, `actions`, `groups` and `bar` add to the tab Insert, to the commands, to the right panel and to the bar beside the selection. The PDF tools are such a plugin: `demo/src/tools/plugin.ts`. A new PDF tool is one entry in `demo/src/tools/jobs.ts`.
 
 ## Packages
 

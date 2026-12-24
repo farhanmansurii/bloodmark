@@ -3,8 +3,9 @@
 import { flushSync } from "react-dom";
 import type { TableParts } from "@bloodmark/core";
 import { findElement, type Command, type Element } from "@bloodmark/editor";
-import { clear, copyRows, fillCells, firstRow, insertColumns, insertRows, lastRow, lineAt, moveColumns, moveRows, patchOf, removeColumns, removeRows, slotAt, slotsOf, tableOf, textsIn, type Area, type At, type Cell, type Table } from "@bloodmark/editor/table";
-import { keepTotals, likeOthers } from "@bloodmark/editor/totals";
+import { clear, copyRows, fillCells, firstRow, insertColumns, insertRows, lastRow, lineAt, moveColumns, moveRows, patchOf, pin, removeColumns, removeRows, slotAt, slotsOf, tableOf, textOf, textsIn, type Area, type At, type Cell, type Table } from "@bloodmark/editor/table";
+import { isFormula, setFormula, tryFormula } from "@bloodmark/editor/formulas";
+import { likeOthers, settled } from "@bloodmark/editor/totals";
 import type { Frame } from "../draw.ts";
 import { around, between, corners, inverse, map, type Point, type Rect } from "../geometry.ts";
 import { keptOf } from "../insert/make.ts";
@@ -30,6 +31,10 @@ export type Typing = {
   point?: Point;
   /** A letter opened it. Then the arrow keys go to other cells, as in a spreadsheet. */
   fresh?: boolean;
+  /** What the field starts with, in place of the words of the cell. */
+  start?: string;
+  /** The formula that stands in the field right now. */
+  formula?: string;
 };
 
 /* Where the cells are */
@@ -163,7 +168,7 @@ export function next(session: Session, way: 1 | -1) {
   const { table, at: { row, col }, part } = now;
   const slots = slotsOf(table, row);
   const beside = slots[slots.findIndex((slot) => slot.col === col) + way];
-  const isBlank = slots.every((slot) => typeof slot.cell === "string" && !slot.cell);
+  const isBlank = slots.every((slot) => !textOf(slot.cell));
   if (beside) go(session, { row, col: beside.col }, undefined, part.home);
   else if (way < 0) { if (row > firstRow(table)) go(session, { row: row - 1, col: slotsOf(table, row - 1).at(-1)!.col }); }
   else if (row === table.rows.length - 1 && !isBlank) addRow(session, 0);
@@ -199,7 +204,7 @@ export function leaveCells(session: Session) {
 
 /** The commands that put another table in the place of a saved one. Totals and amounts follow the numbers. */
 export function commandsTo(before: Table, after: Table): Command[] {
-  const patch = patchOf(before as Element, keepTotals(before, after).table as Element);
+  const patch = patchOf(before as Element, settled(before, after) as Element);
   const isSame = Object.entries(patch).every(([key, value]) => JSON.stringify(value) === JSON.stringify(before[key] ?? null));
   return isSame ? [] : [{ op: "patch", id: before.id!, patch }];
 }
@@ -304,10 +309,23 @@ export function typeLetter(session: Session, { key, metaKey, ctrlKey }: Keyboard
 }
 /** Shows a cell while someone types in it, and what depends on it. */
 export function draft(session: Session, before: Table, at: At, cell: Cell) {
-  session.draft([{ op: "patch", id: before.id!, patch: patchOf(before as Element, keepTotals(before, fillCells(before, at, [[cell]])).table as Element) }]);
+  const after = fillCells(before, at, [[cell]]);
+  // Nothing follows a formula before it is finished.
+  const isOpen = at.row >= 0 && isFormula(textOf(cell));
+  session.draft([{ op: "patch", id: before.id!, patch: patchOf(before as Element, (isOpen ? after : settled(before, after)) as Element) }]);
 }
 /** Keeps what was typed in a cell. A number gets the look of the numbers around it. */
 export function write(session: Session, id: string, at: At, cell: Cell) {
   const table = tableOf(findElement(session.editor.doc, id)?.el);
-  if (table) change(session, fillCells(table, at, [[typeof cell === "string" ? likeOthers(table, at, cell) : cell]]));
+  if (!table) return;
+  const typed = textOf(cell);
+  if (at.row >= 0 && isFormula(typed)) {
+    // Only the sign is no formula yet, so the cell stays as it was.
+    if (!typed.replace("=", "").trim()) return;
+    const { wrong } = tryFormula(table, at, typed);
+    change(session, setFormula(pin(table), at, typed));
+    if (wrong) session.say({ icon: "problem", text: session.t(wrong) });
+    return;
+  }
+  change(session, fillCells(table, at, [[typeof cell === "string" ? likeOthers(table, at, cell) : cell]]));
 }

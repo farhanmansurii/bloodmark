@@ -1,7 +1,7 @@
 /** Typing right on the page. The engine prints the words, and a field in front of them takes the keys. It has the same letters in the same places, but nobody sees them there. */
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { filterMentions, findMentionQuery, mentionsIn, plainText, type MentionItem, type TextRun } from "@bloodmark/editor";
+import { filterMentions, findMentionQuery, mentionsIn, plainText, type Block, type MentionItem, type TextRun } from "@bloodmark/editor";
 import type { Drawn, Frame } from "./draw.ts";
 import { faceOf, riseOf } from "./faces.ts";
 import { boxesOf, drawWords, letterAt, placeOf, placeRows, selectedIn } from "./field.ts";
@@ -49,13 +49,15 @@ function Field({ index, page, frame }: { index: number; page: Drawn; frame: Fram
 
   useLayoutEffect(() => {
     const face = (font: unknown = familyOf(el.font), bold?: boolean) => faceOf(font, bold, session.now.doc, session.now.files);
+    /** A text without a width has no edges to line up with, so it gets the ones that it has now. */
+    const patch = (blocks: Block[]) => ({ ...patchOf(el, blocks), ...(!widthOf(el) && blocks.some(({ align }) => align && align !== "left") ? { max_width: Math.max(80, Math.ceil(frame.w)) } : {}) });
     let begun = false;
     let had: TextRun[] = [];
     const next = new Writer(field.current!, paragraphsOf(el), {
-      marks: ["bold", "italic", "underline"],
+      marks: ["bold", "italic", "underline", "strike"],
       draw(blocks) {
         // The engine says where the letters stand, so it gets the words first.
-        if (begun) session.typed(patchOf(el, blocks));
+        if (begun) session.typed(patch(blocks));
         begun = true;
         const { el: now = el, printed = [] } = session.frameOf(el.id!) ?? {};
         const laid = layOut(now, blocks, printed);
@@ -66,7 +68,7 @@ function Field({ index, page, frame }: { index: number; page: Drawn; frame: Fram
         });
         settle();
       },
-      onCompose: (blocks) => session.typed(patchOf(el, blocks)),
+      onCompose: (blocks) => session.typed(patch(blocks)),
       onChange(blocks) {
         const left = mentionsIn(blocks);
         for (const { kind, id, label } of had) if (!left.some((run) => run.id === id)) editor.noteMentionRemove({ kind: kind!, id: id!, label: label!, elementId: el.id! });

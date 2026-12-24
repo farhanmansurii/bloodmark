@@ -68,11 +68,19 @@ export function lookOf(doc: Doc): Look {
   const [font, size, ink] = (text ? JSON.parse(text) : [PLAIN.font, PLAIN.size, PLAIN.ink]) as [string, number, string];
   const accent = most(colours) ?? PLAIN.accent;
   const bold = boldOf(doc, font);
-  const key = JSON.stringify([ink, accent, font, bold, size]);
-  const look = looks.get(key) ?? { ink, accent, soft: softOf(accent), font, bold, size: Math.min(16, Math.max(8, size)) };
-  looks.set(key, look);
+  const look = same({ ink, accent, soft: softOf(accent), font, bold, size: Math.min(16, Math.max(8, size)) });
   known.set(doc, look);
   return look;
+}
+function same(look: Look): Look {
+  const key = JSON.stringify(look);
+  return looks.get(key) ?? (looks.set(key, look), look);
+}
+
+/** The look for new words. A font from a PDF often has only the letters that the PDF used, so anything typed in it would be boxes. */
+export function readable(look: Look, hasLetters: (font: string) => boolean): Look {
+  if (!hasLetters(look.font)) return same({ ...look, font: "Helvetica", bold: "Helvetica-Bold" });
+  return hasLetters(look.bold) ? look : same({ ...look, bold: look.font });
 }
 
 /** The same look on the ground of the panel, light or dark. Many shapes in one strong colour would shout, so they are a calm grey there. */

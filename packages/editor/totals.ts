@@ -3,8 +3,9 @@
  * But a number that was the sum of its column before a change has to be the sum after it too.
  */
 
+import { calc, formulaAt, letterOf, putFormula } from "./formulas.ts";
 import { decimalsOf, exact, over, readNumber, readNumbers, round, times, writeNumber, type Exact, type Numbers, type Print } from "./numbers.ts";
-import { columnTexts, lineAt, pack, pin, setText, slotsOf, textAt, textOf, type At, type Cell, type Line, type Table } from "./table.ts";
+import { columnTexts, lastRow, lineAt, pack, pin, removeRows, setText, slotsOf, textAt, textOf, type At, type Cell, type Line, type Table } from "./table.ts";
 
 export type TotalKind = "sum" | "average" | "count" | "smallest" | "largest";
 export const TOTALS: TotalKind[] = ["sum", "average", "count", "smallest", "largest"];
@@ -146,6 +147,8 @@ function followRows(before: Table, after: Table): { table: Table; followed: At[]
     for (const i of changed) {
       const isNew = i >= before.rows.length;
       const texts = [isNew ? "" : textAt(before, { row: i, col }), textAt(after, { row: i, col })];
+      // A formula says itself how its number is made.
+      if (formulaAt(after, { row: i, col }) !== undefined) continue;
       // What people write in the cell themselves stays.
       if (texts[0] !== texts[1]) continue;
       rule ??= rules.find(({ of, from, isTimes, isOver }) => {
@@ -207,7 +210,7 @@ export function keepTotals(before: Table, after: Table): Kept {
     const { line, col } = amount;
     if (line >= table.footer.length) continue;
     const at = { row: table.rows.length + line, col };
-    if (textAt(table, at) !== amount.text) { isMoving = true; continue; }
+    if (textAt(table, at) !== amount.text || formulaAt(table, at) !== undefined) { isMoving = true; continue; }
     const own = Math.min(col, count - 1);
     const { sure, maybe } = rulesOf(before, amount);
     const rules = sure.length ? sure.slice(0, 1) : maybe;
@@ -248,8 +251,8 @@ export function leftOut(table: Table): At[] {
   });
 }
 
-/** Writes a total under a column. It goes into the line with the same name, so several columns share one line. */
-export function addTotal(table: Table, col: number, kind: TotalKind, name: string): Table {
+/** Writes a total under a column, in the place of the one that it has unless `keeps` is set. It goes into the line with the same name, so several columns share one line. */
+export function addTotal(table: Table, col: number, kind: TotalKind, name: string, keeps = false): Table {
   const texts = columnTexts(table, col);
   const value = totalOf(kind, texts);
   const numbers = readNumbers(texts);
@@ -259,7 +262,7 @@ export function addTotal(table: Table, col: number, kind: TotalKind, name: strin
   const needs = decimalsOf(value);
   const decimals = kind === "count" ? 0 : kind === "average" ? Math.max(own.decimals, Math.min(2, needs)) : numbers!.even ? Math.max(own.decimals, needs) : needs;
   const text = writeNumber(value, { ...own, decimals });
-  const next = pin(removeTotal(table, col));
+  const next = pin(keeps ? table : removeTotal(table, col));
   const count = table.columns.length;
   const footer = [...(next.footer ?? [])];
   const row = (i: number) => next.rows.length + i;
@@ -306,14 +309,29 @@ export function withFooter(table: Table): Table {
   return table;
 }
 /** Takes the total of a column away, and its line when no other number stands there. */
-export function removeTotal(table: Table, col: number): Table {
-  const total = totalIn(table, col);
-  if (!total) return table;
+export function removeTotal(table: Table, col: number, line = totalIn(table, col)?.line): Table {
+  if (line === undefined) return table;
   const next = pin(table);
-  const gone = setText(next, { row: next.rows.length + total.line, col }, "");
-  const footer = gone.footer!.filter((_, i) => i !== total.line || amounts(gone).some((amount) => amount.line === i));
-  return { ...gone, footer: footer.length ? footer : undefined };
+  const row = next.rows.length + line;
+  const gone = setText(next, { row, col }, "");
+  return amounts(gone).some((amount) => amount.line === line) ? gone : removeRows(gone, row, row);
 }
+const CALLS: Record<TotalKind, string> = { sum: "sum", average: "average", count: "count", smallest: "min", largest: "max" };
+const callOf = (kind: TotalKind, col: number) => `${CALLS[kind]}(${letterOf(col)})`;
+/** The line of the footer where a formula makes this total of a column, or -1. */
+export const lineOf = (table: Table, col: number, kind: TotalKind) => (table.footer ?? []).findIndex((_, i) => formulaAt(table, { row: table.rows.length + i, col }) === callOf(kind, col));
+/** Puts a total with a formula under a column, or takes it away again. One total takes the place of another, but what people wrote themselves stays. */
+export function switchTotal(table: Table, col: number, kind: TotalKind, name: string): Table {
+  const there = lineOf(table, col, kind);
+  if (there >= 0) return removeTotal(table, col, there);
+  const other = TOTALS.find((one) => lineOf(table, col, one) >= 0);
+  const bare = other ? removeTotal(table, col, lineOf(table, col, other)) : table;
+  const next = addTotal(bare, col, kind, name, true);
+  if (next === bare) return table;
+  const line = next.footer!.findIndex((_, i) => { const at = { row: next.rows.length + i, col }; return isNew(bare, next, at); });
+  return calc(putFormula(next, { row: next.rows.length + line, col }, callOf(kind, col)));
+}
+const isNew = (before: Table, after: Table, at: At) => Boolean(textAt(after, at)) && (at.row > lastRow(before) || textAt(before, at) !== textAt(after, at));
 
 /** What people typed in a cell of numbers gets the look of the others: 1300 becomes 1,300.00. A number that they write out stays, and so does one that they type a second time. */
 export function likeOthers(table: Table, { row, col }: At, typed: string): string {
@@ -328,3 +346,6 @@ export function likeOthers(table: Table, { row, col }: At, typed: string): strin
   if (!read || readNumber(old, print.point)?.value === read.value) return typed;
   return writeNumber(read.value, { ...print, decimals: Math.max(even ? print.decimals : 0, read.print.decimals), group: print.group });
 }
+
+/** Brings everything in a table up to date after a change: first the formulas, then the totals without one, and then what looks at those. */
+export const settled = (before: Table, after: Table): Table => calc(keepTotals(before, calc(after)).table);

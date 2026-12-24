@@ -4,7 +4,7 @@ import { newId, type Element, type Page } from "@bloodmark/editor";
 import { hasHead, setWidths, widthsFor, type Table } from "@bloodmark/editor/table";
 import { kidsOf } from "../draw.ts";
 import { between, number, type Point, type Rect } from "../geometry.ts";
-import { lookOf, wordsOn } from "../insert/look.ts";
+import { wordsOn } from "../insert/look.ts";
 import { edgesOf } from "../insert/put.ts";
 import { boxOnPage, type Session } from "../session.ts";
 import { openTable } from "./cells.ts";
@@ -20,9 +20,9 @@ function lastTable(session: Session): Table | undefined {
   const tables = (list: Element[]): Table[] => list.flatMap((el) => openTable(el) ?? tables(kidsOf(el)));
   return session.editor.doc.pages.flatMap((page) => tables(page.elements)).at(-1);
 }
-function dress(session: Session, table: Table): Table {
-  const look = lookOf(session.editor.doc);
-  const like = lastTable(session);
+/** `look` is the one of a small picture in the panel. It has the colours of the panel, and not the ones of the document. */
+export function dress(session: Session, table: Table, look = session.lookNow()): Table {
+  const like = look.ink === session.lookNow().ink ? lastTable(session) : undefined;
   const size = between(Math.round(look.size) - 1, 8, 11);
   const own = like ? pick(like, [...LETTERS, ...KEYS]) : {
     ...(look.font === "Helvetica" ? {} : { font: look.font, bold_font: look.bold }),
@@ -65,13 +65,18 @@ export function cut(table: Table, y: number[], first: number, room: number): Tab
   return parts;
 }
 
+/** A table to fill in, with a header and empty rows. */
+export const emptyTable = (session: Session, cols: number, rows: number): Table => ({
+  type: "table", w: 0, columns: Array.from({ length: cols }, (_, i) => ({ label: `${session.t("Column")} ${i + 1}` })), rows: Array.from({ length: rows }, () => Array.from({ length: cols }, () => "")),
+}) as unknown as Table;
+
 /** So far under the thing before it stands a table. */
 const GAP = 16;
 /**
  * Puts a new table on a page. Without a place it hangs under a text, at the left edge that the texts share, where there is room for it.
- * Returns its id.
+ * With `hangs` it goes there also when something else is in the way. Returns its id.
  */
-export function addTable(session: Session, cells: Table, at?: Point & { page: number }): string | null {
+export function addTable(session: Session, cells: Table, at?: Point & { page: number }, hangs = false): string | null {
   const chosen = session.now.selection.length ? session.frameOf(session.now.selection[0]) : undefined;
   session.endTyping();
   const page = at?.page ?? (chosen ? session.pageOf(chosen.el.id!) : session.front);
@@ -97,7 +102,7 @@ export function addTable(session: Session, cells: Table, at?: Point & { page: nu
   const most = spots.reduce((best, one) => (one.room > best.room ? one : best));
   const place = at
     ? { x: between(at.x - table.w / 2, 0, w - table.w), y: between(at.y, 0, Math.max(top, h - high)), room: h - at.y }
-    : own && roomAt(own) >= high ? { ...own, room: high } : near ?? most;
+    : own && (hangs ? own.y + high <= Math.max(bottom, h - GAP) : roomAt(own) >= high) ? { ...own, room: high } : near ?? most;
   // A few rows at the end of a page are no good start.
   const onNext = place.room < Math.min(high, y[Math.min(5, y.length - 1)]);
   const first = onNext ? bottom - top : Math.max(place.room, 0);

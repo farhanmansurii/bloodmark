@@ -34,7 +34,7 @@ export function Side({ id, brand }: { id?: string; brand?: ReactNode }) {
       </header>
       <div className="ed-tabs">
         <Tabs
-          kind="line" label={t("What to show")} value={tab} controls={`${body}-${tab}`} onChange={(side) => session.store.set({ side: side as SideTab })}
+          label={t("What to show")} value={tab} controls={`${body}-${tab}`} onChange={(side) => session.store.set({ side: side as SideTab })}
           options={[{ value: "insert", label: t("Insert") }, { value: "elements", label: t("Elements") }, { value: "pages", label: count > 1 ? `${t("Pages")} (${count})` : t("Pages") }]}
         />
       </div>

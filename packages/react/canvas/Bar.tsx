@@ -29,6 +29,7 @@ import { barOf } from "./bars";
 import { Beside } from "./Beside";
 import { Act } from "./controls";
 import { More } from "./Menu";
+import { FormulaBar } from "../table/bar";
 import { arrows } from "../ui";
 
 export function Bar({ index }: { index: number }) {
@@ -49,6 +50,7 @@ function Shown({ index }: { index: number }) {
   const selection = useNow((s) => s.selection);
   useNow((s) => s.doc);
   useNow((s) => s.sheet);
+  const formula = useNow((s) => s.part?.typing?.formula);
   const measures = useNow((s) => s.guides.length > 0);
   const scale = useView((v) => v.scale);
   const frames = session.framesOn(index, selection);
@@ -61,6 +63,8 @@ function Shown({ index }: { index: number }) {
   const still = session.isLocked(selection) || session.isHidden(selection);
   const rooms = parts.flatMap(({ clear }) => (clear ? [clear] : []));
   if (!still && els.every(canTurn) && !(els.length === 1 && isPlainLine(els[0]))) rooms.push(hanging(frames, box, scale));
+  // The bar holds on to the typing: a press in it does not end the formula.
+  if (formula !== undefined) return <Beside className="ed-bar" role="toolbar" aria-label={t("Formula")} data-words="" page={index} box={box} clear={[18, 8]}><FormulaBar typed={formula} /></Beside>;
   return (
     <Beside
       key={selection.join()} className="ed-bar" role="toolbar" aria-label={t("For the selection")} page={index} box={box}

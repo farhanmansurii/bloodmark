@@ -1,5 +1,6 @@
 /** Tables on the clipboard, as spreadsheets and web pages write and read them. */
 
+import { formulaOf } from "@bloodmark/editor/formulas";
 import { clear, fillCells, isNumeric, makeTable, readCells, slotsOf, textOf, textsIn, toTableHtml, writeCells, type Cell, type Look, type Table } from "@bloodmark/editor/table";
 import { withFooter } from "@bloodmark/editor/totals";
 import type { Point } from "../geometry.ts";
@@ -146,7 +147,9 @@ export function takeCells(session: Session, clipboard: DataTransfer, cut: boolea
   if (!now) return null;
   const { table, area } = now;
   const rows: Cell[][] = [];
-  for (let row = area.top; row <= area.bottom; row++) rows.push(slotsOf(table, row).filter(({ col, span }) => col <= area.right && col + span > area.left).map(({ cell }) => cell));
+  for (let row = area.top; row <= area.bottom; row++) rows.push(slotsOf(table, row).filter(({ col, span }) => col <= area.right && col + span > area.left)
+    // The names in a formula mean cells of this place, so its result goes along and the formula stays.
+    .map(({ cell }) => (formulaOf(cell) === undefined ? cell : { ...(cell as object), formula: undefined })));
   const copied = { cells: JSON.stringify(rows), html: toTableHtml(table, area), words: writeCells(textsIn(table, area)) };
   clipboard.setData(CELLS, copied.cells);
   clipboard.setData("text/html", copied.html);

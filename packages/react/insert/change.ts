@@ -5,7 +5,7 @@ import type { Block, Look } from "../blocks.ts";
 import { readHex } from "../color.ts";
 import { number } from "../geometry.ts";
 import type { Session } from "../session.ts";
-import { lookOf, softOf } from "./look.ts";
+import { softOf } from "./look.ts";
 import { after, blockOf, drawBlock, keptOf, moved, redraw, type Change, type Kept } from "./make.ts";
 import { nameFor } from "./put.ts";
 import { SHAPES } from "./shapes.ts";
@@ -31,7 +31,7 @@ export function reshaped(session: Session, id: string, block: Block): Command[] 
   const { el, parent, index } = findElement(doc, id)!;
   const { x, y, w, h } = session.frameOf(id, doc)!;
   const fill = readHex(String(el.fill ?? ""));
-  const made = drawBlock(session, block, { w, h }, { data: block.data ?? {}, look: { ...lookOf(doc), ...(fill ? { accent: fill } : {}) } });
+  const made = drawBlock(session, block, { w, h }, { data: block.data ?? {}, look: { ...session.lookNow(), ...(fill ? { accent: fill } : {}) } });
   if (!made || made instanceof Promise) return [];
   const look = Object.fromEntries(Object.entries(el).filter(([key]) => !OUTLINE.has(key)));
   return [{ op: "restore", items: [{ page: session.pageOf(id, doc), parent: parent?.id ?? null, index, element: { ...moved(made, x, y), ...look, id, ...nameFor(session, block, made) } }] }];

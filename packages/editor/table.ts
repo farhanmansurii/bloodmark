@@ -1,12 +1,13 @@
 /** A table as a grid, without a screen. Each function returns a new table and leaves the old one as it was. */
 
 import type { Element, Json } from "./index.ts";
+import { followAll, forRow, follow, formulaAt, formulaOf, putFormula, usesRow } from "./formulas.ts";
 import { isEmpty, readNumbers } from "./numbers.ts";
 import { runLabel, type TextRun } from "./richtext.ts";
 
 export type Look = { bold?: boolean; italic?: boolean; color?: string; fill?: string; align?: "left" | "center" | "right" };
 /** A cell with a span leaves out the cells that it covers, so a row can hold fewer cells than there are columns. */
-export type Cell = string | (Look & { text?: string; runs?: TextRun[]; span?: number });
+export type Cell = string | (Look & { text?: string; runs?: TextRun[]; span?: number; /** How its text was made, see `formulas.ts`. */ formula?: string });
 export type Column = Omit<Look, "italic"> & { label?: string; width?: number };
 /** A line after the last row: a label with one amount at the right edge, or one cell for each column. */
 export type Line = Omit<Look, "italic" | "align"> & { label?: string; text?: string; cells?: Cell[] };
@@ -48,7 +49,7 @@ export const textOf = (cell: Cell | undefined): string =>
   typeof cell === "object" && cell ? (cell.runs ? cell.runs.map(runLabel).join("") : cell.text ?? "") : cell === undefined || cell === null ? "" : String(cell);
 const lookOf = (cell: Cell | undefined) => {
   if (typeof cell !== "object" || !cell) return {};
-  const { text, runs, span, ...look } = cell;
+  const { text, runs, span, formula, ...look } = cell;
   return look;
 };
 /** A cell that is only a text is written as one. */
@@ -56,7 +57,7 @@ function tidy({ text = "", ...rest }: Exclude<Cell, string>): Cell {
   const look = Object.fromEntries(Object.entries(rest).filter(([key, value]) => value !== null && value !== undefined && !(key === "span" && value === 1)));
   return Object.keys(look).length ? { ...(look.runs ? {} : { text }), ...look } : text;
 }
-export const withText = (cell: Cell | undefined, text: string): Cell => tidy({ ...(typeof cell === "object" ? cell : {}), runs: undefined, text });
+export const withText = (cell: Cell | undefined, text: string): Cell => tidy({ ...(typeof cell === "object" ? cell : {}), runs: undefined, formula: undefined, text });
 const withLook = (cell: Cell, look: Look): Cell => tidy({ ...(typeof cell === "object" ? cell : { text: textOf(cell) }), ...look });
 const withSpan = ({ cell, span }: Slot): Cell => (typeof cell === "object" || span > 1 ? tidy({ ...(typeof cell === "object" ? cell : { text: textOf(cell) }), span }) : cell);
 
@@ -277,17 +278,39 @@ export function insertRows(table: Table, at: number, count = 1): Table {
   const cells = (row: Cell[] | undefined) => row && spread(row, table.columns.length).flatMap(apart);
   const [above, below] = [cells(table.rows[at - 1]), cells(table.rows[at])];
   const blank = table.columns.map((_, col) => between(above?.[col], below?.[col]));
-  return { ...table, rows: table.rows.toSpliced(at, 0, ...Array.from({ length: count }, () => [...blank])) };
+  const last = table.rows.length;
+  const next = followAll(
+    { ...table, rows: table.rows.toSpliced(at, 0, ...Array.from({ length: count }, () => [...blank])) },
+    (row) => (row >= at ? row + count : row), undefined,
+    // New rows at the end belong to a range that went up to the end.
+    (bottom) => (at === last && bottom === last - 1 ? bottom + count : bottom),
+  );
+  return fillDown(next, at, count);
+}
+/** New rows get the formulas of a column in which their neighbours have the same one. */
+function fillDown(table: Table, at: number, count: number): Table {
+  const below = at + count;
+  let next = table;
+  table.columns.forEach((_, col) => {
+    const own = at > 0 ? formulaAt(table, { row: at - 1, col }) : undefined;
+    const after = below < table.rows.length ? formulaAt(table, { row: below, col }) : undefined;
+    const isSame = at === 0 ? after !== undefined : own !== undefined && (below >= table.rows.length || after === forRow(own, at - 1, below));
+    const [formula, from] = at === 0 ? [after, below] : [own, at - 1];
+    if (!isSame || !usesRow(formula!, from)) return;
+    for (let row = at; row < below; row++) next = putFormula(next, { row, col }, forRow(formula!, from, row));
+  });
+  return next;
 }
 /** Takes rows out, also lines of the footer and the header. */
 export function removeRows(table: Table, from: number, to: number): Table {
   const keep = (row: number) => row < from || row > to;
   const count = table.rows.length;
   const footer = table.footer?.filter((_, i) => keep(i + count));
-  return {
+  const gone = to - Math.max(0, from) + 1;
+  return followAll({
     ...table, rows: table.rows.filter((_, i) => keep(i)), footer: footer?.length ? footer : undefined,
     ...(keep(HEAD) ? {} : { header: false, columns: table.columns.map((column) => ({ ...column, label: "" })) }),
-  };
+  }, (row) => (!keep(row) ? null : row > to ? row - gone : row));
 }
 /** Puts rows in front of the row that is `at` now. */
 export function moveRows(table: Table, from: number, to: number, at: number): Table {
@@ -296,10 +319,28 @@ export function moveRows(table: Table, from: number, to: number, at: number): Ta
     const moved = list.slice(first, last + 1);
     return [...list.slice(0, place).filter((one) => !moved.includes(one)), ...moved, ...list.slice(place).filter((one) => !moved.includes(one))];
   };
-  if (from >= count) return { ...table, footer: move(table.footer!, from - count, to - count, at - count) };
-  return { ...table, rows: move(table.rows, from, to, at) };
+  const way = inOrder(orderOf(lastRow(table) + 1, from, to, at));
+  if (from >= count) return followAll({ ...table, footer: move(table.footer!, from - count, to - count, at - count) }, way);
+  return followAll({ ...table, rows: move(table.rows, from, to, at) }, way);
 }
-export const copyRows = (table: Table, from: number, to: number): Table => ({ ...table, rows: table.rows.toSpliced(to + 1, 0, ...table.rows.slice(from, to + 1).map((row) => [...row])) });
+/** The old places in their new order, after some of them went in front of `at`. */
+function orderOf(count: number, from: number, to: number, at: number): number[] {
+  const all = Array.from({ length: count }, (_, i) => i);
+  const isMoved = (i: number) => i >= from && i <= to;
+  return [...all.filter((i) => i < at && !isMoved(i)), ...all.filter(isMoved), ...all.filter((i) => i >= at && !isMoved(i))];
+}
+/** Where an old place is now. */
+const inOrder = (order: number[]) => (old: number) => { const place = order.indexOf(old); return place < 0 ? old : place; };
+export function copyRows(table: Table, from: number, to: number): Table {
+  const count = to - from + 1;
+  const shift = (row: number) => (row > to ? row + count : row);
+  // A copy looks at the copied rows, where the original looks at its own.
+  const twin = (row: number) => (row >= from ? row + count : row);
+  const copy = table.rows.slice(from, to + 1).map((row) => row.map((cell) => (typeof cell === "object" ? { ...cell } : cell)));
+  const moved = followAll(table, shift);
+  const twins = copy.map((row) => row.map((cell) => (formulaOf(cell) === undefined ? cell : { ...(cell as object), formula: follow(formulaOf(cell)!, twin) })));
+  return { ...moved, rows: moved.rows.toSpliced(to + 1, 0, ...twins) };
+}
 
 /* Columns */
 
@@ -362,7 +403,7 @@ export function insertColumns(table: Table, at: number, count = 1, fit?: number[
     const blank = { cell: between(slots[place - 1], slots[place]), col: at, span: 1 };
     return slots.toSpliced(place, 0, ...fresh.map(() => blank));
   });
-  return keepNames(pinned, putColumns({ ...pinned, ...cells }, pinned.columns.toSpliced(at, 0, ...fresh), widths.toSpliced(at, 0, ...fresh.map(() => own)), fit?.toSpliced(at, 0, ...fresh.map(() => own)), most));
+  return keepNames(pinned, putColumns(followAll({ ...pinned, ...cells }, (row) => row, (col) => (col >= at ? col + count : col)), pinned.columns.toSpliced(at, 0, ...fresh), widths.toSpliced(at, 0, ...fresh.map(() => own)), fit?.toSpliced(at, 0, ...fresh.map(() => own)), most));
 }
 export function removeColumns(table: Table, from: number, to: number): Table {
   const pinned = pin(table);
@@ -371,16 +412,15 @@ export function removeColumns(table: Table, from: number, to: number): Table {
     const gone = Math.max(0, Math.min(slot.col + slot.span - 1, to) - Math.max(slot.col, from) + 1);
     return gone < slot.span ? [{ ...slot, span: slot.span - gone }] : [];
   }));
-  return keepNames(pinned, putColumns({ ...pinned, ...cells }, keep(pinned.columns), keep(widthsOf(pinned))));
+  const left = followAll({ ...pinned, ...cells }, (row) => row, (col) => (col >= from && col <= to ? null : col > to ? col - (to - from + 1) : col));
+  return keepNames(pinned, putColumns(left, keep(pinned.columns), keep(widthsOf(pinned))));
 }
 /** Puts columns in front of the column that is `at` now. */
 export function moveColumns(table: Table, from: number, to: number, at: number): Table {
   const pinned = pin(table);
-  const all = pinned.columns.map((_, i) => i);
-  const isMoved = (i: number) => i >= from && i <= to;
-  const order = [...all.filter((i) => i < at && !isMoved(i)), ...all.filter(isMoved), ...all.filter((i) => i >= at && !isMoved(i))];
+  const order = orderOf(pinned.columns.length, from, to, at);
   const cells = inRows(pinned, (slots) => slots.flatMap((slot) => (crosses(slot, from, to + 1, at) ? apart(slot) : [slot])).sort((a, b) => order.indexOf(a.col) - order.indexOf(b.col)));
-  return keepNames(pinned, { ...pinned, ...cells, columns: order.map((i) => pinned.columns[i]) });
+  return keepNames(pinned, followAll({ ...pinned, ...cells, columns: order.map((i) => pinned.columns[i]) }, (row) => row, inOrder(order)));
 }
 export function copyColumns(table: Table, from: number, to: number, fit?: number[], most?: number): Table {
   const pinned = pin(table);
@@ -389,17 +429,17 @@ export function copyColumns(table: Table, from: number, to: number, fit?: number
     const free = slots.flatMap((slot) => (crosses(slot, from, to + 1) ? apart(slot) : [slot]));
     return [...free.filter(({ col }) => col <= to), ...free.filter(({ col }) => col >= from && col <= to), ...free.filter(({ col }) => col > to)];
   });
-  return putColumns({ ...pinned, ...cells }, twice(pinned.columns), twice(widthsOf(pinned)), fit && twice(fit), most);
+  return putColumns(followAll({ ...pinned, ...cells }, (row) => row, (col) => (col > to ? col + to - from + 1 : col)), twice(pinned.columns), twice(widthsOf(pinned)), fit && twice(fit), most);
 }
 
 /** The first row becomes the header, or the header becomes the first row. No word gets lost. */
 export function setHead(table: Table, on: boolean): Table {
   if (on === hasHead(table)) return table;
   const labels = table.columns.map(({ label = "" }) => label);
-  if (!on) return { ...table, header: false, rows: labels.some(Boolean) ? [labels, ...table.rows] : table.rows, columns: table.columns.map((column) => ({ ...column, label: "" })) };
+  if (!on) return followAll({ ...table, header: false, rows: labels.some(Boolean) ? [labels, ...table.rows] : table.rows, columns: table.columns.map((column) => ({ ...column, label: "" })) }, (row) => (labels.some(Boolean) ? row + 1 : row));
   if (labels.some(Boolean) || !table.rows.length) return { ...table, header: undefined };
   const first = spread(table.rows[0], table.columns.length).flatMap(apart);
-  return { ...table, header: undefined, rows: table.rows.slice(1), columns: table.columns.map((column, i) => ({ ...column, label: textOf(first[i].cell) })) };
+  return followAll({ ...table, header: undefined, rows: table.rows.slice(1), columns: table.columns.map((column, i) => ({ ...column, label: textOf(first[i].cell) })) }, (row) => (row ? row - 1 : null));
 }
 
 /* Sorting */
@@ -437,7 +477,8 @@ export function sortRows(table: Table, col: number, way: 1 | -1 = 1): Table {
     if (x === null || y === null) return x === y ? a - b : x === null ? 1 : -1;
     return (typeof x === "string" ? words.compare(x, y as string) : x < (y as typeof x) ? -1 : x > (y as typeof x) ? 1 : 0) * way || a - b;
   };
-  return { ...table, rows: table.rows.map((_, i) => i).sort(compare).map((i) => table.rows[i]) };
+  const order = table.rows.map((_, i) => i).sort(compare);
+  return followAll({ ...table, rows: order.map((i) => table.rows[i]) }, inOrder(order));
 }
 
 /* Cells from and for other programs */

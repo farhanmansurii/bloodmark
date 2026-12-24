@@ -7,17 +7,17 @@ export { selectIn, wordsIn } from "./field.ts";
 import { arrows, Button, IconButton, mod, type IconName } from "./ui";
 import { PLAIN, Writer, type Look, type Mark } from "./writer.ts";
 
-const MARKS: { mark: Mark; label: string; key: string }[] = [{ mark: "bold", label: "Bold", key: "B" }, { mark: "italic", label: "Italic", key: "I" }, { mark: "underline", label: "Underline", key: "U" }];
+const MARKS: { mark: Mark; label: string; key: string }[] = [{ mark: "bold", label: "Bold", key: "B" }, { mark: "italic", label: "Italic", key: "I" }, { mark: "underline", label: "Underline", key: "U" }, { mark: "strike", label: "Strike through", key: "" }];
 const LISTS = [{ list: "bullet", label: "List", icon: "bullets" }, { list: "number", label: "Numbered list", icon: "numbers" }] as const;
 
 /**
  * The buttons for the look of the words. While someone gives a link an address, the address stands in their place.
  * They are one stop for the Tab key, and the arrow keys go between them. With `skip` the Tab key goes past them.
  */
-export function FormatBar({ writer, look, asks, onAsk, skip = false, t = (text) => text, children }: { writer: Writer | null; look: Look; asks: boolean; onAsk: (asks: boolean) => void; skip?: boolean; t?: (text: string) => string; children?: ReactNode }) {
+export function FormatBar({ writer, look, asks, onAsk, skip = false, t = (text) => text, before, after, children }: { writer: Writer | null; look: Look; asks: boolean; onAsk: (asks: boolean) => void; skip?: boolean; t?: (text: string) => string; before?: ReactNode; after?: ReactNode; children?: ReactNode }) {
   const bar = useRef<HTMLDivElement>(null);
   const [stop, setStop] = useState(0);
-  const buttons = () => [...(bar.current?.querySelectorAll("button") ?? [])];
+  const buttons = () => [...(bar.current?.querySelectorAll("button") ?? [])].filter((button) => !button.closest("[popover]"));
   useLayoutEffect(() => buttons().forEach((button, i) => { button.tabIndex = i === stop && !skip ? 0 : -1; }));
 
   if (asks) return <LinkBar writer={writer!} look={look} t={t} onDone={() => { onAsk(false); writer!.focus(); }} />;
@@ -28,12 +28,14 @@ export function FormatBar({ writer, look, asks, onAsk, skip = false, t = (text) 
   const { marks = [], headings } = writer?.own ?? {};
   return (
     <div ref={bar} className="bm-format" role="toolbar" aria-label={t("Look of the words")} onFocus={() => setStop(buttons().indexOf(document.activeElement as HTMLButtonElement))} onKeyDown={(e) => arrows(e, buttons(), "ArrowLeft", "ArrowRight")}>
+      {before}
       {headings && button("Heading", "heading", look.heading > 0, () => writer!.toggleHeading(2))}
-      {MARKS.filter(({ mark }) => marks.includes(mark)).map(({ mark, label, key }) => button(label, mark, look[mark] && !(mark === "underline" && !!look.link), () => writer!.toggle(mark), `${mod}${key}`))}
+      {MARKS.filter(({ mark }) => marks.includes(mark)).map(({ mark, label, key }) => button(label, mark, look[mark] && !(mark === "underline" && !!look.link), () => writer!.toggle(mark), key && `${mod}${key}`))}
       {button("Link", "link", !!look.link, () => onAsk(true), `${mod}K`)}
       {children}
       <span className="bm-format-rule" />
       {LISTS.map(({ list, label, icon }) => button(label, icon, look.list === list, () => writer!.toggleList(list)))}
+      {after}
     </div>
   );
 }

@@ -2,7 +2,7 @@
 
 import { formatJson } from "@bloodmark/core";
 import { toast } from "./ui";
-import { pickFiles } from "./groups";
+import { pickFiles } from "./files.ts";
 import type { Session } from "./session.ts";
 
 export const fileName = (name: string) => name.replace(/[\\/:*?"<>|\p{Cc}]+/gu, " ").trim() || "document";
@@ -33,7 +33,16 @@ export async function instead(session: Session, next: () => Promise<string | nul
   toast(session.isEmpty ? session.t("New document") : `${session.t("Opened")} ${session.now.name}`, { action: { label: session.t("Go back"), run: back } });
 }
 
+/** Opens a document, or a file of a kind that a plugin reads. */
+export const openFile = (session: Session, file: File) => instead(session, async () => {
+  const reader = session.plugins.flatMap((plugin) => plugin.readers ?? []).find(({ fits }) => fits(file));
+  try {
+    return await session.open(reader ? await reader.read(file) : await file.text(), file.name.replace(/(?:(?:\.(?:template|document))?\.json|\.\w+)$/i, ""));
+  } catch (error) {
+    return (error as Error).message;
+  }
+});
 export async function openJson(session: Session) {
-  const [file] = await pickFiles(".json,application/json");
-  if (file) await instead(session, async () => session.open(await file.text(), file.name.replace(/(?:\.(?:template|document))?\.json$/i, "")));
+  const [file] = await pickFiles([".json,application/json", ...session.plugins.flatMap((plugin) => plugin.readers ?? []).map(({ accept }) => accept)].join());
+  if (file) await openFile(session, file);
 }

@@ -7,7 +7,7 @@ import type { Block, Data } from "../blocks.ts";
 import { kidsOf } from "../draw.ts";
 import { number, union, type Rect } from "../geometry.ts";
 import { useNow, useSession, type Session } from "../session.ts";
-import { lookOf, onPanel } from "./look.ts";
+import { onPanel } from "./look.ts";
 import { after } from "./make.ts";
 
 /** Ink and ground of the panels as numbers, for a canvas. */
@@ -64,7 +64,8 @@ export function whenIdle(job: () => void): () => void {
 /** What an element covers with ink, half of its line included. */
 function inkOf(frame: Rect, el: Element): Rect {
   const line = (one: Element): number => Math.max(one.stroke && one.stroke !== "none" ? number(one.stroke_width, 1) / 2 : one.type === "line" ? number(one.stroke_width, 1) / 2 : 0, ...kidsOf(one).map(line));
-  const by = line(el);
+  const tip = (one: Element): number => Math.max(one.start || one.end ? 2 + 2 * number(one.stroke_width, 1) : 0, ...kidsOf(one).map(tip));
+  const by = Math.max(line(el), tip(el));
   return { x: frame.x - by, y: frame.y - by, w: frame.w + 2 * by, h: frame.h + 2 * by };
 }
 /** Elements ready to be painted on a small canvas, with the box that their ink covers. */
@@ -77,7 +78,7 @@ export function sketchOf(session: Session, elements: Element[]) {
 /** The elements of a block in the size and the colours of its picture. */
 export function pictureOf(session: Session, block: Block, colours: Ground, more?: Data): Element[] | Promise<Element[]> {
   const { w, h, data } = { ...block.size, ...block.picture };
-  const look = onPanel(lookOf(session.editor.doc), colours.ink, colours.sheet, block.group);
+  const look = onPanel(session.lookNow(), colours.ink, colours.sheet, block.group);
   const measure = (el: Element) => { const { ink } = sketchOf(session, [el])!; return { w: ink.w, h: ink.h }; };
   return after(block.make({ ...block.data, ...data, ...more }, { w, h: h ?? 0, look, measure, session }), (made) => (Array.isArray(made) ? made : [made]));
 }
@@ -95,7 +96,7 @@ export const BlockPicture = memo(function BlockPicture({ block, w = 40, h = 28, 
   const colours = useGround();
   const ready = useNow((s) => s.ready);
   const photos = useNow((s) => s.photos);
-  const look = useNow(() => lookOf(session.editor.doc));
+  const look = useNow(() => session.lookNow());
   useLayoutEffect(() => {
     if (!ready) return;
     let late = false;

@@ -5,7 +5,6 @@ import type { Block, Data } from "../blocks.ts";
 import { kindOf } from "../names.ts";
 import type { Session } from "../session.ts";
 import { remember } from "./lately.ts";
-import { lookOf } from "./look.ts";
 import { after, boxOf, drawBlock, moved } from "./make.ts";
 import { EDGE, freePlace } from "./place.ts";
 
@@ -30,7 +29,7 @@ export function madeOf(session: Session, block: Block, data: Data = {}, { page =
   const paper = session.sizeOf(session.now.doc.pages[page]);
   const share = keepRatio && size.h ? (w ? w / size.w : h ? h / size.h : 1) : 1;
   const own = { w: w ?? Math.min(size.w * share, paper.w - 2 * EDGE), h: h ?? (size.h ?? 0) * share };
-  return after(drawBlock(session, block, own, { data: { ...(inWords(block.data ?? {}, session.t) as Data), ...data }, look: lookOf(session.editor.doc) }), (el) =>
+  return after(drawBlock(session, block, own, { data: { ...(inWords(block.data ?? {}, session.t) as Data), ...data }, look: session.lookNow() }), (el) =>
     el && { ...el, id: newId(el.type), ...nameFor(session, block, el) });
 }
 

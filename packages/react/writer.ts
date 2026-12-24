@@ -5,13 +5,13 @@ import { fromHtml, toHtml } from "./clip.ts";
 import { placeOf, selectedIn, selectIn, wordsIn } from "./field.ts";
 import { build, lettersOf, retype, wordAt } from "./words.ts";
 
-export type Mark = "bold" | "italic" | "underline";
+export type Mark = "bold" | "italic" | "underline" | "strike";
 /**
  * How the selected words look, or the place where people type.
  * An empty colour or font and the size 0 are those of the whole text. `null` means that the words differ.
  */
-export type Look = Record<Mark, boolean> & { link: string; color: string | null; font: string | null; size: number | null; list: string; heading: number; /** Words are selected. */ chosen: boolean };
-export const PLAIN: Look = { bold: false, italic: false, underline: false, link: "", color: "", font: "", size: 0, list: "", heading: 0, chosen: false };
+export type Look = Record<Mark, boolean> & { link: string; color: string | null; font: string | null; size: number | null; highlight: string | null; align: string; list: string; heading: number; /** Words are selected. */ chosen: boolean };
+export const PLAIN: Look = { bold: false, italic: false, underline: false, strike: false, link: "", color: "", highlight: "", align: "", font: "", size: 0, list: "", heading: 0, chosen: false };
 
 type Step = { blocks: Block[]; from: number; to: number };
 type Options = {
@@ -116,8 +116,9 @@ export class Writer {
     const all = <K extends keyof TextRun>(key: K) => (this.#next && key in this.#next ? this.#next[key] : part.every((run) => run[key] === part[0][key]) ? part[0]?.[key] : null);
     const same = lines.every(({ block }) => block.list === first.block.list && block.heading === first.block.heading);
     return {
-      bold: !!all("bold"), italic: !!all("italic"), underline: !!all("underline"), link: all("link") ?? "",
-      color: all("color") === null ? null : all("color") ?? "", font: all("font") === null ? null : all("font") ?? "", size: all("size") === null ? null : all("size") ?? 0,
+      bold: !!all("bold"), italic: !!all("italic"), underline: !!all("underline"), strike: !!all("strike"), link: all("link") ?? "",
+      color: all("color") === null ? null : all("color") ?? "", font: all("font") === null ? null : all("font") ?? "", size: all("size") === null ? null : all("size") ?? 0, highlight: all("highlight") === null ? null : all("highlight") ?? "",
+      align: lines.every(({ block }) => block.align === first.block.align) ? first.block.align ?? "" : "mixed",
       list: same ? first.block.list ?? "" : "", heading: same ? first.block.heading ?? 0 : 0, chosen: from < to,
     };
   }
@@ -211,11 +212,40 @@ export class Writer {
     this.#tell();
   }
   toggleList(list: "bullet" | "number") { if (this.own.lists !== false) this.#shape({ list: this.look.list === list ? undefined : list, heading: undefined }); }
+  align(align: string) { this.#shape({ align }); }
+  /** One look for the whole lines that the selection touches, such as the one of a title. */
+  styleLines(change: Partial<TextRun>) {
+    const lines = this.#lines();
+    const { from, to } = this.#now;
+    this.#change(applyStyle(this.blocks, lines[0].start, lines.at(-1)!.end, change), from, to);
+    this.#next = change;
+  }
+  /** One look for the selected words, or for the whole text when none are selected: people pick a font for a box, not for its next letter. */
+  styleAll(change: Partial<TextRun>) {
+    const { from, to } = this.#now;
+    if (from < to) return this.style(change);
+    const { length } = plainText(this.blocks);
+    if (length) this.#change(applyStyle(this.blocks, 0, length, change), from, to);
+    this.#next = { ...this.#next, ...change };
+    this.#tell();
+  }
+  /** The selected words. */
+  get chosen(): string { return plainText(this.blocks).slice(this.#now.from, this.#now.to); }
+  /** Puts words behind the selected ones, or in their place. They look like what is there. */
+  insert(words: string, replaces = false) {
+    if (!replaces) this.#now = { ...this.#now, from: this.#now.to };
+    if (/[\p{L}\p{N}.,;:%]$/u.test(plainText(this.blocks).slice(0, this.#now.from)) && !replaces) words = ` ${words}`;
+    this.#change(this.#with(words), this.#now.from + words.length);
+  }
   toggleHeading(heading: number) { this.#shape({ heading: this.look.heading ? undefined : heading, list: undefined }); }
   #shape(change: Partial<Block>) {
     const { from, to } = this.#now;
+    const next = this.#next;
     const lines = new Set(this.#lines().map(({ index }) => index));
     this.#change(this.blocks.map((block, index) => (lines.has(index) ? { ...block, ...change } : block)), from, to);
+    // The look of the next letter has nothing to do with the line.
+    this.#next = next;
+    this.#tell();
   }
 
   /** The words that a link is for: the selected ones, the link at the caret, or the word there. */

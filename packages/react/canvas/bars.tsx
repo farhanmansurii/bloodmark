@@ -3,7 +3,7 @@
 import type { Element } from "@bloodmark/editor";
 import { isGroup } from "../draw.ts";
 import { MM, number } from "../geometry.ts";
-import { keptOf } from "../insert/make.ts";
+import { blockAround, keptOf } from "../insert/make.ts";
 import { isShape } from "../insert/shapes.ts";
 import { ShapeGrid } from "../insert/ChangeShape";
 import { useSession, type Session } from "../session.ts";
@@ -13,6 +13,7 @@ import { Act, ActColor, ActNumber, ActRow, ActSlide, ActSteps, BarPop, Try, type
 const all = (...types: string[]) => (els: Element[]) => els.every((el) => types.includes(el.type));
 
 export const BARS: BarPart[] = [
+  { id: "up", when: (els, session) => Boolean(session.framesOf([els[0].id!])[0]?.group) && !blockAround(session.now.doc, els[0].id!), body: () => <Act id="out" words="Group" /> },
   { id: "shape", when: all("rect", "ellipse", "circle", "star", "path", "polygon"), body: Shape },
   { id: "line", when: all("line"), body: () => <ActColor id="color" look="ring"><Thickness /></ActColor> },
   { id: "image", when: all("image"), body: () => <Act id="replace-image" words="Replace" /> },
@@ -20,7 +21,7 @@ export const BARS: BarPart[] = [
   TABLE_BAR,
   { id: "code", when: all("qr", "barcode"), body: () => <ActColor id="color" /> },
   { id: "block", when: (els) => els.length === 1 && isGroup(els[0]) && keptOf(els[0]) !== null, body: () => <><ActColor id="color" /><Act id="inside" words="Change" /></> },
-  { id: "group", when: (els) => els.length === 1 && isGroup(els[0]) && !keptOf(els[0]), body: () => <Act id="ungroup" words="Take apart" /> },
+  { id: "group", when: (els) => els.length === 1 && isGroup(els[0]) && !keptOf(els[0]), body: () => <><Act id="inside" words="Open" /><Act id="ungroup" words="Ungroup" /></> },
   { id: "several", when: (els) => els.length > 1, body: Several },
 ];
 

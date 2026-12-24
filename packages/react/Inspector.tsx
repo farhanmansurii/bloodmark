@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { newId } from "@bloodmark/editor";
-import { Icon } from "./ui";
+import { Icon, Menu } from "./ui";
 import { ColorField } from "./ColorField";
 import { ExportButton } from "./ExportButton";
 import { Group } from "./fields";
@@ -23,7 +23,7 @@ export function Inspector({ notice, actions }: { notice?: string; actions?: Reac
   const els = block ? [block] : session.elements(selection);
   return (
     <section className="ed-panel ed-inspector" aria-label={t("Properties")}>
-      <header className="ed-top">{actions}<span className="ed-gap" /><ExportButton /></header>
+      <header className="ed-top">{actions}{session.plugins.flatMap((plugin) => plugin.menus ?? []).map(({ label, icon, actions }) => <Menu key={label} label={t(label)} square items={[{ title: t(label) }, ...actions.map((action) => ({ label: t(action.label), icon: action.icon, onSelect: () => session.act(action.id) }))]}><Icon name={icon} /></Menu>)}<span className="ed-gap" /><ExportButton /></header>
       <div className="ed-body">{els.length ? <Groups els={els} /> : <Nothing notice={notice} />}</div>
     </section>
   );

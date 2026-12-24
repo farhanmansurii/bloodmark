@@ -75,7 +75,7 @@ export const SHAPES: Block[] = [
   { id: "circle", name: "Circle", words: "ellipse oval round dot disc", group: "shapes", size: { w: 96, h: 96 }, make: (_, { w, h, look }) => ({ type: "ellipse", x: 0, y: 0, w: fix(w), h: fix(h), fill: look.accent }) },
   shape("half-circle", "Half circle", "semicircle dome arch round", (w, h) => path("M", 0, h, "C", 0, h * (1 - ROUND), w * 0.5 * (1 - ROUND), 0, w / 2, 0, "C", w * 0.5 * (1 + ROUND), 0, w, h * (1 - ROUND), w, h, "Z"), { size: { w: 110, h: 55 } }),
   shape("quarter-circle", "Quarter circle", "corner pie round", (w, h) => path("M", 0, h, "L", 0, 0, "C", w * ROUND, 0, w, h * (1 - ROUND), w, h, "Z"), { size: { w: 80, h: 80 } }),
-  shape("ring", "Ring", "donut circle hole round", (w, h) => {
+  shape("ring-shape", "Ring", "donut circle hole round", (w, h) => {
     const by = Math.min(w, h) * 0.17;
     const oval = (x: number, y: number, a: number, b: number) => ["M", x + a, y, "C", x + a * (1 + ROUND), y, x + 2 * a, y + b * (1 - ROUND), x + 2 * a, y + b, "C", x + 2 * a, y + b * (1 + ROUND), x + a * (1 + ROUND), y + 2 * b, x + a, y + 2 * b, "C", x + a * (1 - ROUND), y + 2 * b, x, y + b * (1 + ROUND), x, y + b, "C", x, y + b * (1 - ROUND), x + a * (1 - ROUND), y, x + a, y, "Z"];
     return path(...oval(0, 0, w / 2, h / 2), ...oval(by, by, w / 2 - by, h / 2 - by));

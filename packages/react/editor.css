@@ -22,14 +22,19 @@
   display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 10px;
   border-radius: var(--r-l); background: var(--sheet); box-shadow: var(--inset); overflow: hidden;
 }
-.ed-side { width: 232px; }
+.ed-side { width: 280px; }
 .ed-inspector { width: 276px; grid-column: 3; }
 .ed-top { flex: none; display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 10px; }
-.ed-side > .ed-top { justify-content: space-between; padding-left: 18px; }
+.ed-side > .ed-top { justify-content: space-between; padding-left: 16px; }
 .ed-inspector > .ed-top { box-shadow: 0 1px 0 var(--rule); }
 .ed-brand { display: flex; align-items: center; gap: 9px; min-width: 0; font-size: 15px; line-height: 20px; font-weight: 600; letter-spacing: -0.01em; user-select: none; }
 .ed-brand a { color: inherit; text-decoration: none; }
-.ed-tabs { position: relative; z-index: 1; flex: none; padding: 0 18px; box-shadow: 0 1px 0 var(--rule); }
+.ed-tabs { flex: none; padding: 0 16px 12px; }
+.ed-tabs .bm-seg, .ed-tabs .bm-seg-row { display: flex; }
+.ed-tabs .bm-seg-row { flex: 1; }
+.ed-tabs .bm-seg { background: var(--well); }
+.ed-tabs .bm-seg-item { flex: 1; justify-content: center; padding: 0 6px; }
+.ed-tabs .bm-seg-top { background: light-dark(var(--sheet), var(--press)); }
 .ed-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 
 /* Without room beside the pages, the left panel is a drawer. */
@@ -56,15 +61,38 @@
 .ed-hint { display: grid; gap: 8px; padding: 14px 16px 16px; color: var(--ink-2); }
 .ed-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .ed-line-of { display: flex; gap: 8px; }
-.ed-icons { display: flex; align-items: center; justify-content: space-between; margin: 0 -7px -5px; color: var(--ink-2); }
-.ed-icons .bm-btn { color: inherit; }
+.ed-three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ed-three > .ed-well { gap: 6px; padding-right: 4px; }
+/* Two numbers in a row, and between them what ties them together. */
+.ed-place { display: grid; grid-template-columns: 1fr 24px 1fr; align-items: center; gap: 8px 2px; }
+.ed-linked { width: 24px; padding: 0; color: var(--ink-3); }
+.ed-linked[aria-pressed="true"] { color: var(--blue); }
+.ed-unit { margin: -5px -8px -5px 0; color: var(--ink-2); }
+/* Commands that belong together share one well. */
+.ed-keys { flex: 1; display: flex; align-items: center; min-width: 0; height: var(--h); padding: 0 2px; border-radius: 8px; background: var(--well); color: var(--ink-2); }
+.ed-keys .bm-btn { flex: 1; width: auto; min-width: 0; padding: 0; color: inherit; }
+.ed-layers { align-items: center; }
+.ed-layers > .ed-dim, .ed-slide > span { flex: none; width: 54px; color: var(--ink-3); }
+.ed-slide { display: grid; grid-template-columns: 54px 1fr 62px; align-items: center; gap: 8px; }
+/* The way out of a group, and what is in it */
+.ed-trail { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 10px 16px 0; color: var(--ink-3); }
+.ed-trail > svg { flex: none; }
+.ed-trail > button, .ed-trail > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-trail > button { flex: 0 1 auto; display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px 0 6px; border: 0; border-radius: 7px; background: var(--blue-tint); color: var(--blue); font-weight: 500; cursor: default; }
+.ed-trail > button > svg { flex: none; }
+.ed-inside { display: grid; margin: 0 -8px; padding: 0; list-style: none; }
+.ed-inside button { display: flex; align-items: center; gap: 9px; width: 100%; height: 30px; padding: 0 8px; border: 0; border-radius: 7px; background: none; text-align: left; cursor: default; }
+.ed-inside button > svg { color: var(--ink-3); }
+.ed-inside button > span:not([class]) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-inside > .ed-dim { padding: 4px 8px; }
 .ed-rule { width: 1px; height: 18px; background: var(--rule-2); }
 .ed-together { display: flex; gap: 8px; }
 .ed-together > :first-child { flex: 1; }
 .ed-locked { display: flex; align-items: center; gap: 8px; color: var(--ink-2); }
 .ed-locked p { flex: 1; }
 @media (hover: hover) and (pointer: fine) {
-  :is(.ed-acts, .ed-icons) .bm-btn:hover { color: var(--ink); }
+  :is(.ed-acts, .ed-keys) .bm-btn:hover { color: var(--ink); }
+  .ed-inside button:hover { background: var(--well); }
 }
 
 /* A field is a filled well with its name inside. It has no border until people use it. */
@@ -272,12 +300,18 @@
 /* Blue pencil. It keeps the light colours, because the paper is white. */
 .ed-marks { position: absolute; inset: 0; pointer-events: none; color-scheme: light; }
 .ed-marks > * { position: absolute; }
+/* The frame keeps a little off what it holds, so letters and thin edges stay in sight. The box of a text ends right at its letters. */
+.ed-hover, .ed-frame, .ed-one, .ed-around { --off: 2px; border-radius: 1px; outline-offset: var(--off); }
+.ed-marks > [data-words-in] { --off: 5px; }
 .ed-hover, .ed-frame { outline: 1.5px solid var(--blue); }
+.ed-hover { outline-color: color-mix(in oklab, var(--blue), transparent 35%); }
 .ed-one { outline: 1px solid color-mix(in oklab, var(--blue), transparent 50%); }
+/* The group around what is selected */
+.ed-around { --off: 6px; outline: 1.5px dashed color-mix(in oklab, var(--blue), transparent 45%); }
 .ed-frame b, .ed-line b { position: absolute; pointer-events: auto; touch-action: none; }
 /* The place to grab is 24px wide. In a small box most of it lies outside, so the inside can still be moved. */
-.ed-frame b { --out: 12px; --in: min(12px, 25%); }
-.ed-frame b::after, .ed-line b::after { content: ""; position: absolute; width: 8px; height: 8px; border: 1.5px solid var(--blue); border-radius: 2px; background: white; }
+.ed-frame b { --out: calc(12px + var(--off)); --in: min(12px, 25%); }
+.ed-frame b::after, .ed-line b::after { content: ""; position: absolute; box-sizing: border-box; width: 11px; height: 11px; border: 1.5px solid var(--blue); border-radius: 50%; background: white; box-shadow: 0 1px 3px rgb(0 0 0 / 0.18); transition: scale 120ms var(--ease-out); }
 .ed-frame b[data-quiet]::after { display: none; }
 .ed-frame b[data-off], .ed-frame[data-off] b { visibility: hidden; }
 .ed-frame[data-off] { outline-color: transparent; }
@@ -289,22 +323,25 @@
 [data-handle$="e"] { right: calc(-1 * var(--out)); }
 [data-handle="n"], [data-handle="s"] { left: 0; right: 0; }
 [data-handle="e"], [data-handle="w"] { top: 0; bottom: 0; }
-[data-handle^="n"]::after { top: 7px; }
-[data-handle^="s"]::after { bottom: 7px; }
-[data-handle$="w"]::after { left: 7px; }
-[data-handle$="e"]::after { right: 7px; }
+[data-handle^="n"]::after { top: 5.75px; }
+[data-handle^="s"]::after { bottom: 5.75px; }
+[data-handle$="w"]::after { left: 5.75px; }
+[data-handle$="e"]::after { right: 5.75px; }
 /* A side has a flat handle, so it does not look like a corner. */
-.ed-frame [data-handle="n"]::after, .ed-frame [data-handle="s"]::after { left: 50%; width: 16px; height: 6px; margin: 1px 0 1px -8px; border-radius: 3px; }
-.ed-frame [data-handle="e"]::after, .ed-frame [data-handle="w"]::after { top: 50%; width: 6px; height: min(16px, 100%); margin: 0 1px; border-radius: 3px; transform: translateY(-50%); }
-.ed-frame .ed-turn { left: calc(50% - 11px); top: calc(100% + 16px); display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: white; box-shadow: 0 0 0 1.5px var(--blue); color: var(--blue); cursor: grab; }
-.ed-frame .ed-turn::after { inset: -6px; width: auto; height: auto; border: 0; background: none; }
+.ed-frame [data-handle="n"]::after, .ed-frame [data-handle="s"]::after { left: 50%; width: 20px; height: 7px; margin: 2px 0 2px -10px; border-radius: 4px; }
+.ed-frame [data-handle="e"]::after, .ed-frame [data-handle="w"]::after { top: 50%; width: 7px; height: min(20px, 100%); margin: 0 2px; border-radius: 4px; transform: translateY(-50%); }
+/* On something small the dots leave it in sight. */
+.ed-frame [data-small][data-handle]::after { scale: 0.7; }
+.ed-frame .ed-turn { left: calc(50% - 11px); top: calc(100% + 14px + var(--off)); display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: white; box-shadow: 0 0 0 1.5px var(--blue); color: var(--blue); cursor: grab; }
+.ed-frame .ed-turn::after { inset: -6px; width: auto; height: auto; border: 0; background: none; box-shadow: none; }
+@media (hover: hover) and (pointer: fine) { .ed-frame b:not(.ed-turn):hover::after, .ed-line b:hover::after { scale: 1.2; } .ed-turn:hover { background: var(--blue); color: white; } }
 .ed-frame[data-still], .ed-line[data-still] { outline-style: dashed; }
 .ed-badge { position: absolute; right: -9px; top: -9px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--blue); color: white; }
 .ed-line { height: 0; outline: 0.75px solid var(--blue); }
 .ed-line b { top: -12px; width: 24px; height: 24px; cursor: move; }
 .ed-line b:first-child { left: -12px; }
 .ed-line b:last-child { right: -12px; }
-.ed-line b::after { left: 8px; top: 8px; }
+.ed-line b::after { left: 6.5px; top: 6.5px; }
 .ed-size, .ed-tag {
   margin-top: 10px; padding: 0 6px; border-radius: 5px; background: var(--blue); color: white; transform: translateX(-50%);
   font: 500 11px/18px var(--sans); font-variant-numeric: tabular-nums; white-space: pre;

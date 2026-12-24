@@ -11,6 +11,7 @@
     "./i18n": "./i18n.ts",
     "./table": "./table.ts",
     "./totals": "./totals.ts",
+    "./formulas": "./formulas.ts",
     "./numbers": "./numbers.ts"
   }
 }
