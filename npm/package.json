@@ -17,7 +17,7 @@
     "./engine.wasm": "./dist/engine.wasm",
     "./package.json": "./package.json"
   },
-  "files": ["dist", "cli.mjs", "node.mjs", "files.mjs", "each.mjs", "tools.mjs", "chatgpt.mjs", "mcp.mjs", "!dist/site/engine.wasm", "!dist/site/examples/large*", "!dist/site/proposal*", "THIRD-PARTY-NOTICES.txt"],
+  "files": ["dist", "cli.mjs", "node.mjs", "files.mjs", "each.mjs", "html.mjs", "tools.mjs", "chatgpt.mjs", "mcp.mjs", "!dist/site/engine.wasm", "!dist/site/examples/large*", "!dist/site/proposal*", "THIRD-PARTY-NOTICES.txt"],
   "engines": { "node": ">=20" },
   "scripts": { "prepack": "node ../scripts/build-npm.mjs" }
 }

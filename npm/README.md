@@ -66,6 +66,30 @@ That makes `bills/01 Zoë Berg.pdf` and `bills/02 Ada Holm.pdf`. With `-o bills.
 - **Without the command line:** drop the Excel or CSV file on the [playground](https://bloodmark-pdf.vercel.app/playground.html). The file stays in your browser.
 - `--sheet "May"` takes another sheet of the file. Old `.xls` files and files with a password have to be saved as `.xlsx` first.
 
+## A web page as a PDF
+
+You have the invoice as HTML? Print it as it is, without a browser. `hello.html`:
+
+```html
+<style>
+  body { font: 14px Helvetica }
+  h1 { color: #0b5cad }
+  td { border-bottom: 1px solid #ddd; padding: 6px }
+</style>
+<h1>Invoice 2026-114</h1>
+<p>For <b>Zoë Berg</b></p>
+<table width="100%">
+  <tr><th align="left">Item<th align="right">Amount
+  <tr><td>Green tea<td align="right">5,040.00
+</table>
+```
+
+```sh
+npx bloodmark html hello.html -o hello.pdf
+```
+
+It takes text, lists, tables, boxes, pictures, and `flex` and `grid` for parts beside each other. It is for simple pages and does not copy a browser, so it names every style that does not print, with its line. `--data data.json` fills `{{name}}` in the page, and `--template page.json` keeps the page as a template. [Everything that prints](https://github.com/farhanmansurii/bloodmark/blob/main/docs/html.md).
+
 ## A PDF that you already have
 
 Drop a PDF on [the tools page](https://bloodmark-pdf.vercel.app/tools.html). Your browser does the work, so the file is not uploaded. There are no ads, no account and no watermark.

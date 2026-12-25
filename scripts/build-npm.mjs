@@ -11,8 +11,8 @@ await build({ entryPoints: [at("packages/core/src/index.ts")], outfile: at("npm/
 const core = { name: "core", setup: (own) => { own.onResolve({ filter: /^@bloodmark\/core$/ }, () => ({ path: "./index.js", external: true })); } };
 await build({ entryPoints: [at("packages/text/index.ts")], outfile: at("npm/dist/text.js"), bundle: true, minify: true, format: "esm", target: "es2022", plugins: [core] });
 execFileSync(process.execPath, [at("node_modules/typescript/bin/tsc"), at("packages/core/src/index.ts"), "--declaration", "--emitDeclarationOnly", "--allowImportingTsExtensions", "--target", "es2023", "--module", "esnext", "--moduleResolution", "bundler", "--strict", "false", "--skipLibCheck", "--outDir", at("npm/dist/types")], { stdio: "inherit" });
-for (const file of readdirSync(at("npm/dist/types")).filter((name) => name.endsWith(".ts"))) {
-  let text = readFileSync(at(`npm/dist/types/${file}`), "utf8").replace(/(["']\.\/\w+)\.ts(["'])/g, "$1.js$2");
+for (const file of readdirSync(at("npm/dist/types"), { recursive: true }).filter((name) => name.endsWith(".ts"))) {
+  let text = readFileSync(at(`npm/dist/types/${file}`), "utf8").replace(/(["']\.\.?\/[\w/]+)\.ts(["'])/g, "$1.js$2");
   // In Node the engine is found without a source.
   if (file === "index.d.ts") text = text.replace("loadEngine(source: ", "loadEngine(source?: ");
   writeFileSync(at(`npm/dist/types/${file}`), text);

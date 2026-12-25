@@ -55,6 +55,24 @@ test("makes one PDF for each line of a spreadsheet, as in the README", () => {
   assert.equal(existsSync(join(folder, "none")), false);
 });
 
+test("prints a web page, as in the README, and names what does not print", () => {
+  const page = readFileSync(join(own, "README.md"), "utf8").split("```html\n<style>")[1].split("```")[0];
+  writeFileSync(join(folder, "hello.html"), `<style>${page}`);
+  const good = run("html", "hello.html", "-o", "hello.pdf", "--strict");
+  assert.equal(good.stderr, "");
+  assert.match(good.stdout, /wrote hello\.pdf {2}pages=1/);
+  // Data fills the page, and the template that it makes is one for the other commands.
+  writeFileSync(join(folder, "letter.html"), `<p>Dear {{name}}</p>\n<p style="float:left">x</p>`);
+  writeFileSync(join(folder, "letter.json"), `{"name":"Zoë"}`);
+  const letter = run("html", "letter.html", "--data", "letter.json", "-o", "letter.pdf", "--template", "letter.template.json");
+  assert.match(letter.stderr, /letter\.html:2 {2}warning {2}"float" has no effect/);
+  assert.equal(run("check", "letter.template.json", "--data", "letter.json").status, 0);
+  assert.equal(run("html", "letter.html", "--data", "letter.json", "-o", "strict.pdf", "--strict").status, 1);
+  assert.equal(existsSync(join(folder, "strict.pdf")), false);
+  assert.equal(run("html", "letter.html").status, 2);
+  assert.equal(run("html", "gone.html", "-o", "x.pdf").status, 1);
+});
+
 test("loads its engine in Node without a source", async () => {
   const { loadEngine } = await import(pathToFileURL(join(own, "node.mjs")).href);
   const engine = await loadEngine();

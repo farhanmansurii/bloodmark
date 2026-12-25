@@ -109,6 +109,7 @@ You can step in at each point, because everything between the steps is plain JSO
 - **Indian amounts**: `inr(484300)` prints ₹4,84,300.00, and `inr_words(484300)` prints it in words, with lakh and crore.
 - **Graphs**, QR codes, bar codes, pictures and shapes.
 - **Stacks and rows** that place their elements, so what comes after a long table moves down with it.
+- **Web pages**: `bloodmark html page.html -o page.pdf` prints [simple HTML](docs/html.md) without a browser, and names what does not print.
 - **Pages** of any size, with page numbers, a part that repeats on every page, and one page for each item of a list.
 
 ## Try it
@@ -221,6 +222,7 @@ If you are curious about Blood, start with [the engine](engine) and the [archite
 |---|---|
 | [Guide](docs/agent-guide.md) | How do I write a template? |
 | [Format](FORMAT.md) | What does each key mean? |
+| [HTML to PDF](docs/html.md) | Which tags and styles print? |
 | [Bloodmark in your app](docs/sdk.md) | How do I call it from my code? |
 | [Glossary](GLOSSARY.md) and [decisions](docs/adr) | Which words do we use, and why is it built this way? |
 | [Architecture](ARCHITECTURE.md) | How does it work inside? |

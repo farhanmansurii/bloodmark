@@ -39,6 +39,16 @@ for (const line of sheet.lines) {
 
 `data` is an example. It says what each value is, a number or a text. `matchColumns` leaves `path` out when a name is not clear, and `could` lists the places that it fits. `zip([{ name, bytes }])` puts the PDFs into one file.
 
+## From a web page
+
+```js
+import { htmlToTemplate } from "@bloodmark/core";
+
+const { template, notes } = htmlToTemplate(html);       // notes: what does not print, with its line
+```
+
+[HTML to PDF](html.md) has the list of tags and styles.
+
 ## With a PDF that you already have
 
 ```js
