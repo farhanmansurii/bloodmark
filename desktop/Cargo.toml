@@ -1,0 +1,23 @@
+[package]
+name = "bloodmark-desktop"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+
+[[bin]]
+name = "bloodmark-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = "2.8.1"
+
+[dependencies]
+tauri = "2.13.1"
+tauri-plugin-opener = "2.7.3"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

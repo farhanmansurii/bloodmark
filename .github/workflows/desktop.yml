@@ -1,0 +1,103 @@
+name: Desktop app
+
+# Started by hand, or by a push to the branch of the app. It makes the installers and puts them on the page of this run. It publishes nothing.
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/desktop-app]
+
+permissions:
+  contents: read
+
+jobs:
+  pages:
+    runs-on: ubuntu-24.04
+    env:
+      BLOOD: blood-0.0.19-linux-x86_64
+      BLOOD_SHA256: 1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Blood, with its checksum
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq clang lld
+          curl -fsSLO "https://github.com/anomalyco/blood/releases/download/v0.0.19/$BLOOD.tar.gz"
+          echo "$BLOOD_SHA256  $BLOOD.tar.gz" | sha256sum -c -
+          mkdir "$HOME/blood" && tar -xzf "$BLOOD.tar.gz" -C "$HOME/blood"
+          dirname "$(find "$HOME/blood" -name blood -type f | head -1)" >> "$GITHUB_PATH"
+      - run: npm ci
+      - run: npm run build:engine
+      - run: npm test
+      - run: node scripts/build-npm.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pages
+          path: npm/dist/site
+
+  app:
+    needs: pages
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # One file for Macs with an Apple chip and with an Intel chip.
+          - { name: mac, os: macos-latest, target: universal-apple-darwin, rust: "aarch64-apple-darwin x86_64-apple-darwin" }
+          - { name: windows, os: windows-latest, target: x86_64-pc-windows-msvc, rust: x86_64-pc-windows-msvc }
+          - { name: linux, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, rust: x86_64-unknown-linux-gnu }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: pages
+          path: npm/dist/site
+      - name: Libraries for Linux
+        if: matrix.name == 'linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
+      - name: Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal && rustup default stable
+          rustup target add ${{ matrix.rust }}
+      - name: Icons
+        working-directory: desktop
+        run: npx --yes @tauri-apps/cli@2.13.1 icon icon.svg
+      - name: Tests
+        working-directory: desktop
+        run: cargo test
+      - name: Installer
+        working-directory: desktop
+        run: npx --yes @tauri-apps/cli@2.13.1 build --target ${{ matrix.target }}
+      - name: Open the app from its .dmg on this Mac
+        if: matrix.name == 'mac'
+        run: |
+          dmg=$(ls desktop/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          hdiutil attach "$dmg" -mountpoint /tmp/dmg -nobrowse
+          cp -R /tmp/dmg/Bloodmark.app /Applications/
+          codesign --verify --deep --strict --verbose=2 /Applications/Bloodmark.app
+          lipo -archs /Applications/Bloodmark.app/Contents/MacOS/*
+          open /Applications/Bloodmark.app
+          sleep 25
+          screencapture -x app.png || true
+          pgrep -fl Bloodmark.app
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.name == 'mac'
+        with:
+          name: picture-of-the-app
+          path: app.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bloodmark-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            desktop/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            desktop/target/${{ matrix.target }}/release/bundle/nsis/*.exe
+            desktop/target/${{ matrix.target }}/release/bundle/deb/*.deb
+            desktop/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
