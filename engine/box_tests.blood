@@ -59,3 +59,16 @@ test "the lines of a table are where it is printed, and at the fitting width not
     let cells = r#"{"version":1,"kind":"document","pages":[{"elements":[{"type":"table","x":0,"y":0,"w":90,"header":false,"cell_padding":0,"columns":[{"label":"A"},{"label":"B"}],"rows":[[{"text":"a very long text over both","span":2}],["i",{"runs":[{"text":"m"},{"text":"m","bold":true}]}]],"footer":[{"cells":["","mm"]}]}]}]}"#
     assert (element_parts(cells, "p0.0") catch { _ => "" }).contains(r#""amount":[null],"fit":[2,15.5]"#)
 }
+
+test "a redraw names its boxes after the places in the template" {
+    let text = r#"{"type":"text","font_size":9,"text":"Hi"}"#
+    let json = r#"{"version":1,"kind":"template","pages":[{"elements":[{"type":"repeat","each":[1,2],"elements":[{"type":"stack","x":9,"y":9,"w":90,"elements":[TEXT,{"type":"repeat","each":[1],"elements":[TEXT]}]}]},{"type":"table","id":"t","x":9,"y":90,"w":90,"rule_color":"none","columns":[{"label":"A"}],"rows":[["1"]]}]}]}"#.replace("TEXT", text)
+    let p = prepared(json, "")
+    let names = ""
+    name_by_place(mut p.doc.pages[0].elements)
+    for el in p.doc.pages[0].elements {
+        names.push("${el.style.id} ")
+        if el.shape is .Table(t) { assert t.rule is .Solid(c) && c.a == 0 }
+    }
+    assert names.trim() == "pages[0].elements[0].elements[0].elements[0]@0 pages[0].elements[0].elements[0].elements[1].elements[0]@ pages[0].elements[0].elements[0].elements[0]@1 pages[0].elements[0].elements[0].elements[1].elements[0]@ pages[0].elements[1]"
+}

@@ -205,11 +205,37 @@ pub fn element_bounds(input: [u8], page: u64) -> str fails { Error } {
 }
 
 /// A list with the boxes of each page.
-pub fn all_bounds(input: [u8]) -> str fails { Error } {
-    let p = drawable(input)?
+pub fn all_bounds(input: [u8]) -> str fails { Error } { std.text.from_utf8_lossy(boxes_json(drawable(input)?)) }
+
+pub fn boxes_json(p: Prepared) -> Vec<u8> {
     let out: Vec<JVal> = []
     for page in 0..p.doc.pages.len() { out.push(page_boxes(p, page)) }
-    std.text.from_utf8_lossy(dump_json(.Arr(out)))
+    dump_json(.Arr(out))
+}
+
+/// The place of an element in its template, like `pages[0].elements[4].elements[0]`. In a `repeat` the number of the turn follows,
+/// like `@2`, counted from 0. A `repeat` in another one has only the `@`.
+priv fn place_name(path: str) -> str {
+    let parts = path.split(ITEM_MARK)
+    if parts.len() == 1 { return path.clone() }
+    let place = parts[0].clone()
+    for i in 1..parts.len() { place.push(parts[i][parts[i].find(".") ?? parts[i].len()..]) }
+    let turn = std.num.parse_u64(parts[1][..parts[1].find("/") ?? 0]) ?? 1
+    if parts.len() == 2 { "$place@${turn - 1}" } else { "$place@" }
+}
+
+/// Names each element after its place in the template, so that a click on the page leads back to it.
+/// The lines of a table tell where its rows are, so a table without lines gets some that nobody sees.
+pub fn name_by_place(mut els: Vec<Element>) {
+    for i in 0..els.len() {
+        els[i].style.id = place_name(els[i].style.path)
+        if !(els[i].shape is .Group(_) || els[i].shape is .Table(t) && t.rule is .None) { continue }
+        els[i].shape = match std.mem.replace(mut els[i].shape, .Group([])) {
+            .Group(children) => { let inner = children; name_by_place(mut inner); .Group(inner) },
+            .Table(t) => { let lined = t; lined.rule = .Solid(Color { r: 0, g: 0, b: 0, a: 0 }); .Table(lined) },
+            _ => .Group([]),
+        }
+    }
 }
 
 priv fn page_boxes(p: Prepared, page: u64) -> JVal {

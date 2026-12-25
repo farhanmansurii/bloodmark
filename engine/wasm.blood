@@ -403,6 +403,42 @@ pub fn engine_render_cached(input: [u8], mut cache: [u8], mut out: [u8]) -> i32 
     n.to_i32()
 }
 
+/// All that an editor shows after a change: the length of a JSON text in 4 bytes, the text, and the pages like `engine_render_cached`.
+/// The text is the one of `engine_fill` with the `boxes` of all pages. Their ids are places in the template. With an error it is only that text.
+priv fn redrawn(template: [u8], data: [u8], mut cache: [u8]) -> (Vec<u8>, Option<DisplayList>) fails { Error } {
+    let p = reviewed(open_input(template, data))
+    let text = fill_json(p, template, data)
+    if p.report.errors > 0 { return (text, .None) }
+    for i in 0..p.doc.pages.len() {
+        name_by_place(mut p.doc.pages[i].every)
+        name_by_place(mut p.doc.pages[i].elements)
+    }
+    text.truncate(text.len() - 1)
+    text.append_move(std.bytes.of_str(",\"boxes\":"))
+    text.append_move(boxes_json(p))
+    text.push('}')
+    let dl = layout_document(p.doc, p.faces, true, load_cache(cache))?
+    store_cache(dl.cache, mut cache)
+    (text, .Some(dl))
+}
+
+@export("engine_redraw_len")
+pub fn engine_redraw_len(template: [u8], data: [u8], mut cache: [u8]) -> i32 {
+    let (text, dl) = redrawn(template, data, mut cache) catch { err => return error_code(err) }
+    (4 + text.len() + if dl is .Some(d) { packed_len(d) } else { 0 }).to_i32()
+}
+
+@export("engine_redraw")
+pub fn engine_redraw(template: [u8], data: [u8], mut cache: [u8], mut out: [u8]) -> i32 {
+    let (text, dl) = redrawn(template, data, mut cache) catch { err => return error_code(err) }
+    let at = 4 + text.len()
+    if out.len() < at { return -2 }
+    let _ = put_u32_at(mut out, 0, text.len().to_u32())
+    for i in 0..text.len() { out[4 + i] = text[i] }
+    if dl is .Some(d) { at += pack_display(d, mut out[at..]) catch { err => return error_code(err) } }
+    at.to_i32()
+}
+
 @export("engine_caret_len")
 pub fn engine_caret_len(doc: [u8], id: [u8], index: i32) -> i32 {
     let name = std.text.from_utf8_lossy(id)

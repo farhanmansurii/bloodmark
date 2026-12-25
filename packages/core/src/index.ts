@@ -20,9 +20,12 @@ export type Problem = {
 export type CheckReport = { ok: boolean; kind: "template" | "document"; pages: number; problems: Problem[] };
 export type FillReport =
   | { ok: true; document: Record<string, unknown>; problems: Problem[] }
-  | { ok: false; problems: Problem[] };
+  /** `pages` counts what could be read. Only the browser engine tells it. */
+  | { ok: false; pages?: number; problems: Problem[] };
 export type Box = { id: string; x: number; y: number; w: number; h: number };
 export type Caret = { x: number; y: number; h: number; index: number; len: number; text: string };
+/** `packed` are the pages, for `readPicture`. The id of a box is the place of its element in the template, and in a `repeat` the turn follows, as in `pages[0].elements[4]@2`. */
+export type Redraw = (FillReport & { ok: true; boxes: Box[][]; packed: Uint8Array }) | (FillReport & { ok: false });
 /**
  * Where the lines of a table stand, in its own points: left and right of each column, and above and below each printed row.
  * `amount` is the left end of the amount in each footer line without cells. `fit` is how wide each column must be so that nothing breaks.
@@ -140,7 +143,20 @@ export class Engine {
 
   /** Fills a template with data. The result is a document. */
   fill(template: Json, data: Json = "{}", files?: Files): FillReport {
-    const report = this.#json<FillReport>("engine_fill", [withFiles(template, files), text(data)])!;
+    return this.#filled(this.#json<FillReport>("engine_fill", [withFiles(template, files), text(data)])!, template, files);
+  }
+
+  /** Fills and draws in one go, which is what an editor needs after each change. */
+  redraw(template: Json, data: Json = "{}", files?: Files): Redraw {
+    const bytes = this.#run("engine_redraw", [withFiles(template, files), text(data)], [this.#photos, PHOTO_CACHE]);
+    if (!bytes) throw new Error("This document cannot be drawn. Run a check to see why.");
+    const end = 4 + new DataView(bytes.buffer).getUint32(0, true);
+    const report = this.#filled(JSON.parse(decoder.decode(bytes.subarray(4, end))) as Redraw, template, files);
+    return report.ok ? { ...report, packed: bytes.slice(end) } : report;
+  }
+
+  /** The files are not from the document, so they go out of it again. */
+  #filled<T extends FillReport>(report: T, template: Json, files?: Files): T {
     if (report.ok && files) {
       const assets = { ...(report.document.assets as object | undefined) } as Record<string, unknown>;
       for (const name of Object.keys(files)) delete assets[name];

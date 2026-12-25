@@ -139,12 +139,12 @@ pub fn document_json(p: Prepared, in_pdf: bool) -> Vec<u8> {
     dump_json(.Obj(out))
 }
 
-/// The filled document with the report: `{"ok":true,"document":{},"problems":[]}`. Without a document when there is an error.
+/// The filled document with the report: `{"ok":true,"document":{},"problems":[]}`. With an error there is the number of `pages` in place of the document.
 pub fn fill_json(p: Prepared, text: [u8], data: [u8]) -> Vec<u8> {
     let out = std.bytes.Bytes.new()
     let ok = p.report.errors == 0
     out.push_str("{\"ok\":$ok")
-    if ok { out.push_str(",\"document\":"); out.push_bytes(document_json(p, false)) }
+    if ok { out.push_str(",\"document\":"); out.push_bytes(document_json(p, false)) } else { out.push_str(",\"pages\":${p.doc.pages.len()}") }
     out.push_str(",\"problems\":")
     p.report.push_json(mut out, text, data)
     out.push_byte('}')

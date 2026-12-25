@@ -23,55 +23,19 @@ let begin: (engine: Promise<Engine>) => void;
 const engine = new Promise<Engine>((done) => { begin = done; });
 let files: Files = {};
 
-type Node = { type?: string; id?: string; rule_color?: string; elements?: Node[]; pages?: Node[] };
-
-/** Gives every element its own path as id, so a click on the page leads back to its place in the template. In a `repeat` the number of the turn follows, as in `pages[0].elements[4].elements[0]@2`. */
-function marked(template: string) {
-  const root = JSON.parse(template) as Node & { every_page?: Node };
-  // A table keeps its id, because `{{tables.items.Total}}` needs it.
-  const tables = new Map<string, string>();
-  const mark = (nodes: Node[] | undefined, path: string, turn: string) => {
-    if (!Array.isArray(nodes)) return;
-    nodes.forEach((node, i) => {
-      if (!node || typeof node !== "object") return;
-      const place = `${path}[${i}]`;
-      // The lines tell where the rows are. A table without lines gets some that nobody sees.
-      if (node.type === "table" && node.rule_color === "none") node.rule_color = "#00000000";
-      if (node.type === "table" && node.id && !node.id.includes("{{")) tables.set(node.id, place);
-      else if (path.endsWith("elements")) node.id = place + turn;
-      // A `repeat` inside hides the `index` of the one outside, so nobody knows the turn there.
-      const inner = node.type !== "repeat" ? turn : turn ? "@" : "@{{index}}";
-      mark(node.elements, `${place}.elements`, inner);
-      mark(node.pages, `${place}.pages`, inner);
-    });
-  };
-  mark(root.every_page?.elements, "every_page.elements", "");
-  mark(root.pages, "pages", "");
-  const placed = (box: Box) => {
-    const [, path, turn, shape] = /^([^@]*)(?:@(\d*))?(.*)$/.exec(box.id)!;
-    return { ...box, id: tables.get(box.id) ?? path + shape, turn: turn ? [Number(turn)] : undefined };
-  };
-  return { template: JSON.stringify(root), placed };
+/** The turn of a `repeat` comes out of the id, which then is a place in the template. A row of a graph ends with its number. */
+function placed(box: Box) {
+  const [, path, turn, shape] = /^([^@]*)(?:@(\d*))?(.*)$/.exec(box.id)!;
+  return { ...box, id: path + shape, turn: turn ? [Number(turn)] : undefined };
 }
 
 function draw(engine: Engine, { template, data }: Work, files: Files): Drawn {
   const from = performance.now();
-  const done = (problems: Problem[], pages: number, sheet?: Drawn["sheet"]): Drawn => ({ problems, pages, sheet, ms: performance.now() - from });
-  const plain = engine.fill(template, data, files);
-  if (!plain.ok) {
-    // Only a check counts the pages of a template with an error.
-    const report = engine.check(template, data, files);
-    return done(report.problems, report.pages);
-  }
-  // A fill finds the same problems as a check, and a document without an error holds every page.
-  const { problems, document } = plain;
-  const pages = (document.pages as unknown[]).length;
-  const { template: traced, placed } = marked(template);
-  const shown = engine.fill(traced, data, files);
-  if (!shown.ok) return done(problems, pages);
-  const packed = engine.render(shown.document, files);
-  const boxes = engine.allBounds(shown.document, files).map((page) => page.map(placed));
-  return done(problems, pages, { packed, boxes, document: formatJson(document) });
+  const report = engine.redraw(template, data, files), { problems } = report;
+  if (report.ok === false) return { problems, pages: report.pages ?? 0, sheet: undefined, ms: performance.now() - from };
+  const { document, packed } = report;
+  const sheet = { packed, boxes: report.boxes.map((page) => page.map(placed)), document: formatJson(document) };
+  return { problems, pages: (document.pages as unknown[]).length, sheet, ms: performance.now() - from };
 }
 
 self.onmessage = async ({ data: ask }: MessageEvent<Ask>) => {
