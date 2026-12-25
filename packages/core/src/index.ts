@@ -99,10 +99,10 @@ export class Engine {
     const input = [...given.flatMap((g) => [g.at, g.length]), ...args];
     try {
       const longest = Math.max(...given.map((g) => g.length));
-      // A document is larger than its PDF, because its pictures and fonts are written as text. A second try would read the PDF again.
-      const likely = name === "engine_pdf_import" ? Math.min(longest * 8, longest * 2 + (8 << 20)) : longest;
+      // A document is larger than its PDF, because its pictures and fonts are written as text. A long table is much smaller than its PDF.
+      const likely = name === "engine_pdf_import" || name === "engine_pdf" ? Math.min(longest * 8, longest * 2 + (8 << 20)) : longest;
       let room = 256 * 1024 + Math.ceil(Math.max(likely, (this.#wrote.get(name) ?? 0) * 1.25));
-      for (;;) {
+      for (let tries = 1; ; tries++) {
         const out = live.blood_alloc(room, 16);
         const wrote = live[name](...input, out, room, ...tail);
         const bytes = wrote >= 0 ? new Uint8Array(live.memory.buffer, out, wrote).slice() : null;
@@ -111,7 +111,8 @@ export class Engine {
           this.#wrote.set(name, Math.max(wrote, 0));
           return bytes;
         }
-        const need = live[LENGTH[name] ?? `${name}_len`](...input, ...tail);
+        // Asking for the length does all of the work too, so first try once with much more room.
+        const need = tries === 1 ? room + Math.min(room * 3, 64 << 20) : live[LENGTH[name] ?? `${name}_len`](...input, ...tail);
         if (need <= room) return null;
         room = need;
       }
