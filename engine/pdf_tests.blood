@@ -40,3 +40,19 @@ test "the dashes of a line end with the line" {
     let after = pdf.split("] 0 d\n")
     assert after.len() == 2 && after[1].split("(thick) Tj")[0].contains("S\nQ\n")
 }
+
+test "a number is written like the library writes it" {
+    let seed: u64 = 7
+    for i in 0..20000 {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        let part = (seed % 2000001).to_f64() - 1000000.0
+        // Small, large, on the middle of two results, and next to it.
+        for x in [part / 1000000.0, part * 1.37, part / 2000.0, part / 2000.0 + 0.0000000001, i.to_f64() / 1000.0, -0.0] {
+            let quick = std.bytes.Bytes.new()
+            push_num(mut quick, x)
+            let slow = ""
+            std.text.push_f64_trimmed(mut slow, x, 3)
+            assert std.text.from_utf8_lossy(quick) == slow
+        }
+    }
+}

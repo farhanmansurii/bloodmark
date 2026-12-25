@@ -110,7 +110,10 @@ pub fn Extra.is_none(e: Extra) -> bool { e.letter == 0.0 && e.space == 0.0 }
 
 /// The width of a text with its extra room, also after its last letter.
 pub fn spaced_width(text: str, font: Font, size: f64, extra: Extra, faces: Vec<Face>) -> f64 {
-    if font.face > 0 { return shape_width(spaced_glyphs(faces[font.face - 1].font, text, size, extra)) }
+    if font.face > 0 {
+        let file = faces[font.face - 1].font
+        return if extra.is_none() { width_of(file, text, size) } else { shape_width(spaced_glyphs(file, text, size, extra)) }
+    }
     let w = measure_text(font.id, size, text)
     if extra.is_none() { return w }
     for sign in encode_winansi(text) { w += extra.after(sign) }

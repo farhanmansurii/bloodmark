@@ -411,7 +411,8 @@ priv fn Graph.draw_lying(mut g: Graph, top: f64, labels: f64, mut r: Report) {
     let step = (bottom - top) / n
     // Each number needs its line, and the bars need room next to the names and numbers.
     let most = k
-    let lines = g.names.map({ name => break_lines(name, room, { a, b => g.width(name[a..b]) }).len().to_f64() })
+    let lines: Vec<f64> = []
+    for name in g.names { lines.push(break_lines(name, room, { a, b => g.width(name[a..b]) }).len().to_f64()) }
     for i in 1..lines.len() { most = std.f64.max(most, (lines[i - 1] + lines[i]) / 2.0) }
     if step < most * g.line - 1e-9 { g.too_small("h", "low for ${g.rows.len()} ${if g.rows.len() == 1 { "row" } else { "rows" }}", n * most * g.line + top - g.y, mut r) }
     let least = 2.0 * g.line + before + after

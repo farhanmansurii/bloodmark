@@ -2,7 +2,21 @@ namespace bloodmark
 
 priv const KAPPA: f64 = 0.5522847498
 
-priv fn push_num(mut out: std.bytes.Bytes, x: f64) {
+/// A number with up to 3 decimals. A long table has hundreds of thousands, so most are made of whole numbers here.
+/// The library writes the rest: big ones, and those that are so near the middle of two results that the exact value counts.
+pub fn push_num(mut out: std.bytes.Bytes, x: f64) {
+    let large = std.f64.abs(x) * 1000.0
+    let whole = std.f64.floor(large)
+    if large < 1000000000.0 && std.f64.abs(large - whole - 0.5) > 0.00001 {
+        let n = whole.to_u64() + if large - whole > 0.5 { 1 } else { 0 }
+        if x < 0.0 || 1.0 / x < 0.0 { out.push_byte('-') }
+        if n < 10000 { out.push_byte('0' + (n / 1000).to_u8()) } else { out.push_u64(n / 1000) }
+        let rest = n % 1000
+        if rest == 0 { return }
+        out.push_byte('.')
+        while rest > 0 { out.push_byte('0' + (rest / 100).to_u8()); rest = rest % 100 * 10 }
+        return
+    }
     let s = ""
     std.text.push_f64_trimmed(mut s, x, 3)
     out.push_str(s)

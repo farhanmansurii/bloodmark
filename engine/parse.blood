@@ -130,7 +130,7 @@ priv fn is_group(items: [JVal], i: u64, key: str, example: str, path: str, mut r
 /// A text for printing. Signs like tabs print as a space.
 priv fn printable(s: str) -> str {
     let clean = true
-    for b in std.bytes.of_str(s) { if b < 32 && b != '\n' { clean = false } }
+    for i in 0..s.len() { if s.byte(i) < 32 && s.byte(i) != '\n' { clean = false } }
     if clean { return s.clone() }
     let out = ""
     for c in s.chars() { if c < 32 && c != 10 { out.push(" ") } else { out.push_char(c) } }
@@ -605,9 +605,8 @@ priv fn cell_look(el: JVal, base: TableCell, fonts: CellFonts, path: str, mut r:
     }
 }
 
-/// A cell is a text, or a group with a `text` or `runs` and a look of its own.
+/// Reads a cell that is not only a text: a group with a `text` or `runs` and a look of its own.
 priv fn read_cell(v: JVal, base: TableCell, fonts: CellFonts, key: str, path: str, mut r: Reader) -> TableCell {
-    if v is .Str(s) { return TableCell { text: printable(s), ..base.clone() } }
     if !(v is .Obj(_)) { wrong_type(v, key, "a text", path, mut r.report); return base.clone() }
     let at = join_path(path, key)
     let cell = cell_look(v, base, fonts, at, mut r.report)
@@ -623,12 +622,23 @@ priv fn read_cell(v: JVal, base: TableCell, fonts: CellFonts, key: str, path: st
     cell
 }
 
+/// The key of the cells of a row or a footer line.
+priv fn cells_key(line: Option<u64>) -> str { if line is .Some(n) { "rows[$n]" } else { "cells" } }
+
 /// The cells of a row or a footer line, one after the other in the columns. `looks` has the look of each column.
-priv fn read_cells(items: [JVal], looks: Vec<TableCell>, fonts: CellFonts, key: str, name: str, path: str, mut r: Reader) -> Vec<TableCell> {
-    let out: Vec<TableCell> = []
+/// `line` is the number of the row, and nothing in a footer line. `name` starts the messages about it.
+priv fn read_cells(items: [JVal], looks: Vec<TableCell>, fonts: CellFonts, line: Option<u64>, name: str, path: str, mut r: Reader) -> Vec<TableCell> {
+    let out: Vec<TableCell> = Vec.with_capacity(looks.len())
     let at: u64 = 0
     for i in 0..items.len() {
         if looks.is_empty() { break }
+        // Most cells are a text. A long table has many, so nothing is made for them that only a message needs.
+        if items[i] is .Str(s) {
+            out.push(TableCell { text: printable(s), ..looks[std.num.min(at, looks.len() - 1)].clone() })
+            at += 1
+            continue
+        }
+        let key = cells_key(line)
         let cell = read_cell(items[i], looks[std.num.min(at, looks.len() - 1)], fonts, "$key[$i]", path, mut r)
         let span = num(items[i], "span", 1.0, "$path.$key[$i]", mut r.report)
         let room = looks.len() - std.num.min(at, looks.len())
@@ -638,6 +648,8 @@ priv fn read_cells(items: [JVal], looks: Vec<TableCell>, fonts: CellFonts, key: 
         out.push(cell)
     }
     if at > looks.len() {
+        let key = cells_key(line)
+        let name = if line is .Some(n) { "$name ${n + 1}" } else { name.clone() }
         if at == items.len() { r.report.error("bad_value", "$path.$key", "$name has ${items.len()} cells, but the table has ${looks.len()} columns.", "Take the last cells out, or add a column.") }
         else { r.report.error("bad_value", "$path.$key", "$name covers $at columns, but the table has ${looks.len()}.", "A cell with \"span\": 2 stands for two cells, so leave out the one after it.") }
     }
@@ -665,7 +677,7 @@ pub fn read_table(el: JVal, path: str, mut r: Reader) -> TableEl {
     let lines = list(el, "rows", path, mut r.report) ?? []
     for i in 0..lines.len() {
         if !(lines[i] is .Arr(_)) { wrong_type(lines[i], "rows[$i]", "a list of texts", path, mut r.report) }
-        rows.push(read_cells(list_view(lines[i]) ?? [], looks, fonts, "rows[$i]", "Row ${i + 1}", path, mut r))
+        rows.push(read_cells(list_view(lines[i]) ?? [], looks, fonts, .Some(i), "Row", path, mut r))
     }
     let footer: Vec<TableFooter> = []
     let feet = list(el, "footer", path, mut r.report) ?? []
@@ -676,7 +688,7 @@ pub fn read_table(el: JVal, path: str, mut r: Reader) -> TableEl {
         // A line with cells follows the columns only in where its words stand. The colour of the line is behind all of it.
         for k in 0..looks.len() { looks[k] = TableCell { fill: CLEAR, align: columns[k].look.align, ..look.clone() } }
         let foot = TableFooter { label: text(feet[i], "label", at, mut r.report), text: text(feet[i], "text", at, mut r.report), look }
-        if list(feet[i], "cells", at, mut r.report) is .Some(cells) { foot.cells = read_cells(cells, looks, fonts, "cells", "Footer line ${i + 1}", at, mut r) }
+        if list(feet[i], "cells", at, mut r.report) is .Some(cells) { foot.cells = read_cells(cells, looks, fonts, .None, "Footer line ${i + 1}", at, mut r) }
         else if j_view(feet[i], "cells") is .None | .Some(.Null) {
             require(feet[i], "label", "Add \"label\", the name of this line.", at, mut r.report)
             require(feet[i], "text", "Add \"text\", the words next to the label.", at, mut r.report)

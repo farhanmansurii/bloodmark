@@ -25,6 +25,24 @@ pub struct TtfFont {
     pub hindi_joins: Vec<Lookup>
     pub hindi_looks: Vec<Lookup>
     pub kerns: Vec<Lookup>
+    /// What was found out about letters and pairs of glyphs, because the same ones come again and again. 0 is an empty place.
+    priv known_letters: Vec<std.sync.Atomic<u64>>
+    priv known_pairs: Vec<std.sync.Atomic<u64>>
+}
+
+priv const LETTER_PLACES: u64 = 512
+priv const PAIR_PLACES: u64 = 4096
+/// Stands for the glyph after the last one.
+priv const NO_GLYPH: u32 = 65536
+
+// An element of a list of atomics can only be used through a parameter.
+priv fn recall(place: std.sync.Atomic<u64>) -> u64 { place.load(.Relaxed) }
+priv fn remember(place: std.sync.Atomic<u64>, fact: u64) { place.store(fact, .Relaxed) }
+
+priv fn empty_places(count: u64) -> Vec<std.sync.Atomic<u64>> {
+    let out: Vec<std.sync.Atomic<u64>> = Vec.with_capacity(count)
+    for _ in 0..count { out.push(std.sync.Atomic.new(0u64)) }
+    out
 }
 
 /// A list of rules in the font, at `at`. `starts` has one bit for each letter that a rule can start with, because most letters have none.
@@ -155,6 +173,8 @@ pub fn parse_ttf(move bytes: Vec<u8>) -> TtfFont fails { Error } {
         hindi_joins,
         hindi_looks,
         kerns,
+        known_letters: empty_places(LETTER_PLACES),
+        known_pairs: empty_places(PAIR_PLACES),
     }
 }
 
@@ -206,6 +226,16 @@ priv fn letter_list(b: [u8], cmap: u64, format: u32) -> u64 {
 
 /// The number of a letter in the font, or 0 when the font does not have it.
 pub fn glyph_index(font: TtfFont, cp: u32) -> u32 {
+    let place = cp.to_u64() % LETTER_PLACES
+    let known = recall(font.known_letters[place])
+    // The letter plus one, then its glyph.
+    if known >> 32 == cp.to_u64() + 1 { return (known & 0xffffffff).to_u32() }
+    let gid = find_glyph(font, cp)
+    remember(font.known_letters[place], ((cp.to_u64() + 1) << 32) | gid.to_u64())
+    gid
+}
+
+priv fn find_glyph(font: TtfFont, cp: u32) -> u32 {
     let gid = if font.all_letters == 0 { 0 } else { cmap_format12(font, font.all_letters, cp) }
     if gid == 0 && font.letters != 0 { cmap_format4(font, font.letters, cp) } else { gid }
 }
@@ -535,16 +565,130 @@ priv fn pair_adjust(font: TtfFont, sub: u64, left: u32, right: u32) -> Option<i3
     .Some(value_x_advance(font, sub + 16 + (a.to_u64() * wide.to_u64() + b.to_u64()) * step, own))
 }
 
-priv fn apply_kern(font: TtfFont, l: Lookup, mut glyphs: Vec<ShapedGlyph>) {
-    for i in 1..glyphs.len() {
-        if !l.can_start(glyphs[i - 1].gid) { continue }
+/// How far the next glyph is from this one, in units of the font. Glyphs are closer when a rule says so.
+priv fn find_step(font: TtfFont, left: u32, right: u32) -> i64 {
+    let step = glyph_advance_units(font, left).to_i64()
+    if right == NO_GLYPH { return step }
+    for l in font.kerns {
+        if !l.can_start(left) { continue }
         for s in 0..ttf_u16(font.bytes, l.at + 4).to_u64() {
             let (kind, sub) = subtable(font.bytes, l.at, s, 9)
             if kind != 2 { continue }
-            if pair_adjust(font, sub, glyphs[i - 1].gid, glyphs[i].gid) is .Some(n) { glyphs[i - 1].advance += n.to_f64(); break }
+            if pair_adjust(font, sub, left, right) is .Some(n) { step += n.to_i64(); break }
         }
     }
+    step
 }
+
+/// False when no rule of these lookups fits `left` before `right`. True means only that one could fit.
+priv fn could_swap(font: TtfFont, swaps: Vec<Lookup>, left: u32, right: u32) -> bool {
+    let b: [u8] = font.bytes
+    for l in swaps {
+        if !l.can_start(left) { continue }
+        for s in 0..ttf_u16(b, l.at + 4).to_u64() {
+            let (kind, sub) = subtable(b, l.at, s, 7)
+            if kind == 5 || kind == 6 {
+                if ttf_u16(b, sub) != 3 { continue }
+                let own = if kind == 6 { sub + 4 + ttf_u16(b, sub + 2).to_u64() * 2 } else { sub + 2 }
+                let count = ttf_u16(b, own).to_u64()
+                let first = if kind == 6 { own + 2 } else { sub + 6 }
+                if count == 0 || coverage_index(font, sub, ttf_u16(b, first).to_u64(), left) < 0 { continue }
+                // The second list is for the next glyph, or the first one of those that must come after.
+                let next = if count > 1 { first + 2 } else if kind == 6 && ttf_u16(b, first + 2) > 0 { first + 4 } else { 0 }
+                if next == 0 || coverage_index(font, sub, ttf_u16(b, next).to_u64(), right) >= 0 { return true }
+                continue
+            }
+            if kind != 1 && kind != 4 { continue }
+            let place = coverage_index(font, sub, ttf_u16(b, sub + 2).to_u64(), left)
+            if place < 0 { continue }
+            if kind == 1 { return true }
+            if place.to_u32() >= ttf_u16(b, sub + 4) { continue }
+            let set = sub + ttf_u16(b, sub + 6 + place.to_u64() * 2).to_u64()
+            for i in 0..ttf_u16(b, set).to_u64() {
+                let lig = set + ttf_u16(b, set + 2 + i * 2).to_u64()
+                let count = ttf_u16(b, lig + 2)
+                if count == 1 || count > 1 && ttf_u16(b, lig + 4) == right { return true }
+            }
+        }
+    }
+    false
+}
+
+/// What the font does with a glyph before another one: how far the next one is, and whether a rule could swap them.
+priv const HALF: i64 = 134217728
+
+@derive(Copy)
+priv struct GlyphPair { step: i64, swaps: bool, joins: bool }
+
+priv fn glyph_pair(font: TtfFont, left: u32, right: u32) -> GlyphPair {
+    // From the top: `left` in 16 bits, `right` in 17, "is known", `swaps`, `joins`, and the step in 28 bits, from -HALF on.
+    let small = left < 65536 && right <= NO_GLYPH
+    let name = (left.to_u64() << 17) | right.to_u64()
+    let place = (left.to_u64() * 61 + right.to_u64()) % PAIR_PLACES
+    if small {
+        let known = recall(font.known_pairs[place])
+        if known >> 30 == (name << 1 | 1) { return GlyphPair { step: (known & 0xfffffff).to_i64() - HALF, swaps: (known >> 29) & 1 == 1, joins: (known >> 28) & 1 == 1 } }
+    }
+    let p = GlyphPair { step: find_step(font, left, right), swaps: could_swap(font, font.swaps, left, right), joins: could_swap(font, font.joins, left, right) }
+    if small && p.step >= -HALF && p.step < HALF {
+        let flags: u64 = (if p.swaps { 2u64 } else { 0u64 }) | (if p.joins { 1u64 } else { 0u64 })
+        remember(font.known_pairs[place], (name << 31) | (1u64 << 30) | (flags << 28) | (p.step + HALF).to_u64())
+    }
+    p
+}
+
+/// The glyph of the letter at `at` and the length of the letter. The length is 0 for Hindi and for signs that need more care.
+priv fn plain_letter(font: TtfFont, text: str, bytes: [u8], at: u64) -> (u32, u64) {
+    let b = bytes[at]
+    if b < 128 { return (if b < ' ' || b > '~' { (0, 0) } else { (glyph_index(font, b.to_u32()), 1) }) }
+    let d = std.text.decode_char(text, at)
+    if is_deva(d.c) || seen_sign(d.c) != d.c { (0, 0) } else { (glyph_index(font, d.c), d.len) }
+}
+
+/// The glyphs of a text that no rule of the font can change, which is nearly every text without Hindi. Nothing for any other text.
+priv fn plain_glyphs(font: TtfFont, text: str, size: f64, joined: bool) -> Option<Vec<ShapedGlyph>> {
+    let bytes: [u8] = text
+    let glyphs: Vec<ShapedGlyph> = Vec.with_capacity(bytes.len())
+    let at: u64 = 0
+    while at < bytes.len() {
+        let (gid, len) = plain_letter(font, text, bytes, at)
+        if len == 0 { return .None }
+        glyphs.push(ShapedGlyph { gid, cluster: at.to_u32(), advance: 0.0, x_off: 0.0, y_off: 0.0 })
+        at += len
+    }
+    for i in 0..glyphs.len() {
+        let p = glyph_pair(font, glyphs[i].gid, if i + 1 < glyphs.len() { glyphs[i + 1].gid } else { NO_GLYPH })
+        if p.swaps || joined && p.joins { return .None }
+        glyphs[i].advance = units_to_pt(font, p.step.to_f64(), size)
+    }
+    .Some(glyphs)
+}
+
+/// The width of a text that no rule of the font can change, without a list of its glyphs. It adds up the same numbers as `shape_width`.
+priv fn plain_width(font: TtfFont, text: str, size: f64) -> Option<f64> {
+    let bytes: [u8] = text
+    let w = 0.0
+    if bytes.is_empty() { return .Some(w) }
+    let (gid, at) = plain_letter(font, text, bytes, 0)
+    if at == 0 { return .None }
+    while gid != NO_GLYPH {
+        let next = NO_GLYPH
+        if at < bytes.len() {
+            let (own, len) = plain_letter(font, text, bytes, at)
+            if len == 0 { return .None }
+            next = own
+            at += len
+        }
+        let p = glyph_pair(font, gid, next)
+        if p.swaps || p.joins { return .None }
+        w += units_to_pt(font, p.step.to_f64(), size)
+        gid = next
+    }
+    .Some(w)
+}
+
+/// How wide a text prints.
+pub fn width_of(font: TtfFont, text: str, size: f64) -> f64 { plain_width(font, text, size) ?? shape_width(shape_text(font, text, size)) }
 
 priv fn swap_letters(font: TtfFont, swaps: Vec<Lookup>, letters: Vec<Letter>, mut glyphs: Vec<ShapedGlyph>) {
     for l in swaps {
@@ -560,6 +704,7 @@ pub fn shape_text(font: TtfFont, text: str, size: f64) -> Vec<ShapedGlyph> { sha
 
 /// `joined` allows one drawing for letters like "fi".
 pub fn shape_letters(font: TtfFont, text: str, size: f64, joined: bool) -> Vec<ShapedGlyph> {
+    if plain_glyphs(font, text, size, joined) is .Some(plain) { return plain }
     let letters: Vec<Letter> = []
     let at: u64 = 0
     let deva = false
@@ -594,10 +739,9 @@ pub fn shape_letters(font: TtfFont, text: str, size: f64, joined: bool) -> Vec<S
     }
     for i in 0..glyphs.len() {
         glyphs[i].cluster = letters[glyphs[i].cluster.to_u64()].at
-        glyphs[i].advance = glyph_advance_units(font, glyphs[i].gid).to_f64()
+        let step = glyph_pair(font, glyphs[i].gid, if i + 1 < glyphs.len() { glyphs[i + 1].gid } else { NO_GLYPH }).step
+        glyphs[i].advance = units_to_pt(font, step.to_f64(), size)
     }
-    for l in font.kerns { apply_kern(font, l, mut glyphs) }
-    for i in 0..glyphs.len() { glyphs[i].advance = units_to_pt(font, glyphs[i].advance, size) }
     glyphs
 }
 
