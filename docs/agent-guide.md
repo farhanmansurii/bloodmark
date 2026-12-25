@@ -147,6 +147,7 @@ Any value in the template can be a formula in `{{ }}`: `"text": "Sailed by {{boa
 ## Tables
 
 - A column shows a field of the row (`key`) or a formula (`value`). `format` is `inr`, `number` or `percent`. Columns without a `width` share the space that is left. Long text wraps and the row grows.
+- For a table that is not a list in the data, write the rows cell by cell: `"rows": [["Tea", "{{price}}"], [{ "text": "Sold out", "span": 2 }]]`. Its footer lines need `cells`.
 - `footer` lines come once, after the last row. A formula names a column by its `key` or `label` (`sum(km)`), and an earlier footer line by its `key`, its `label` or the first word of its `label` (`Distance`). It also sees the data (`boat.name`).
 - `{{tables.days.Distance}}` is a footer value of the table with the `id` `days`, for use anywhere in the template.
 - Look: `row_height` (the least height), `header_height`, `cell_padding`, `border` (`false` removes the frame), `rule_color`, `header_fill`, `header_color`, `footer_align` (`right` puts the label next to the amount).

@@ -184,7 +184,7 @@ A run can also mention someone or something: `{ "type": "mention", "kind": "pers
 |---|---|
 | `x`, `y`, `w` | the place and the width. The height comes from the rows |
 | `columns` | `{ "key": "qty", "label": "Qty", "width": 60, "align": "right" }`. A column shows the field `key` of the row, or a formula in `value` |
-| `rows` | `"{{lines}}"`, or the rows themselves as a list |
+| `rows` | `"{{lines}}"`, or the rows themselves as a list. A row can also be a list of cells, as in a document |
 | `footer` | lines after the last row: `{ "label": "Total", "value": "sum(Amount)", "format": "inr", "bold": true }` |
 | `format` | in a column or a footer line: `inr`, `number` (two decimals) or `percent` |
 
@@ -193,6 +193,7 @@ A run can also mention someone or something: `{ "type": "mention", "kind": "pers
 - `{{tables.items.Total}}` is the footer value `Total` of the table with the `id` `items`. It works anywhere in the template, also above the table.
 - In a column, `index` is the number of the row from 0, so `"value": "index + 1"` numbers the rows.
 - A footer line can have `cells` in place of `label` and `value`, one for each column, as in a document. Their placeholders know the columns: `"{{number(sum(km))}}"`.
+- When a row is a list of cells, every row is one: `"rows": [["Tea", { "text": "{{price}}", "bold": true }]]`. The columns then give only the width, the header and the look, and each footer line needs `cells`, because words cannot be added up.
 - A table that reaches the bottom margin continues on the next page with its header. Totals always count every row, and the footer lines stay together.
 
 The look, for both kinds of table:

@@ -156,7 +156,8 @@ priv fn knows(part: str, key: str, template: bool) -> bool {
 
 /// Warns about keys that do nothing. It looks at the file as it is written, before filling leaves them out.
 pub fn check_keys(v: JVal, key: str, path: str, template: bool, mut r: Report) {
-    if v is .Arr(items) { for i in 0..items.len() { check_keys(items[i], key, "$path[$i]", template, mut r) } }
+    // A row that is a list holds cells, also in a template.
+    if v is .Arr(items) { for i in 0..items.len() { check_keys(items[i], if key == "rows" && items[i] is .Arr(_) { "cells" } else { key }, "$path[$i]", template, mut r) } }
     let .Obj(fields) = v else { return }
     if key == "assets" || key == "styles" {
         for x in fields { check_keys(x.val, if key == "assets" { "asset" } else { "style" }, join_path(path, x.key), template, mut r) }
@@ -535,6 +536,9 @@ priv struct RowLook { column: u64, key: str, path: str }
 /// The values of a table. `columns` are as a document has them. In each row the values of `looks` come after the columns.
 priv struct Worked { columns: Vec<JVal> = [], looks: Vec<RowLook> = [], result: expr.TableResult = expr.TableResult {} }
 
+/// Are the rows of a table written cell by cell, as in a document? Nothing is worked out in them but their placeholders.
+priv fn is_written(el: JVal) -> bool { (j_items(el, "rows") ?? []).any({ row => row is .Arr(_) }) }
+
 /// The formula of a look. It is worked out for each row, so it must stand alone.
 priv fn look_formula(text: str, key: str, path: str, mut r: Report) -> Option<str> {
     let found = single_formula(text)
@@ -559,6 +563,7 @@ priv fn compute(el: JVal, path: str, root: JVal, with_looks: bool, mut f: Fill, 
     let shown: Vec<JVal> = []
     let looks: Vec<RowLook> = []
     let look_formulas: Vec<str> = []
+    let written = is_written(el)
     let cols = need_list(el, "columns", COLUMN_ADVICE, path, mut r) ?? []
     for i in 0..cols.len() {
         let c = cols[i]
@@ -568,7 +573,7 @@ priv fn compute(el: JVal, path: str, root: JVal, with_looks: bool, mut f: Fill, 
         let (src, src_path) = formula_of(c, at)
         let key = word(c, "key", at, mut r)
         let _ = word(c, either(c, "value", "formula"), at, mut r)
-        if key.is_empty() && src.is_empty() && label.is_empty() { missing(c, "key", at, "Add \"key\", the field of a row to show.", mut r) }
+        if key.is_empty() && src.is_empty() && label.is_empty() && !written { missing(c, "key", at, "Add \"key\", the field of a row to show.", mut r) }
         let format = format_of(c, at, mut r)
         formulas.push((src.clone(), src_path, key.clone(), format is .Some(_)))
         columns.push(expr.Column { key, label: label.clone(), formula: if src.is_empty() { .None } else { .Some(src) }, format })
@@ -600,6 +605,8 @@ priv fn compute(el: JVal, path: str, root: JVal, with_looks: bool, mut f: Fill, 
         if !is_group(feet, i, "footer", "{ \"label\": \"Total\", \"value\": \"sum(Amount)\" }", path, mut r) { return Worked {} }
         // A line with cells needs a label and a value only for its name in formulas.
         let bare = j_view(feet[i], "cells") is .None | .Some(.Null)
+        // Without fields there is nothing to add up, and a total of 0 would be wrong.
+        if bare && written { r.error("bad_value", at, "A table with rows written cell by cell cannot work out a total.", "Write \"cells\" for this line, or take the rows from a list of the data."); return Worked { columns: shown } }
         if bare { require(feet[i], "label", "Add \"label\", the name of this line.", at, mut r) }
         let (src, src_path) = formula_of(feet[i], at)
         let _ = word(feet[i], either(feet[i], "value", "formula"), at, mut r)
@@ -611,7 +618,8 @@ priv fn compute(el: JVal, path: str, root: JVal, with_looks: bool, mut f: Fill, 
         footers.push(expr.Footer { key: word(feet[i], "key", at, mut r), label: label_of(feet[i], at, root, mut f, mut r), formula: src, format: format_of(feet[i], at, mut r) })
     }
     let rows: Vec<std.json.Value> = []
-    let given = formula_value(el, "rows", path, root, mut f, mut r)
+    let given: Option<expr.Value> = .None
+    if !written { given = formula_value(el, "rows", path, root, mut f, mut r) }
     if f.blind {
         for (src, src_path, _, _) in formulas { if !src.is_empty() { let _ = work_out(src, src_path, f, mut r) } }
         return Worked { columns: shown }
@@ -666,6 +674,15 @@ priv fn printed_rows(t: Worked, mut r: Report) -> Vec<JVal> {
     rows
 }
 
+priv fn fill_rows(written: [JVal], path: str, root: JVal, mut f: Fill, mut r: Report) -> Vec<JVal> {
+    let rows: Vec<JVal> = []
+    for i in 0..written.len() {
+        if !(written[i] is .Arr(_)) { r.error("bad_type", "$path.rows[$i]", "Row ${i + 1} is not a list of cells, but other rows are.", "Write all rows like [\"Cable\", \"2\"], or all like { \"item\": \"Cable\" }.") }
+        rows.push(fill_value(written[i], "cells", "$path.rows[$i]", root, mut f, mut r))
+    }
+    rows
+}
+
 priv fn has_look_formula(foot: JVal) -> bool {
     for key in "cells $LOOK_KEYS".split(" ") { if j_view(foot, key) is .Some(v) && v.has_text("{{") { return true } }
     false
@@ -676,7 +693,7 @@ priv fn printed_feet(el: JVal, path: str, root: JVal, t: Worked, mut f: Fill, mu
     let out: Vec<JVal> = []
     let feet = j_items(el, "footer") ?? []
     let mark = f.ctx.mark()
-    if feet.any({ foot => has_look_formula(foot) }) {
+    if !is_written(el) && feet.any({ foot => has_look_formula(foot) }) {
         for i in 0..t.result.names.len() {
             let list = expr.Value.Array(t.result.rows.map({ row => row[i].value.clone() }))
             for name in t.result.names[i] { f.ctx.bind(name, list) catch { _ => () } }
@@ -716,7 +733,7 @@ priv fn fill_table(el: JVal, path: str, root: JVal, mut f: Fill, mut r: Reader, 
         for key in ["columns", "rows"] { out.push(JField { key: key.clone(), val: if key == "columns" && !t.columns.is_empty() { .Arr(t.columns.clone()) } else { .Failed } }) }
         return
     }
-    let rows = printed_rows(t, mut r.report)
+    let rows = if is_written(el) { fill_rows(j_items(el, "rows") ?? [], path, root, mut f, mut r.report) } else { printed_rows(t, mut r.report) }
     let place = out.len()
     if f.inside is .Page { out.push(JField { key: "h", val: .Null }) }
     out.push(JField { key: "columns", val: .Arr(t.columns) })

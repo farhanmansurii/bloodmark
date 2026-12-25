@@ -5017,11 +5017,561 @@
                   }
                 },
                 {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "text": {
+                              "description": "The words in the cell.",
+                              "type": "string"
+                            },
+                            "runs": {
+                              "description": "Mixed words, in place of `text`.",
+                              "type": "array",
+                              "items": {
+                                "oneOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "const": "text"
+                                      },
+                                      "text": {
+                                        "type": "string"
+                                      },
+                                      "bold": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "italic": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "underline": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "strike": {
+                                        "description": "A line through the words.",
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "highlight": {
+                                        "description": "A colour behind the words.",
+                                        "anyOf": [
+                                          {
+                                            "anyOf": [
+                                              {
+                                                "$ref": "#/$defs/color"
+                                              },
+                                              {
+                                                "type": "string",
+                                                "const": "none"
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "position": {
+                                        "description": "Small letters, raised or lowered.",
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "super",
+                                              "sub"
+                                            ]
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "letter_spacing": {
+                                        "description": "Points between the letters, also below 0.",
+                                        "$ref": "#/$defs/templateNumber"
+                                      },
+                                      "color": {
+                                        "anyOf": [
+                                          {
+                                            "$ref": "#/$defs/color"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "size": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "font_size": {
+                                        "description": "Old name of `size`.",
+                                        "anyOf": [
+                                          {
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "font": {
+                                        "type": "string"
+                                      },
+                                      "link": {
+                                        "description": "A web address.",
+                                        "type": "string"
+                                      },
+                                      "href": {
+                                        "description": "Old name of `link`.",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "text"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "const": "mention"
+                                      },
+                                      "kind": {
+                                        "type": "string",
+                                        "description": "`person`, `field` or your own word."
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "description": "With the kind `field`, a name in the data."
+                                      },
+                                      "label": {
+                                        "description": "The printed words. A `field` takes them from the data.",
+                                        "type": "string"
+                                      },
+                                      "data": {
+                                        "description": "Only `url` is used, as the link.",
+                                        "type": "object",
+                                        "propertyNames": {
+                                          "type": "string"
+                                        },
+                                        "additionalProperties": {}
+                                      },
+                                      "bold": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "italic": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "underline": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "strike": {
+                                        "description": "A line through the words.",
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "highlight": {
+                                        "description": "A colour behind the words.",
+                                        "anyOf": [
+                                          {
+                                            "anyOf": [
+                                              {
+                                                "$ref": "#/$defs/color"
+                                              },
+                                              {
+                                                "type": "string",
+                                                "const": "none"
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "position": {
+                                        "description": "Small letters, raised or lowered.",
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "super",
+                                              "sub"
+                                            ]
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "letter_spacing": {
+                                        "description": "Points between the letters, also below 0.",
+                                        "$ref": "#/$defs/templateNumber"
+                                      },
+                                      "color": {
+                                        "anyOf": [
+                                          {
+                                            "$ref": "#/$defs/color"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "size": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "font_size": {
+                                        "description": "Old name of `size`.",
+                                        "anyOf": [
+                                          {
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "font": {
+                                        "type": "string"
+                                      },
+                                      "link": {
+                                        "description": "A web address.",
+                                        "type": "string"
+                                      },
+                                      "href": {
+                                        "description": "Old name of `link`.",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "kind",
+                                      "id"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "enum": [
+                                          "page",
+                                          "pages"
+                                        ]
+                                      },
+                                      "bold": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "italic": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "underline": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "strike": {
+                                        "description": "A line through the words.",
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "highlight": {
+                                        "description": "A colour behind the words.",
+                                        "anyOf": [
+                                          {
+                                            "anyOf": [
+                                              {
+                                                "$ref": "#/$defs/color"
+                                              },
+                                              {
+                                                "type": "string",
+                                                "const": "none"
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "position": {
+                                        "description": "Small letters, raised or lowered.",
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "super",
+                                              "sub"
+                                            ]
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "letter_spacing": {
+                                        "description": "Points between the letters, also below 0.",
+                                        "$ref": "#/$defs/templateNumber"
+                                      },
+                                      "color": {
+                                        "anyOf": [
+                                          {
+                                            "$ref": "#/$defs/color"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "size": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "font_size": {
+                                        "description": "Old name of `size`.",
+                                        "anyOf": [
+                                          {
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "font": {
+                                        "type": "string"
+                                      },
+                                      "link": {
+                                        "description": "A web address.",
+                                        "type": "string"
+                                      },
+                                      "href": {
+                                        "description": "Old name of `link`.",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type"
+                                    ],
+                                    "additionalProperties": false,
+                                    "description": "Prints the number of the page, or how many there are."
+                                  }
+                                ]
+                              }
+                            },
+                            "fill": {
+                              "description": "The ground of the cells.",
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "$ref": "#/$defs/color"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "pattern": "^(none)?$"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "$ref": "#/$defs/placeholder"
+                                }
+                              ]
+                            },
+                            "color": {
+                              "description": "Of the words.",
+                              "anyOf": [
+                                {
+                                  "$ref": "#/$defs/color"
+                                },
+                                {
+                                  "$ref": "#/$defs/placeholder"
+                                }
+                              ]
+                            },
+                            "bold": {
+                              "anyOf": [
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "$ref": "#/$defs/placeholder"
+                                }
+                              ]
+                            },
+                            "italic": {
+                              "anyOf": [
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "$ref": "#/$defs/placeholder"
+                                }
+                              ]
+                            },
+                            "align": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "left",
+                                    "center",
+                                    "right"
+                                  ]
+                                },
+                                {
+                                  "$ref": "#/$defs/placeholder"
+                                }
+                              ]
+                            },
+                            "span": {
+                              "description": "Columns that it covers.",
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                },
+                                {
+                                  "$ref": "#/$defs/placeholder"
+                                }
+                              ]
+                            },
+                            "formula": {
+                              "description": "How the editor made `text`, such as `B2*C2`. It never prints.",
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
                   "type": "string",
                   "minLength": 1
                 }
               ],
-              "description": "A list in the data: `{{lines}}`."
+              "description": "A list in the data: `{{lines}}`. Or the rows themselves, also cell by cell."
             },
             "footer": {
               "description": "Lines after the last row.",
@@ -11189,11 +11739,561 @@
                   }
                 },
                 {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "text": {
+                              "description": "The words in the cell.",
+                              "type": "string"
+                            },
+                            "runs": {
+                              "description": "Mixed words, in place of `text`.",
+                              "type": "array",
+                              "items": {
+                                "oneOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "const": "text"
+                                      },
+                                      "text": {
+                                        "type": "string"
+                                      },
+                                      "bold": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "italic": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "underline": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "strike": {
+                                        "description": "A line through the words.",
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "highlight": {
+                                        "description": "A colour behind the words.",
+                                        "anyOf": [
+                                          {
+                                            "anyOf": [
+                                              {
+                                                "$ref": "#/$defs/color"
+                                              },
+                                              {
+                                                "type": "string",
+                                                "const": "none"
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "position": {
+                                        "description": "Small letters, raised or lowered.",
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "super",
+                                              "sub"
+                                            ]
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "letter_spacing": {
+                                        "description": "Points between the letters, also below 0.",
+                                        "$ref": "#/$defs/templateNumber"
+                                      },
+                                      "color": {
+                                        "anyOf": [
+                                          {
+                                            "$ref": "#/$defs/color"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "size": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "font_size": {
+                                        "description": "Old name of `size`.",
+                                        "anyOf": [
+                                          {
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "font": {
+                                        "type": "string"
+                                      },
+                                      "link": {
+                                        "description": "A web address.",
+                                        "type": "string"
+                                      },
+                                      "href": {
+                                        "description": "Old name of `link`.",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "text"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "const": "mention"
+                                      },
+                                      "kind": {
+                                        "type": "string",
+                                        "description": "`person`, `field` or your own word."
+                                      },
+                                      "id": {
+                                        "type": "string",
+                                        "description": "With the kind `field`, a name in the data."
+                                      },
+                                      "label": {
+                                        "description": "The printed words. A `field` takes them from the data.",
+                                        "type": "string"
+                                      },
+                                      "data": {
+                                        "description": "Only `url` is used, as the link.",
+                                        "type": "object",
+                                        "propertyNames": {
+                                          "type": "string"
+                                        },
+                                        "additionalProperties": {}
+                                      },
+                                      "bold": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "italic": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "underline": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "strike": {
+                                        "description": "A line through the words.",
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "highlight": {
+                                        "description": "A colour behind the words.",
+                                        "anyOf": [
+                                          {
+                                            "anyOf": [
+                                              {
+                                                "$ref": "#/$defs/color"
+                                              },
+                                              {
+                                                "type": "string",
+                                                "const": "none"
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "position": {
+                                        "description": "Small letters, raised or lowered.",
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "super",
+                                              "sub"
+                                            ]
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "letter_spacing": {
+                                        "description": "Points between the letters, also below 0.",
+                                        "$ref": "#/$defs/templateNumber"
+                                      },
+                                      "color": {
+                                        "anyOf": [
+                                          {
+                                            "$ref": "#/$defs/color"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "size": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "font_size": {
+                                        "description": "Old name of `size`.",
+                                        "anyOf": [
+                                          {
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "font": {
+                                        "type": "string"
+                                      },
+                                      "link": {
+                                        "description": "A web address.",
+                                        "type": "string"
+                                      },
+                                      "href": {
+                                        "description": "Old name of `link`.",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "kind",
+                                      "id"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "enum": [
+                                          "page",
+                                          "pages"
+                                        ]
+                                      },
+                                      "bold": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "italic": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "underline": {
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "strike": {
+                                        "description": "A line through the words.",
+                                        "anyOf": [
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "highlight": {
+                                        "description": "A colour behind the words.",
+                                        "anyOf": [
+                                          {
+                                            "anyOf": [
+                                              {
+                                                "$ref": "#/$defs/color"
+                                              },
+                                              {
+                                                "type": "string",
+                                                "const": "none"
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "position": {
+                                        "description": "Small letters, raised or lowered.",
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "super",
+                                              "sub"
+                                            ]
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "letter_spacing": {
+                                        "description": "Points between the letters, also below 0.",
+                                        "$ref": "#/$defs/templateNumber"
+                                      },
+                                      "color": {
+                                        "anyOf": [
+                                          {
+                                            "$ref": "#/$defs/color"
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "size": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "font_size": {
+                                        "description": "Old name of `size`.",
+                                        "anyOf": [
+                                          {
+                                            "type": "number",
+                                            "exclusiveMinimum": 0
+                                          },
+                                          {
+                                            "$ref": "#/$defs/placeholder"
+                                          }
+                                        ]
+                                      },
+                                      "font": {
+                                        "type": "string"
+                                      },
+                                      "link": {
+                                        "description": "A web address.",
+                                        "type": "string"
+                                      },
+                                      "href": {
+                                        "description": "Old name of `link`.",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type"
+                                    ],
+                                    "additionalProperties": false,
+                                    "description": "Prints the number of the page, or how many there are."
+                                  }
+                                ]
+                              }
+                            },
+                            "fill": {
+                              "description": "The ground of the cells.",
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "$ref": "#/$defs/color"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "pattern": "^(none)?$"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "$ref": "#/$defs/placeholder"
+                                }
+                              ]
+                            },
+                            "color": {
+                              "description": "Of the words.",
+                              "anyOf": [
+                                {
+                                  "$ref": "#/$defs/color"
+                                },
+                                {
+                                  "$ref": "#/$defs/placeholder"
+                                }
+                              ]
+                            },
+                            "bold": {
+                              "anyOf": [
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "$ref": "#/$defs/placeholder"
+                                }
+                              ]
+                            },
+                            "italic": {
+                              "anyOf": [
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "$ref": "#/$defs/placeholder"
+                                }
+                              ]
+                            },
+                            "align": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "left",
+                                    "center",
+                                    "right"
+                                  ]
+                                },
+                                {
+                                  "$ref": "#/$defs/placeholder"
+                                }
+                              ]
+                            },
+                            "span": {
+                              "description": "Columns that it covers.",
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 9007199254740991
+                                },
+                                {
+                                  "$ref": "#/$defs/placeholder"
+                                }
+                              ]
+                            },
+                            "formula": {
+                              "description": "How the editor made `text`, such as `B2*C2`. It never prints.",
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
                   "type": "string",
                   "minLength": 1
                 }
               ],
-              "description": "A list in the data: `{{lines}}`."
+              "description": "A list in the data: `{{lines}}`. Or the rows themselves, also cell by cell."
             },
             "footer": {
               "description": "Lines after the last row.",

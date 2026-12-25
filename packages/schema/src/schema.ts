@@ -279,8 +279,12 @@ function sheets(kind: "template" | "document") {
           ["key", "label", "value", "formula"],
         ),
         rows: z
-          .union([z.array(z.record(z.string(), z.unknown())), z.string().min(1)])
-          .describe("A list in the data: `{{lines}}`."),
+          .union([
+            z.array(z.record(z.string(), z.unknown())),
+            z.array(z.array(cell)),
+            z.string().min(1),
+          ])
+          .describe("A list in the data: `{{lines}}`. Or the rows themselves, also cell by cell."),
         footer: needs(
           z.strictObject({
             label: text,

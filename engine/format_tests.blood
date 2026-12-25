@@ -339,3 +339,19 @@ test "nobody reads the notes of a page, and they stay out of the PDF" {
     let inside = std.text.from_utf8_lossy(pdf_to_json(make_pdf(p, true)?)?)
     assert inside.contains("\"pages\"") && !inside.contains("gone") && !inside.contains("meta")
 }
+
+test "a template can write the rows of a table cell by cell" {
+    let rows = r#""rows":[["{{who}}",{"text":"{{n * 2}}","bold":true}],[{"runs":[{"text":"all "},{"text":"{{n}}","italic":true}],"span":2}]]"#
+    let table = r#"{"type":"table","x":0,"y":0,"w":90,"columns":[{"label":""},{"width":30}],"#
+    let text = filled(page_of("$table$rows}"), r#"{"who":"Zoë","n":4}"#)
+    assert text.contains(r#""rows":[["Zoë",{"text":"8","bold":true}],[{"runs":[{"text":"all "},{"text":"4","italic":true}],"span":2}]]"#)
+    // A total of cells that nobody can add up would print 0.
+    assert places(prepared(page_of("$table$rows,\"footer\":[{\"label\":\"All\",\"value\":\"sum(A)\"}]}"), "{\"who\":\"a\",\"n\":1}")).contains("bad_value pages[0].elements[0].footer[0]")
+    assert places(prepared(page_of("$table\"rows\":[[\"a\"],{\"b\":1}]}"), "{\"who\":\"a\",\"n\":1}")).contains("bad_type pages[0].elements[0].rows[1]")
+    assert places(prepared(page_of("$table\"rows\":[[{\"text\":\"a\",\"colr\":1}]]}"), "{\"who\":\"a\",\"n\":1}")).contains("unknown_key pages[0].elements[0].rows[0][0].colr")
+}
+
+test "a drawing that cannot be drawn is found by the check" {
+    let page = page_of(r#"{"type":"image","src":"data:image/svg+xml;base64,PHN2ZyB2aWV3Qm94PSIwIDAgOSA5Ij48cmVjdCB3aWR0aD05IGhlaWdodD0iOSIvPjwvc3ZnPg==","x":0,"y":0,"w":9,"h":9}"#)
+    assert places(prepared(page, "")).contains("bad_image pages[0].elements[0].src")
+}
