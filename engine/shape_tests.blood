@@ -73,8 +73,8 @@ test "two crops of one photo are two pictures" {
     let png = image.png_encode(image.Image { w: 200, h: 2, pixels }) catch { _ => [] }
     let cache = ImageCache.new()
     // Their numbers have the same bits after a shift.
-    let right = prepare_cached(mut cache, png, 1, 1, (128.0, 0.0, 1.0, 1.0), true, true)?
-    let below = prepare_cached(mut cache, png, 1, 1, (0.0, 1.0, 1.0, 1.0), true, true)?
+    let right = prepare_cached(mut cache, png, 1, 1, (128.0, 0.0, 1.0, 1.0), true, true, false)?
+    let below = prepare_cached(mut cache, png, 1, 1, (0.0, 1.0, 1.0, 1.0), true, true, false)?
     assert right.rgba == [128, 0, 0, 255] && below.rgba == [0, 1, 0, 255]
 }
 

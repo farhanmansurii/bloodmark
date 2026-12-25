@@ -84,7 +84,7 @@ pub fn image_pixel_size(data: [u8]) -> (u32, u32) fails { Error } {
     (img.w, img.h)
 }
 
-priv fn is_jpeg(data: [u8]) -> bool {
+pub fn is_jpeg(data: [u8]) -> bool {
     data.len() >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF
 }
 
@@ -104,22 +104,14 @@ pub fn is_svg(data: [u8]) -> bool {
     false
 }
 
-priv fn crop_rgba(src: [u8], sw: u32, sh: u32, x: u32, y: u32, w: u32, h: u32) -> Vec<u8> {
-    let out: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
-    for row in 0..h {
-        let sy = y + row
-        if sy >= sh { break }
-        for col in 0..w {
-            let sx = x + col
-            if sx >= sw { break }
-            let i = (sy.to_u64() * sw.to_u64() + sx.to_u64()) * 4
-            out.push(src[i])
-            out.push(src[i + 1])
-            out.push(src[i + 2])
-            out.push(src[i + 3])
-        }
+/// Copies a part of a photo, which must be inside it.
+priv fn crop_rgba(src: [u8], sw: u32, x: u32, y: u32, w: u32, h: u32) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(w.to_u64() * h.to_u64() * 4)
+    for row in y..y + h {
+        let at = (row.to_u64() * sw.to_u64() + x.to_u64()) * 4
+        out.push_bytes(src[at..at + w.to_u64() * 4])
     }
-    out
+    out.into_vec()
 }
 
 priv fn downscale_rgba(src: [u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
@@ -175,18 +167,21 @@ pub struct PreparedImage {
     pub rgba: Vec<u8>
 }
 
-/// Decode, optionally crop, and downscale to the target pixel box.
-/// JPEG is passed through when the source already fits and no crop is requested.
-pub fn prepare_image(encoded: [u8], target_w: u32, target_h: u32, crop: (f64, f64, f64, f64), has_crop: bool, decode_pixels: bool) -> PreparedImage fails { Error } {
-    let jpeg = is_jpeg(encoded)
-    if !jpeg && !is_png(encoded) && !is_webp(encoded) { fail .Image }
-    if jpeg && !has_crop && !decode_pixels {
-        let (w, h, _) = jpeg_size(encoded)?
-        if (target_w == 0 || w <= target_w) && (target_h == 0 || h <= target_h) {
-            return PreparedImage { w, h, jpeg: true, has_alpha: false, encoded: encoded.to_vec(), rgba: [] }
-        }
-    }
-    let img = image.decode(encoded, image.Caps.default()) catch { _ => fail .Image }
+/// A JPEG that fits into the target pixel box. The PDF takes its bytes as they are.
+pub fn small_jpeg(encoded: [u8], target_w: u32, target_h: u32) -> Option<PreparedImage> fails { Error } {
+    let (w, h, _) = jpeg_size(encoded)?
+    if (target_w > 0 && w > target_w) || (target_h > 0 && h > target_h) { return .None }
+    .Some(PreparedImage { w, h, jpeg: true, has_alpha: false, encoded: encoded.to_vec(), rgba: [] })
+}
+
+/// All pixels of a photo in its full size.
+pub fn decode_photo(encoded: [u8]) -> image.Image fails { Error } {
+    if !is_jpeg(encoded) && !is_png(encoded) && !is_webp(encoded) { fail .Image }
+    image.decode(encoded, image.Caps.default()) catch { _ => fail .Image }
+}
+
+/// Optionally crops a decoded photo, and downscales it to the target pixel box.
+pub fn prepare_pixels(img: image.Image, target_w: u32, target_h: u32, crop: (f64, f64, f64, f64), has_crop: bool) -> PreparedImage fails { Error } {
     let sx0 = if has_crop { crop.0.to_u32() } else { 0 }
     let sy0 = if has_crop { crop.1.to_u32() } else { 0 }
     let sx = if sx0 < img.w { sx0 } else { img.w - 1 }
@@ -195,16 +190,15 @@ pub fn prepare_image(encoded: [u8], target_w: u32, target_h: u32, crop: (f64, f6
     let ch0 = if has_crop { crop.3.to_u32() } else { img.h }
     let cw = if cw0 == 0 { 1 } else if sx + cw0 > img.w { img.w - sx } else { cw0 }
     let ch = if ch0 == 0 { 1 } else if sy + ch0 > img.h { img.h - sy } else { ch0 }
-    let cropped = if has_crop { crop_rgba(img.pixels, img.w, img.h, sx, sy, cw, ch) } else { img.pixels }
+    let part = image.Image { w: cw, h: ch, pixels: if has_crop { crop_rgba(img.pixels, img.w, sx, sy, cw, ch) } else { [] } }
     let src_w = if has_crop { cw } else { img.w }
     let src_h = if has_crop { ch } else { img.h }
     let dw = if target_w > 0 && src_w > target_w { target_w } else { src_w }
     let dh = if target_h > 0 && src_h > target_h { target_h } else { src_h }
     let pixels = if dw == src_w && dh == src_h {
-        cropped
+        if has_crop { part.pixels } else { img.pixels.clone() }
     } else {
-        let src = image.Image { w: src_w, h: src_h, pixels: cropped }
-        let resized = image.resize(src, dw, dh) catch { _ => fail .Image }
+        let resized = try { if has_crop { image.resize(part, dw, dh)? } else { image.resize(img, dw, dh)? } } catch { _ => fail .Image }
         resized.pixels
     }
     let has_alpha = false
@@ -214,12 +208,15 @@ pub fn prepare_image(encoded: [u8], target_w: u32, target_h: u32, crop: (f64, f6
         if pixels[p] != 255 { has_alpha = true; break }
         p += 4
     }
-    if jpeg && !has_alpha && !decode_pixels {
-        let raw = image.Image { w: dw, h: dh, pixels: pixels.clone() } 
-        let jpg = image.jpeg_encode(raw, 82) catch { _ => fail .Image }
-        return PreparedImage { w: dw, h: dh, jpeg: true, has_alpha: false, encoded: jpg, rgba: if decode_pixels { pixels } else { [] } }
-    }
     PreparedImage { w: dw, h: dh, jpeg: false, has_alpha, encoded: [], rgba: pixels }
+}
+
+/// The pixels as a JPEG for the PDF, when nothing shines through.
+pub fn as_jpeg(move prep: PreparedImage) -> PreparedImage fails { Error } {
+    if prep.has_alpha { return prep }
+    let raw = image.Image { w: prep.w, h: prep.h, pixels: prep.rgba }
+    let jpg = image.jpeg_encode(raw, 82) catch { _ => fail .Image }
+    PreparedImage { w: raw.w, h: raw.h, jpeg: true, has_alpha: false, encoded: jpg, rgba: [] }
 }
 
 pub fn ingest_prepared(mut store: ImageStore, move prep: PreparedImage) -> u64 {

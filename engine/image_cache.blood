@@ -10,26 +10,54 @@ pub struct CacheEntry {
     pub rgba: Vec<u8>
 }
 
+/// A decoded photo in its full size.
+pub struct FullPhoto {
+    pub hash: u64
+    pub img: image.Image
+}
+
 pub struct ImageCache {
     pub entries: Vec<CacheEntry>
+    /// Only for the time of one layout. `cache_encode` leaves them out, because a few of them fill the slot.
+    pub full: Vec<FullPhoto>
+    /// How often each file of the document is still to be printed.
+    pub uses: Vec<u64>
     pub misses: u64
     pub hits: u64
 }
 
 pub fn ImageCache.new() -> ImageCache {
-    ImageCache { entries: [], misses: 0, hits: 0 }
+    ImageCache { entries: [], full: [], uses: [], misses: 0, hits: 0 }
 }
 
 /// The key of a prepared photo. Each value has its own bytes in what is hashed, so that two crops of a photo never cancel out to one key.
-priv fn photo_key(photo: u64, tw: u32, th: u32, crop: (f64, f64, f64, f64), has_crop: bool, decode_pixels: bool) -> u64 {
+priv fn photo_key(photo: u64, tw: u32, th: u32, crop: (f64, f64, f64, f64), has_crop: bool, as_jpeg: bool) -> u64 {
     let all = std.bytes.Bytes.with_capacity(34)
     all.push_u64_le(photo)
     all.push_u32_le(tw)
     all.push_u32_le(th)
     for side in [crop.0, crop.1, crop.2, crop.3] { all.push_u32_le(side.to_u32()) }
     all.push_byte(if has_crop { 1 } else { 0 })
-    all.push_byte(if decode_pixels { 1 } else { 0 })
+    all.push_byte(if as_jpeg { 1 } else { 0 })
     hash_bytes(all)
+}
+
+/// The most bytes that full photos take between two uses. One of 32 million pixels fits, the largest that `image.decode` takes.
+priv const FULL_ROOM: u64 = 128_000_000
+
+/// Decodes a photo, and crops and downscales it. A photo that is printed `again` stays decoded while there is room, all others go at once.
+priv fn cut_photo(mut cache: ImageCache, blob: [u8], hash: u64, tw: u32, th: u32, crop: (f64, f64, f64, f64), has_crop: bool, again: bool) -> PreparedImage fails { Error } {
+    if cache.full.find_index({ f => f.hash == hash }) is .Some(i) {
+        let prep = prepare_pixels(cache.full[i].img, tw, th, crop, has_crop)?
+        if !again { let _ = cache.full.try_remove(i) }
+        return prep
+    }
+    let img = decode_photo(blob)?
+    let prep = prepare_pixels(img, tw, th, crop, has_crop)?
+    let room = img.pixels.len()
+    for f in cache.full { room += f.img.pixels.len() }
+    if again && room <= FULL_ROOM { cache.full.push(FullPhoto { hash, img }) }
+    prep
 }
 
 pub fn cache_lookup(cache: ImageCache, key: u64) -> Option<PreparedImage> {
@@ -48,15 +76,20 @@ pub fn cache_lookup(cache: ImageCache, key: u64) -> Option<PreparedImage> {
     .None
 }
 
-pub fn prepare_cached(mut cache: ImageCache, blob: [u8], tw: u32, th: u32, crop: (f64, f64, f64, f64), has_crop: bool, decode_pixels: bool) -> PreparedImage fails { Error } {
-    let key = photo_key(hash_bytes(blob), tw, th, crop, has_crop, decode_pixels)
+pub fn prepare_cached(mut cache: ImageCache, blob: [u8], tw: u32, th: u32, crop: (f64, f64, f64, f64), has_crop: bool, decode_pixels: bool, again: bool) -> PreparedImage fails { Error } {
+    // Only a JPEG is not the same for the preview and the PDF.
+    let to_jpeg = is_jpeg(blob) && !decode_pixels
+    if to_jpeg && !has_crop { if small_jpeg(blob, tw, th)? is .Some(prep) { return prep } }
+    let photo = hash_bytes(blob)
+    let key = photo_key(photo, tw, th, crop, has_crop, to_jpeg)
     let hit = cache_lookup(cache, key)
     if hit is .Some(prep) {
         cache.hits += 1
         return prep
     }
     cache.misses += 1
-    let prep = prepare_image(blob, tw, th, crop, has_crop, decode_pixels)?
+    let prep = cut_photo(mut cache, blob, photo, tw, th, crop, has_crop, again)?
+    if to_jpeg { prep = as_jpeg(move prep)? }
     cache.entries.push(CacheEntry {
         key,
         w: prep.w,

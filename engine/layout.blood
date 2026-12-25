@@ -110,7 +110,9 @@ priv fn emit_image(mut dl: DisplayList, im: ImageEl, blob: [u8], pen: Pen, dpi: 
     let (x, y, w, h) = fit_box(im.fit, im.x, im.y, im.w, im.h, src_w, src_h)
     let tw = std.f64.ceil(w * dpi / 72.0).to_u32()
     let th = std.f64.ceil(h * dpi / 72.0).to_u32()
-    let prep = prepare_cached(mut dl.cache, blob, tw, th, crop ?? (0.0, 0.0, 0.0, 0.0), crop is .Some(_), pen.canvas)?
+    dl.cache.uses[im.file - 1] -= 1
+    let again = dl.cache.uses[im.file - 1] > 0
+    let prep = prepare_cached(mut dl.cache, blob, tw, th, crop ?? (0.0, 0.0, 0.0, 0.0), crop is .Some(_), pen.canvas, again)?
     let id = ingest_prepared(mut dl.images, move prep)
     // The corners of the picture on the page, then the matrix for the PDF.
     let (x0, y0) = pen.m.apply(x, y + h)
@@ -140,10 +142,24 @@ priv fn emit_element(mut dl: DisplayList, el: Element, parent: Pen, doc: Documen
     end_style(mut dl, style)
 }
 
+/// Counts how often each file is printed.
+priv fn count_uses(elements: Vec<Element>, mut uses: Vec<u64>) {
+    for el in elements {
+        match el.shape {
+            .Image(im) => if im.file > 0 { uses[im.file - 1] += 1 },
+            .Group(children) => count_uses(children, mut uses),
+            .Graph(g) => count_uses(g.elements, mut uses),
+            _ => (),
+        }
+    }
+}
+
 /// Everything that is drawn, page by page. `canvas` is for the preview: letters become shapes and pictures become pixels.
 pub fn layout_document(doc: Document, faces: Vec<Face>, canvas: bool, move cache: ImageCache) -> DisplayList fails { Error } {
     let dl = DisplayList.new()
     dl.cache = cache
+    for _ in 0..doc.files.blobs.len() { dl.cache.uses.push(0) }
+    for page in doc.pages { count_uses(page.every, mut dl.cache.uses); count_uses(page.elements, mut dl.cache.uses) }
     for page in doc.pages {
         let start = dl.ops.len()
         let pen = Pen { m: Matrix.identity(), page_h: page.height, opacity: 1.0, canvas }
@@ -152,5 +168,6 @@ pub fn layout_document(doc: Document, faces: Vec<Face>, canvas: bool, move cache
         for el in page.elements { emit_element(mut dl, el, pen, doc, faces)? }
         dl.pages.push(PageSpan { width: page.width, height: page.height, op_start: start, op_count: dl.ops.len() - start })
     }
+    dl.cache.full = []
     dl
 }
