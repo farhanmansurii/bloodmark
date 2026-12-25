@@ -23,7 +23,8 @@ jobs:
           cache: npm
       - name: Blood, with its checksum
         run: |
-          sudo apt-get update -q && sudo apt-get install -yq clang lld
+          sudo apt-get update -q && sudo apt-get install -yq clang-20 lld-20
+          echo /usr/lib/llvm-20/bin >> "$GITHUB_PATH"
           curl -fsSLO "https://github.com/anomalyco/blood/releases/download/v0.0.19/$BLOOD.tar.gz"
           echo "$BLOOD_SHA256  $BLOOD.tar.gz" | sha256sum -c -
           mkdir "$HOME/blood" && tar -xzf "$BLOOD.tar.gz" -C "$HOME/blood"
