@@ -73,3 +73,11 @@ test("a file that is no spreadsheet says what to do", async ({ page }) => {
   await openWith(page, "old.xls", Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 1, 2]));
   await wait(page.getByText(/Save it as "Excel Workbook/)).toBeVisible();
 });
+
+test("the styles of the window stay out of the table in the data panel", async ({ page }) => {
+  await page.goto(`${server.resolvedUrls!.local[0]}playground.html?example=gst`);
+  const table = page.getByRole("table").first();
+  await wait(table).toBeVisible();
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace(".png", "-table.png") });
+  expect(await table.evaluate((el) => [getComputedStyle(el).display, getComputedStyle(el).rowGap])).toEqual(["block", "normal"]);
+});

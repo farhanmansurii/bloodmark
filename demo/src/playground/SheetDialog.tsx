@@ -111,16 +111,16 @@ function Lines({ file }: { file: File }) {
     } finally { if (here.current) setDone(null); }
   }
 
-  if (wrong && !sheet) return <div className="bm-dialog-body pg-lines"><p className="pg-lines-wrong" role="alert"><Icon name="problem" />{wrong}</p></div>;
-  if (!sheet) return <div className="bm-dialog-body pg-lines"><p role="status">Reading {file.name}</p></div>;
+  if (wrong && !sheet) return <div className="bm-dialog-body pg-each"><p className="pg-each-wrong" role="alert"><Icon name="problem" />{wrong}</p></div>;
+  if (!sheet) return <div className="bm-dialog-body pg-each"><p role="status">Reading {file.name}</p></div>;
   const shared = sharedPlaces(example, matches), errors = told?.filter((one) => one.level === "error") ?? [], busy = done !== null;
   const state = wrong || (open.length ? `${count(open.length, "column needs", "columns need")} a place. Choose one, or leave it out.`
     : !used ? "Give at least one column a place."
       : !told ? "Checking every line"
         : errors.length ? "No PDF is made until these lines are right. Correct the file and open it again." : `All ${count(rows.length, "line")} can be printed.`);
   return (
-    <div className="bm-dialog-body pg-lines">
-      <p className="pg-lines-file">
+    <div className="bm-dialog-body pg-each">
+      <p className="pg-each-file">
         <b>{file.name}</b><span>{count(sheet.lines.length, "line")}</span>
         {sheet.names.length > 1 && (
           <select className="bm-field" aria-label="Sheet" value={sheet.name} disabled={busy} onChange={(event) => void read(event.target.value)}>
@@ -128,7 +128,7 @@ function Lines({ file }: { file: File }) {
           </select>
         )}
       </p>
-      {sheet.notes.map((note) => <p key={note} className="pg-lines-note">{note}</p>)}
+      {sheet.notes.map((note) => <p key={note} className="pg-each-note">{note}</p>)}
       <table>
         <thead><tr><th scope="col">Column</th><th scope="col">First line</th><th scope="col">Goes to</th></tr></thead>
         <tbody>
@@ -161,9 +161,9 @@ function Lines({ file }: { file: File }) {
           <ul>{shared.slice(0, 60).map((one) => <li key={one.path}><code>{one.path}</code> {short(one.sample)}</li>)}{shared.length > 60 && <li>and {shared.length - 60} more</li>}</ul>
         </details>
       )}
-      <p className="pg-lines-state" role="status" data-wrong={errors.length > 0 || !!wrong || undefined}>{state}</p>
+      <p className="pg-each-state" role="status" data-wrong={errors.length > 0 || !!wrong || undefined}>{state}</p>
       {!!told?.length && (
-        <ul className="pg-lines-problems">
+        <ul className="pg-each-problems">
           {told.slice(0, SHOWN).map((one) => (
             <li key={`${one.column}|${one.text}`} data-level={one.level}>
               <b>{one.lines.length === 1 ? "Line" : "Lines"} {one.lines.slice(0, 5).join(", ")}{one.lines.length > 5 && ` and ${one.lines.length - 5} more`}{one.column && `, ${one.column}`}</b> {one.text}
