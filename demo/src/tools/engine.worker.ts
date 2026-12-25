@@ -2,7 +2,7 @@
 
 import { findBlanks, loadEngine, type Engine } from "@bloodmark/core";
 
-const engine = loadEngine(new URL("engine.wasm", self.name));
+const engine = loadEngine(new URL(import.meta.env.VITE_ENGINE, self.name));
 
 const jobs = {
   info: (engine: Engine, pdf: Uint8Array) => engine.pdfInfo(pdf),

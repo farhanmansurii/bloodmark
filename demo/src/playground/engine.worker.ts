@@ -4,7 +4,7 @@ import { formatJson, loadEngine, type Box, type Engine, type Files, type Problem
 
 export type Work = { template: string; data: string };
 export type Ask =
-  | { do: "start"; url: string }
+  | { do: "start"; source: string | WebAssembly.Module }
   | { do: "files"; files: Files }
   /** With `files` it draws other work than what is open, such as an example. */
   | { do: "draw"; id: number; work: Work; files?: Files }
@@ -18,7 +18,9 @@ export type Drawn = {
 };
 export type Answer = { id: number; drawn: Drawn } | { id: number; pdf: Uint8Array } | { id: number; failed: string };
 
-let engine: Promise<Engine>;
+/** Work can come before the engine. It waits for it. */
+let begin: (engine: Promise<Engine>) => void;
+const engine = new Promise<Engine>((done) => { begin = done; });
 let files: Files = {};
 
 type Node = { type?: string; id?: string; rule_color?: string; elements?: Node[]; pages?: Node[] };
@@ -74,7 +76,7 @@ function draw(engine: Engine, { template, data }: Work, files: Files): Drawn {
 
 self.onmessage = async ({ data: ask }: MessageEvent<Ask>) => {
   if (ask.do === "start") {
-    engine = loadEngine(ask.url);
+    begin(loadEngine(ask.source));
     return;
   }
   if (ask.do === "files") {

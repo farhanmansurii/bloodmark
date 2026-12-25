@@ -46,7 +46,7 @@ function look(n: number, wide: boolean, across: number): Look {
 
 function start() {
   const story = find("story"), end = find("end"), last = find("last"), stage = find("stage"), jail = find("jail"), hero = document.querySelector<HTMLElement>("#hero .page")!, accused = find("accused"), wrong = find("field");
-  const scene = new Scene(find("sheets") as HTMLCanvasElement), printer = new Printer({ engine: new URL("engine.wasm", document.baseURI).href, fonts: files });
+  const scene = new Scene(find("sheets") as HTMLCanvasElement), printer = new Printer({ engine: new URL(import.meta.env.VITE_ENGINE, document.baseURI).href, fonts: files });
   const shelf = newShelf(find("shelf"), printer), drip = header(), said = complaint(engine);
   find("message").textContent = said.message;
   find("hint").textContent = said.hint;
@@ -211,6 +211,6 @@ function start() {
 openers();
 bars();
 // Without the engine or a graphics card, the words of the page stay and every link works.
-Promise.all([loadEngine("engine.wasm"), loadFonts()])
+Promise.all([loadEngine(import.meta.env.VITE_ENGINE), loadFonts()])
   .then(([one, fonts]) => { useEngine(one, fonts); start(); })
   .catch((error) => { console.error("The page could not be drawn.", error); document.body.classList.remove("ready"); document.body.classList.add("plain"); });

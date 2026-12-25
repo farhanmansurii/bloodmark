@@ -73,7 +73,7 @@ const DESIGNS: Design[] = EXAMPLES.map(({ id, name, size, files }) => ({
   id, name, size,
   async load() {
     const [filler, template, data, ...own] = await Promise.all([
-      (engine ??= loadEngine("engine.wasm")), load(`${id}.template.json`).then((answer) => answer.text()), load(`${id}.data.json`).then((answer) => answer.text()), ...files.map(uri),
+      (engine ??= loadEngine(import.meta.env.VITE_ENGINE)), load(`${id}.template.json`).then((answer) => answer.text()), load(`${id}.data.json`).then((answer) => answer.text()), ...files.map(uri),
     ]);
     const inside = Object.fromEntries(own) as Files;
     const filled = filler.fill(template, data, inside);
@@ -124,7 +124,7 @@ function EditorPage(first: Work) {
   const [keep] = useState(() => first.id ?? newId("work"));
   return (
     <EditorApp
-      autoFocus
+      autoFocus wasmUrl={import.meta.env.VITE_ENGINE}
       document={document} onChange={setDocument} name={name} onRename={setName} keep={keep}
       notice={first.notice}
       brand={<h1><a href="./playground.html" data-tip="Go to the playground">Bloodmark</a></h1>}

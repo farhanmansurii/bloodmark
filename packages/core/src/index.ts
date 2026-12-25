@@ -215,9 +215,18 @@ function placed(problems: Problem[], template: Json, files?: Files): Problem[] {
   });
 }
 
-/** Loads the engine from a URL or from the bytes of `engine.wasm`. */
-export async function loadEngine(source: string | URL | BufferSource): Promise<Engine> {
-  const bytes = typeof source === "string" || source instanceof URL ? await (await fetch(source)).arrayBuffer() : source;
-  const module = await WebAssembly.compile(bytes);
+/** Compiles while the file comes in, if the browser and the server allow it. */
+async function compile(url: string | URL): Promise<WebAssembly.Module> {
+  const response = await fetch(url);
+  if (WebAssembly.compileStreaming && response.headers.get("content-type")?.trim().toLowerCase() === "application/wasm") {
+    // A body can be read only once, so after a failure the file is fetched again.
+    try { return await WebAssembly.compileStreaming(response); } catch { return WebAssembly.compile(await (await fetch(url)).arrayBuffer()); }
+  }
+  return WebAssembly.compile(await response.arrayBuffer());
+}
+
+/** Loads the engine from a URL, from the bytes of `engine.wasm`, or from these bytes compiled. */
+export async function loadEngine(source: string | URL | BufferSource | WebAssembly.Module): Promise<Engine> {
+  const module = source instanceof WebAssembly.Module ? source : typeof source === "string" || source instanceof URL ? await compile(source) : await WebAssembly.compile(source);
   return new Engine(module, await WebAssembly.instantiate(module, {}));
 }

@@ -287,7 +287,10 @@ export function focusField(path: string | null) {
 }
 
 export async function start() {
-  ask({ do: "start", url: new URL("engine.wasm", document.baseURI).href });
+  const url = new URL(import.meta.env.VITE_ENGINE, document.baseURI).href;
+  // Only a request of the page itself uses the preloaded file. When this fails, the worker tries the address.
+  const compiled = async () => WebAssembly.compileStreaming(fetch(url));
+  compiled().catch(() => url).then((source) => ask({ do: "start", source }));
   const wanted = new URLSearchParams(location.search).get("example");
   if (wanted) history.replaceState(null, "", location.pathname);
   const handed = await takeOver("bloodmark:template").catch(() => null);
