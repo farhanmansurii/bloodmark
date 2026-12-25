@@ -67,6 +67,17 @@ test "identical jpeg bytes share one image object" {
     assert dl.images.items.len() == 1
 }
 
+test "two crops of one photo are two pictures" {
+    let pixels: Vec<u8> = []
+    for i in 0..400u32 { for v in [i % 200, i / 200, 0, 255] { pixels.push(v.to_u8()) } }
+    let png = image.png_encode(image.Image { w: 200, h: 2, pixels }) catch { _ => [] }
+    let cache = ImageCache.new()
+    // Their numbers have the same bits after a shift.
+    let right = prepare_cached(mut cache, png, 1, 1, (128.0, 0.0, 1.0, 1.0), true, true)?
+    let below = prepare_cached(mut cache, png, 1, 1, (0.0, 1.0, 1.0, 1.0), true, true)?
+    assert right.rgba == [128, 0, 0, 255] && below.rgba == [0, 1, 0, 255]
+}
+
 test "packed display list is version 2" {
     let json = "{\"version\":1,\"pages\":[{\"elements\":[{\"type\":\"path\",\"d\":\"M 10 10 L 40 10 L 40 30 Z\",\"fill\":\"#111111\"}]}]}"
     let dl = draw_input(std.bytes.of_str(json), ImageCache.new()) catch { _ => DisplayList.new() }

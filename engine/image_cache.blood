@@ -20,15 +20,16 @@ pub fn ImageCache.new() -> ImageCache {
     ImageCache { entries: [], misses: 0, hits: 0 }
 }
 
-priv fn mix_key(blob: [u8], tw: u32, th: u32, crop: (f64, f64, f64, f64), has_crop: bool, decode_pixels: bool) -> u64 {
-    let h = hash_bytes(blob)
-    h = h ^ tw.to_u64().wrapping_mul(1099511628211)
-    h = h ^ th.to_u64().wrapping_mul(1469598103934665603)
-    if has_crop {
-        h = h ^ crop.0.to_u64() ^ (crop.1.to_u64() << 7) ^ (crop.2.to_u64() << 13) ^ (crop.3.to_u64() << 19)
-    }
-    if decode_pixels { h = h ^ 0x9e3779b97f4a7c15 }
-    h
+/// The key of a prepared photo. Each value has its own bytes in what is hashed, so that two crops of a photo never cancel out to one key.
+priv fn photo_key(photo: u64, tw: u32, th: u32, crop: (f64, f64, f64, f64), has_crop: bool, decode_pixels: bool) -> u64 {
+    let all = std.bytes.Bytes.with_capacity(34)
+    all.push_u64_le(photo)
+    all.push_u32_le(tw)
+    all.push_u32_le(th)
+    for side in [crop.0, crop.1, crop.2, crop.3] { all.push_u32_le(side.to_u32()) }
+    all.push_byte(if has_crop { 1 } else { 0 })
+    all.push_byte(if decode_pixels { 1 } else { 0 })
+    hash_bytes(all)
 }
 
 pub fn cache_lookup(cache: ImageCache, key: u64) -> Option<PreparedImage> {
@@ -48,7 +49,7 @@ pub fn cache_lookup(cache: ImageCache, key: u64) -> Option<PreparedImage> {
 }
 
 pub fn prepare_cached(mut cache: ImageCache, blob: [u8], tw: u32, th: u32, crop: (f64, f64, f64, f64), has_crop: bool, decode_pixels: bool) -> PreparedImage fails { Error } {
-    let key = mix_key(blob, tw, th, crop, has_crop, decode_pixels)
+    let key = photo_key(hash_bytes(blob), tw, th, crop, has_crop, decode_pixels)
     let hit = cache_lookup(cache, key)
     if hit is .Some(prep) {
         cache.hits += 1
