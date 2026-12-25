@@ -20,9 +20,10 @@ pub fn ImageStore.new() -> ImageStore {
     ImageStore { items: [], encoded: [], rgba: [], hashes: [] }
 }
 
-pub fn ImageStore.find(store: ImageStore, hash: u64) -> Option<u64> {
+/// The place of a picture. Plain pictures of other shapes can have the same bytes, so the size counts too.
+pub fn ImageStore.find(store: ImageStore, hash: u64, w: u32, h: u32) -> Option<u64> {
     for i in 0..store.hashes.len() {
-        if store.hashes[i] == hash { return .Some(i) }
+        if store.hashes[i] == hash && store.items[i].w == w && store.items[i].h == h { return .Some(i) }
     }
     .None
 }

@@ -221,7 +221,7 @@ pub fn as_jpeg(move prep: PreparedImage) -> PreparedImage fails { Error } {
 
 pub fn ingest_prepared(mut store: ImageStore, move prep: PreparedImage) -> u64 {
     let hash = if prep.encoded.len() > 0 { hash_bytes(prep.encoded) } else { hash_bytes(prep.rgba) }
-    if ImageStore.find(store, hash) is .Some(i) { return i }
+    if ImageStore.find(store, hash, prep.w, prep.h) is .Some(i) { return i }
     let id = store.items.len()
     store.items.push(ImageRes { hash, w: prep.w, h: prep.h, jpeg: prep.jpeg, has_alpha: prep.has_alpha })
     store.encoded.push(prep.encoded)
