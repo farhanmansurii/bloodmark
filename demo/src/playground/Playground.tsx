@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { Splitter, Toaster, Tooltips } from "@bloodmark/react/ui";
 import { AgentDialog } from "./AgentDialog";
 import { CommandMenu } from "./CommandMenu";
+import { NotesDialog } from "./NotesDialog";
 import { Panel } from "./Panel";
 import { Sheet } from "./Sheet";
 import { SheetDialog } from "./SheetDialog";
@@ -23,6 +24,7 @@ export function Playground() {
       <CommandMenu />
       <AgentDialog />
       <SheetDialog />
+      <NotesDialog />
       <Tooltips />
       <Toaster />
     </div>

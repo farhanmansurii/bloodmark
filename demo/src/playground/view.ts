@@ -1,6 +1,7 @@
 /** What is on screen now: the size of the pages, the page in front, the open window. It is not part of the work and is not saved. */
 
 import { useEffect, useState, useSyncExternalStore } from "react";
+import type { HtmlNote } from "@bloodmark/core";
 import { useStore, type State } from "./store";
 
 export type Work = Pick<State, "name" | "template" | "data" | "files">;
@@ -38,9 +39,11 @@ export type View = {
   /** The hint for a first visit. */
   hint: boolean;
 
-  window: "commands" | "agent" | "sheet" | null;
+  window: "commands" | "agent" | "sheet" | "notes" | null;
   /** The spreadsheet that makes one PDF for each line. */
   sheet: File | null;
+  /** What the web page has that was opened last, and does not print. */
+  notes: HtmlNote[];
   /** Someone came near the shelf, so its small pages are drawn. */
   shelf: boolean;
   theme: "light" | "dark" | "system";
@@ -54,7 +57,7 @@ export type View = {
 let view: View = {
   scale: 1, painted: 1, rest: 0, moving: false, fit: "auto", page: 0, first: 0, last: 0, under: false, over: [], aim: null, pick: null, made: [],
   stop: "low", open: 0, hint: !localStorage.getItem("bloodmark:hint"),
-  window: null, sheet: null, shelf: false, theme: "system", exporting: null, embed: false, before: [],
+  window: null, sheet: null, notes: [], shelf: false, theme: "system", exporting: null, embed: false, before: [],
 };
 const watchers = new Set<() => void>();
 

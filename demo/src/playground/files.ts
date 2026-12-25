@@ -12,6 +12,8 @@ export const isUsable = (name: string) => isFont(name) || /\.(?:png|jpe?g|webp|g
 export const SHEETS = ".xlsx,.csv,.tsv";
 export const isSheet = (name: string) => /\.(?:xlsx|xlsm|xls|csv|tsv)$/i.test(name);
 
+export const isPage = (name: string) => /\.html?$/i.test(name);
+
 export function chooseFiles(accept: string, multiple = false): Promise<File[]> {
   const input = Object.assign(document.createElement("input"), { type: "file", accept, multiple });
   return new Promise((done) => {

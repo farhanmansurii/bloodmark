@@ -82,7 +82,7 @@ export function commands(): Command[] {
 
     ...EXAMPLES.map(({ id, name, note }): Command => ({ label: `Open ${name}`, words: `example ${note}`, icon: "file", run: () => tryExample(id) })),
     ...before.toReversed().map((one): Command => ({ label: `Go back to ${one.name}`, words: "undo before earlier", icon: "undo", run: () => goBack(one) })),
-    { label: "Open files...", words: "upload import json image photo font", icon: "upload", run: openFiles },
+    { label: "Open files...", words: "upload import json html web page image photo font", icon: "upload", run: openFiles },
     { label: "Start empty", words: "new blank clear", icon: "file-plus", run: startEmpty },
 
     { label: "Build with an agent", words: "ai prompt claude chatgpt codex", icon: "agent", run: () => show({ window: "agent" }) },
