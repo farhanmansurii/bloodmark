@@ -2,6 +2,8 @@
 
 Bloodmark runs in the browser, in Node and on the command line, and gives the same PDF in all three.
 
+For a field in your page in which people write a text and save it as a PDF, see [the text box](../npm/README.md#a-text-box-for-your-page).
+
 ## In the browser or in Node
 
 `@bloodmark/core` loads the engine, one file named `engine.wasm`.

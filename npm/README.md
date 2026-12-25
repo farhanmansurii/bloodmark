@@ -117,6 +117,55 @@ const engine = await loadEngine(wasm);
 
 Images and fonts go in as `files`: `engine.fill(template, data, { "logo.png": "data:image/png;base64,..." })`.
 
+## A text box for your page
+
+People write with bold words, links, headings and lists, and you get Markdown, HTML or a PDF. It needs no React and no other package. This is a whole page:
+
+```html
+<!doctype html>
+<script type="module" src="https://cdn.jsdelivr.net/npm/bloodmark/dist/text.js"></script>
+
+<bloodmark-text label="Note" value="Pay **before Friday**"></bloodmark-text>
+<button onclick="save()">Save as PDF</button>
+
+<script>
+  async function save() {
+    const pdf = await document.querySelector("bloodmark-text").toPdf();
+    window.open(URL.createObjectURL(new Blob([pdf], { type: "application/pdf" })));
+  }
+</script>
+```
+
+With a bundler such as Vite, run `npm install bloodmark` and import it once:
+
+```js
+import "bloodmark/text";
+
+const box = document.querySelector("bloodmark-text");
+box.value;                 // "Pay **before Friday**", also to set
+box.html;                  // "<p>Pay <b>before Friday</b></p>", safe to show, also to set
+const pdf = await box.toPdf();
+```
+
+In React 19 it is an element like any other:
+
+```jsx
+import "bloodmark/text";
+
+export const Note = ({ note, setNote }) => (
+  <bloodmark-text label="Note" value={note} onInput={(event) => setNote(event.currentTarget.value)} />
+);
+```
+
+- **In a form** it works like a `textarea`: `name`, `required`, `disabled`, `readonly`, `placeholder`, reset, and the events `input` and `change`.
+- **Your colours:** `bloodmark-text { --bm-accent: green; --bm-radius: 0 }`. There are also `--bm-ink`, `--bm-soft`, `--bm-paper`, `--bm-line`, `--bm-font` and `--bm-height`.
+- **Your own button:** `box.addButton({ label: "Add thanks", run: (box) => box.insert("**Thanks**") })`.
+- **Your own page:** `box.toPdf({ template, data, name: "note" })` puts the text where the template says `"markdown": "{{note}}"`.
+- **Other letters:** the built-in font has the letters of Western Europe. For others give a font: `box.toPdf({ fonts: { "Noto Sans": "/NotoSans.ttf" } })`. When a letter is missing, you get an error and not a wrong PDF.
+- **The engine** (1.7 MB) is loaded for the first PDF only. If your page keeps it in another place, say so: `import { setEngine } from "bloodmark/text"; setEngine("/engine.wasm")`.
+
+Underline, colours, tables and pictures are not in it, and it is not for writing together at the same time. [What we tested](https://github.com/farhanmansurii/bloodmark/blob/main/docs/text-box.md) lists the browsers and keyboards.
+
 ## How it works
 
 Bloodmark is an engine: the part that does the work, without a window of its own. The command, your Node program and your web page all use the same one, the file `engine.wasm` in this package.

@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -41,6 +41,18 @@ test("loads its engine in Node without a source", async () => {
   const { loadEngine } = await import(pathToFileURL(join(own, "node.mjs")).href);
   const engine = await loadEngine();
   assert.equal(engine.check({ version: 1, kind: "template", pages: [{ size: "A4", elements: [] }] }).ok, true);
+});
+
+test("has the text box with its types, and a server can import it", async () => {
+  const { BloodmarkText, setEngine } = await import(pathToFileURL(join(own, "dist/text.js")).href);
+  assert.deepEqual([typeof BloodmarkText, typeof setEngine], ["function", "function"]);
+  const types = readFileSync(join(own, "dist/types/text/index.d.ts"), "utf8");
+  assert.match(types, /toPdf\(options\?: PdfOptions\)/);
+  writeFileSync(join(folder, "use.ts"), `import { loadEngine } from "bloodmark"; import { type BloodmarkText } from "bloodmark/text";\nexport const make = async (box: BloodmarkText): Promise<Uint8Array> => box.toPdf({ name: "a" });\ndocument.querySelector("bloodmark-text")!.value = "a"; void loadEngine;\n`);
+  mkdirSync(join(folder, "node_modules"));
+  symlinkSync(own, join(folder, "node_modules/bloodmark"));
+  const { status, stdout } = spawnSync(process.execPath, [join(root, "node_modules/typescript/bin/tsc"), "--noEmit", "--strict", "--module", "esnext", "--moduleResolution", "bundler", "--target", "es2023", "use.ts"], { encoding: "utf8", cwd: folder });
+  assert.deepEqual([status, stdout], [0, ""]);
 });
 
 /** A PDF of somebody else: nobody told Bloodmark what is in it. */

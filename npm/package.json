@@ -13,6 +13,7 @@
   "types": "./dist/types/index.d.ts",
   "exports": {
     ".": { "types": "./dist/types/index.d.ts", "node": "./node.mjs", "default": "./dist/index.js" },
+    "./text": { "types": "./dist/types/text/index.d.ts", "default": "./dist/text.js" },
     "./engine.wasm": "./dist/engine.wasm",
     "./package.json": "./package.json"
   },

@@ -71,3 +71,7 @@ _Avoid_: designer, builder, canvas
 **Version**:
 A state of a **Document** that the **Editor** kept, so that people can go back to it.
 _Avoid_: snapshot, revision, backup
+
+**Text box**:
+A field that developers put in their own page, `<bloodmark-text>`. People write in it what a **Document** can print, and it gives Markdown, HTML or a PDF.
+_Avoid_: rich text editor, WYSIWYG, input

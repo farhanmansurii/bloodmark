@@ -93,6 +93,12 @@ async function redraws(bytes) {
   }
 }
 
+/* The text box. Its times are in packages/text/browser/speed.spec.ts, because they need a browser. */
+
+const box = at("npm/dist/text.js");
+if (existsSync(box)) budget("text box, gzip", gzipSync(readFileSync(box), { level: 9 }).length / 1e3, 15, "KB");
+else skip("text box", "run npm pack in npm first");
+
 const LIMITS = { upiFirst: 30, upi: 18, proposalFirst: 320, proposal: 300, upiRedraw: 70, rentRedraw: 130, size: 1.9 };
 if (existsSync(wasm)) {
   const bytes = readFileSync(wasm);
