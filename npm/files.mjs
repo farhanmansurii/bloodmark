@@ -2,8 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** The engine cannot see the folder. It names the files that it misses, and refuses the ones outside the folder of the template. */
-export function readFiles(engine, template, data, folder) {
-  const files = {};
+export function readFiles(engine, template, data, folder, files = {}) {
   for (;;) {
     const report = engine.check(template, data, files);
     let found = false;

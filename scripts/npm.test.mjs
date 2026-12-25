@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -35,6 +35,24 @@ test("the example in its README works, and a typing mistake makes no PDF", () =>
   assert.match(stderr, /^wrong\.json:\d+:\d+  error  The data has no "totl"\. Did you mean "total"\?/);
   assert.equal(existsSync(join(folder, "wrong.pdf")), false);
   assert.equal(run("draw").status, 2);
+});
+
+test("makes one PDF for each line of a spreadsheet, as in the README", () => {
+  writeFileSync(join(folder, "customers.csv"), readFileSync(join(own, "README.md"), "utf8").split("```csv\n")[1].split("```")[0]);
+  const each = (...more) => run("each", "invoice.json", "customers.csv", "--data", "data.json", ...more);
+  assert.match(each().stdout, /All 2 lines are good/);
+  assert.equal(each("-o", "bills").status, 0);
+  assert.deepEqual(readdirSync(join(folder, "bills")), ["01 Zoë Berg.pdf", "02 Ada Holm.pdf"]);
+  each("-o", "bills.pdf", "--strict");
+  assert.equal(run("pages", "bills.pdf", "--pick", "2", "-o", "second.pdf").status, 0);
+  // One wrong line stops all of them, and so does a column that nobody placed.
+  writeFileSync(join(folder, "customers.csv"), "Name,Sum\nZoë,5\nआशा,x\n");
+  assert.match(each("-o", "none").stderr, /One column has no place[\s\S]*--match "Sum=place"/);
+  const { status, stderr } = each("-o", "none", "--match", "Sum=total");
+  assert.equal(status, 1);
+  assert.match(stderr, /line 3, Sum: "x" is not a clear number/);
+  assert.match(each("-o", "none", "--match", "Sum=").stderr, /line 3: The font "Helvetica" has no "आ"/);
+  assert.equal(existsSync(join(folder, "none")), false);
 });
 
 test("loads its engine in Node without a source", async () => {

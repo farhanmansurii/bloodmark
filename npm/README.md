@@ -43,6 +43,28 @@ npx bloodmark render invoice.json --data data.json -o invoice.pdf
 
 `check` lists every problem and makes no PDF. Images and fonts are read from the folder of the template. The exit code is 0 when all is well, 1 for a problem in your files, and 2 for a wrong command. `--json` prints the report for a program, and `--strict` also stops on warnings.
 
+## One PDF for each line of a spreadsheet
+
+Make a certificate for each person or a bill for each customer, from Excel (`.xlsx`) or CSV. `customers.csv`:
+
+```csv
+Name,Total
+Zoë Berg,3907.40
+Ada Holm,"1,250.00"
+```
+
+```sh
+npx bloodmark each invoice.json customers.csv --data data.json -o bills
+```
+
+That makes `bills/01 Zoë Berg.pdf` and `bills/02 Ada Holm.pdf`. With `-o bills.zip` you get one ZIP, with `-o bills.pdf` one PDF to print, and without `-o` it only checks.
+
+- **The data is the example.** It says which values the template takes. A column goes to the value with its name: "Employee name" to `employee.name`. A value without a column, such as your address, stays the same in every PDF, and the command lists those.
+- **A column without a clear place stops it.** Say where it goes with `--match "Student=person"`. Leave a column out with `--match "Phone="`, or all of them with `--skip-rest`.
+- **All lines are checked first.** An empty amount, an `#N/A` or a letter that the font does not have stops it with the line and the column, and no PDF is made. `--strict` also stops at an empty text.
+- **Dates and numbers** print the way the sheet shows them. A date takes the form of the example, so `30 November 2026` stays like that.
+- `--sheet "May"` takes another sheet of the file. Old `.xls` files and files with a password have to be saved as `.xlsx` first.
+
 ## A PDF that you already have
 
 Drop a PDF on [the tools page](https://bloodmark-pdf.vercel.app/tools.html). Your browser does the work, so the file is not uploaded. There are no ads, no account and no watermark.

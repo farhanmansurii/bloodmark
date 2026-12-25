@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import { findBlanks, paintPage, readPicture } from "@bloodmark/core";
+import { findBlanks, paintPage, readPicture, zip } from "@bloodmark/core";
 import { Button, Icon, IconButton, Menu, mod, toast, Toaster, Tooltips } from "@bloodmark/react/ui";
 import "@bloodmark/react/ui/ui.css";
 import { chooseFiles } from "../playground/files";
@@ -18,7 +18,6 @@ import { Page } from "./Page";
 import { Ink, SignDialog } from "./Sign";
 import { NumbersDialog, PasswordDialog, StampsOn, WatermarkDialog } from "./Stamps";
 import { Template, type Reading } from "./Template";
-import { zip } from "./zip";
 import "./tools.css";
 
 type Opened = { files: Pdf[]; sheets: Sheet[] };

@@ -5,6 +5,9 @@ import { lineAt, mapJson } from "./json.ts";
 export { pdfToJson, pdfToJsonBestEffort } from "./pdf.ts";
 export { formatJson, lineAt, mapJson, pathAt, type Spot } from "./json.ts";
 export { findBlanks, isName, makeTemplate, nameFrom, placeBlanks, textsOf, type Blank, type Words } from "./template.ts";
+export { letterOf, readSheet, SheetError, type Cell, type Sheet, type SheetLine } from "./sheet.ts";
+export { dataOf, fileNames, matchColumns, placesOf, sharedPlaces, type Match, type Place, type RowProblem } from "./match.ts";
+export { zip } from "./zip.ts";
 export { paintPage, readPicture, type Picture } from "./paint.ts";
 
 export type Problem = {

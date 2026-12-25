@@ -23,6 +23,22 @@ const pdf = engine.pdf(document, { files });       // a Uint8Array
 
 `files` holds the images and fonts that the template names in `src`. To show a page, `readPicture(engine.render(document, files))` reads the drawing and `paintPage(canvas, picture, page, scale)` paints it.
 
+## One PDF for each line of a spreadsheet
+
+```js
+import { dataOf, fileNames, matchColumns, readSheet } from "@bloodmark/core";
+
+const sheet = await readSheet(bytes);                    // .xlsx or .csv, as a Uint8Array
+const matches = matchColumns(sheet.columns, data);       // set `path` of a match to choose another place
+const names = fileNames(sheet, matches);
+for (const line of sheet.lines) {
+  const row = dataOf(line, matches, data);               // the example with the cells of this line in it
+  if (row.problems.length) console.log(line.line, row.problems[0].message);
+}
+```
+
+`data` is an example. It says what each value is, a number or a text. `matchColumns` leaves `path` out when a name is not clear, and `could` lists the places that it fits. `zip([{ name, bytes }])` puts the PDFs into one file.
+
 ## With a PDF that you already have
 
 ```js

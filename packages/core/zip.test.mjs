@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { crc32, zip } from "./zip.ts";
+import { crc32, zip } from "./src/zip.ts";
 
 test("other programs can open the ZIP", { skip: process.platform === "win32" }, () => {
   assert.equal(crc32(new TextEncoder().encode("123456789")), 0xcbf43926);

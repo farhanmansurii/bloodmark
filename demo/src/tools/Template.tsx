@@ -1,7 +1,7 @@
 /** A PDF as a Template: click what changes, type new values, and take the new PDF. */
 
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { formatJson, isName, makeTemplate, nameFrom, readPicture, textsOf, type Blank, type Box, type Picture, type Problem, type Words } from "@bloodmark/core";
+import { formatJson, isName, makeTemplate, nameFrom, readPicture, textsOf, zip, type Blank, type Box, type Picture, type Problem, type Words } from "@bloodmark/core";
 import { Button, IconButton, Menu, toast } from "@bloodmark/react/ui";
 import { handOver } from "../handoff";
 import { editByHand } from "./byhand";
@@ -10,7 +10,6 @@ import { fileName, save } from "./desk";
 import { run } from "./engine";
 import { Page } from "./Page";
 import { blankRow, carry, partsOf, put, valueAt } from "./values";
-import { zip } from "./zip";
 
 type Element = { id?: string; type?: string; font?: string; elements?: Element[]; [key: string]: unknown };
 export type Reading = { document: Record<string, unknown>; packed: Uint8Array; boxes: Box[][]; blanks: Blank[]; fonts: { name: string; like: string }[]; notes: { message: string; pages: number[] }[] };

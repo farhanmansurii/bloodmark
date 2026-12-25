@@ -10,6 +10,9 @@ const USAGE = `usage:
   bloodmark check  <template.json> [--data data.json] [--json] [--strict]
   bloodmark render <template.json> [--data data.json] -o out.pdf [--embed-source] [--json] [--strict]
   bloodmark fill   <template.json> --data data.json [-o document.json]
+  bloodmark each   <template.json> <people.xlsx|.csv> --data data.json [-o folder|out.zip|out.pdf]
+                   [--match "Column=place"] [--skip-rest] [--sheet name] [--strict]
+                                     one PDF for each line of a spreadsheet
   bloodmark pdf2json <file.pdf>
   bloodmark import <file.pdf> -o document.json
   bloodmark pages <file.pdf> [more.pdf ...] [--pick 3,1-2] -o out.pdf
@@ -72,6 +75,7 @@ async function takePages(words) {
 async function run([command, ...words]) {
   if (["-h", "--help", "help"].includes(command)) return console.log(USAGE);
   if (command === "pages") return takePages(words);
+  if (command === "each") return (await import("./each.mjs")).makeEach(words, { Exit, USAGE, read, write });
   if (command === "guide") return console.log(read(new URL("./dist/guide.md", import.meta.url)).toString());
   if (command === "mcp") return (await import("./mcp.mjs")).serveAgents();
   if (command === "tools") {

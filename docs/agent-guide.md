@@ -22,6 +22,8 @@ You write two JSON files. The **template** is the look of the page, with `{{plac
    On a Mac without it: `sips -s format png trip.pdf --out page.png` (first page only).
 5. **Try hard data.** Repeat steps 2 to 4 with the longest name you can expect, with every optional value missing, with one line, and with sixty lines.
 
+For many documents from one Excel or CSV file, use `bloodmark each trip.template.json trips.xlsx --data trip.data.json -o trips`. It makes one PDF for each line, and it says which columns need `--match "Column=place"`.
+
 Exit codes: 0 done, 1 a problem in your files, 2 wrong use of the command. `--strict` also stops on warnings. Every problem says where it is and what to do:
 
 ```json

@@ -12,6 +12,10 @@ _Avoid_: design, master, layout file
 The facts for one filling of a **Template**, such as the names, the dates and the rows of a table.
 _Avoid_: payload, context, variables, inputs
 
+**Spreadsheet**:
+An Excel or CSV file. Each **line** below the names of its columns is the **Data** of one **Document**, and a column is **matched** to its place in the Data.
+_Avoid_: mail merge, batch, dataset, record
+
 **Document**:
 The finished, filled-in result. It holds only what is printed and is never calculated again.
 _Avoid_: resolved document, expanded JSON, output
