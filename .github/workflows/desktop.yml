@@ -29,6 +29,7 @@ jobs:
           mkdir "$HOME/blood" && tar -xzf "$BLOOD.tar.gz" -C "$HOME/blood"
           dirname "$(find "$HOME/blood" -name blood -type f | head -1)" >> "$GITHUB_PATH"
       - run: npm ci
+      - run: cd engine && blood pkg fetch
       - run: npm run build:engine
       - run: npm test
       - run: node scripts/build-npm.mjs
