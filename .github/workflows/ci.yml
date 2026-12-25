@@ -17,8 +17,8 @@ jobs:
         run: |
           if command -v blood >/dev/null; then
             npm run test:engine
-            BLOODMARK_BIN=engine/.blood/bloodmark node scripts/perf-budget.mjs
             npm run build:engine
+            BLOODMARK_BIN=engine/.blood/bloodmark node --experimental-strip-types scripts/perf-budget.mjs
           else
             echo "::warning title=The engine is not tested::Blood is not on this runner. The engine's own tests, the goldens, the speed limits and the examples did not run. Run \"npm run test:engine\", \"npm run build:engine\" and \"npm test\" on your machine."
           fi
