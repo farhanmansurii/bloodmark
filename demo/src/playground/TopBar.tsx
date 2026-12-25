@@ -4,6 +4,7 @@ import "./bar.css";
 import { downloadDocument, downloadWork, editByHand } from "./export";
 import { ExportButton } from "./ExportButton";
 import { openShelf, prepareShelf, SHELF } from "./Shelf";
+import { chooseSheet } from "./files";
 import { rename, useStore } from "./store";
 import { setTheme, THEMES } from "./theme";
 import { phone, show, useMedia, useStuck, useView } from "./view";
@@ -67,6 +68,7 @@ export function TopBar() {
     { label: "Download the document as JSON", disabled: old, onSelect: downloadDocument },
     { label: "Download template and data", onSelect: downloadWork },
     "-",
+    { label: "One PDF for each line of a spreadsheet", note: "From Excel or CSV. The template and the data here are the example.", onSelect: () => void chooseSheet() },
     { label: "Edit by hand", note: "Opens the finished pages in the editor. The template stays as it is.", disabled: old, onSelect: editByHand },
   ];
   const themes: MenuItem[] = THEMES.map((one) => ({ ...one, checked: one === now, onSelect: () => setTheme(one.theme) }));

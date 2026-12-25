@@ -8,7 +8,11 @@ export type Ask =
   | { do: "files"; files: Files }
   /** With `files` it draws other work than what is open, such as an example. */
   | { do: "draw"; id: number; work: Work; files?: Files }
-  | { do: "pdf"; id: number; work: Work; embedSource: boolean };
+  | { do: "pdf"; id: number; work: Work; embedSource: boolean }
+  /** Some lines of a spreadsheet, each with its own data. Without `make` they are only checked. */
+  | { do: "each"; id: number; template: string; lines: object[]; make: boolean }
+  | { do: "join"; id: number; pdfs: Uint8Array[] };
+export type Filled = { ok: boolean; problems: Problem[]; pdf?: Uint8Array };
 export type Drawn = {
   problems: Problem[];
   pages: number;
@@ -16,7 +20,7 @@ export type Drawn = {
   sheet?: { packed: Uint8Array; boxes: Box[][]; document: string };
   ms: number;
 };
-export type Answer = { id: number; drawn: Drawn } | { id: number; pdf: Uint8Array } | { id: number; failed: string };
+export type Answer = { id: number; drawn: Drawn } | { id: number; pdf: Uint8Array } | { id: number; each: Filled[] } | { id: number; failed: string };
 
 /** Work can come before the engine. It waits for it. */
 let begin: (engine: Promise<Engine>) => void;
@@ -53,6 +57,15 @@ self.onmessage = async ({ data: ask }: MessageEvent<Ask>) => {
     if (ask.do === "draw") {
       const drawn = draw(live, ask.work, ask.files ?? files);
       answer({ id: ask.id, drawn }, drawn.sheet ? [drawn.sheet.packed.buffer] : []);
+    } else if (ask.do === "each") {
+      const each = ask.lines.map((data): Filled => {
+        const filled = live.fill(ask.template, data, files);
+        return { ok: filled.ok, problems: filled.problems, pdf: filled.ok && ask.make ? live.pdf(filled.document, { files }) : undefined };
+      });
+      answer({ id: ask.id, each }, each.flatMap((one) => (one.pdf ? [one.pdf.buffer] : [])));
+    } else if (ask.do === "join") {
+      const pdf = live.pdfPages(ask.pdfs, null);
+      answer({ id: ask.id, pdf }, [pdf.buffer]);
     } else {
       const filled = live.fill(ask.work.template, ask.work.data, files);
       if (!filled.ok) throw new Error(filled.problems[0]?.message ?? "This template has a problem.");

@@ -5,6 +5,7 @@ import { mod, toast, type IconName } from "@bloodmark/react/ui";
 import { goToPage, zoomStep, zoomTo } from "./desk";
 import { EXAMPLES } from "./examples";
 import { downloadDocument, downloadWork, editByHand, exportPdf } from "./export";
+import { chooseSheet } from "./files";
 import { insert, insertFile } from "./Insert";
 import { goBack, openFiles, startEmpty, tryExample } from "./open";
 import { goToProblem } from "./problems";
@@ -88,6 +89,7 @@ export function commands(): Command[] {
     !old && { label: "Edit by hand", words: "editor move draw change", icon: "pencil", run: editByHand },
     !old && { label: "Download the document as JSON", words: "save export", icon: "download", run: downloadDocument },
     { label: "Download template and data", words: "save export json files", icon: "download", run: downloadWork },
+    { label: "One PDF for each line of a spreadsheet...", words: "excel csv xlsx bulk many batch mail merge rows certificates", icon: "table", run: chooseSheet },
     { label: "Read the guide", words: "help docs documentation format", icon: "open", run: () => location.assign("docs.html") },
 
     { label: "Zoom in", words: "larger bigger", icon: "plus", shortcut: `${mod}+`, run: () => zoomStep(1) },

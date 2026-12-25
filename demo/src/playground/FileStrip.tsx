@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { CropMarks, Icon, Menu, toast } from "@bloodmark/react/ui";
-import { chooseFor, isFont, isUsable, removeAndTell } from "./files";
+import { chooseFor, isFont, isSheet, isUsable, openSheet, removeAndTell } from "./files";
 import { Insert } from "./Insert";
 import { openThese } from "./open";
 import { useStore } from "./store";
@@ -41,12 +41,14 @@ export function FileStrip() {
 const isJson = (name: string) => /\.json$/i.test(name);
 
 function drop(files: File[]) {
+  const sheet = files.find(({ name }) => isSheet(name));
+  if (sheet) return openSheet(sheet);
   const usable = files.filter(({ name }) => isJson(name) || isUsable(name));
   const other = files.filter((file) => !usable.includes(file));
   if (usable.length) void openThese(usable);
   if (other.length) {
     toast(other.length === 1 ? `${other[0].name} cannot be used` : `${other.length} files cannot be used`, {
-      note: "Images can be PNG, JPG, WebP, GIF or SVG, and fonts TTF, OTF or WOFF. A template or data is a JSON file.", tone: "problem",
+      note: "Images can be PNG, JPG, WebP, GIF or SVG, and fonts TTF, OTF or WOFF. A template or data is a JSON file. Excel and CSV files make one PDF for each line.", tone: "problem",
     });
   }
 }

@@ -63,6 +63,7 @@ That makes `bills/01 Zoë Berg.pdf` and `bills/02 Ada Holm.pdf`. With `-o bills.
 - **A column without a clear place stops it.** Say where it goes with `--match "Student=person"`. Leave a column out with `--match "Phone="`, or all of them with `--skip-rest`.
 - **All lines are checked first.** An empty amount, an `#N/A` or a letter that the font does not have stops it with the line and the column, and no PDF is made. `--strict` also stops at an empty text.
 - **Dates and numbers** print the way the sheet shows them. A date takes the form of the example, so `30 November 2026` stays like that.
+- **Without the command line:** drop the Excel or CSV file on the [playground](https://bloodmark-pdf.vercel.app/playground.html). The file stays in your browser.
 - `--sheet "May"` takes another sheet of the file. Old `.xls` files and files with a password have to be saved as `.xlsx` first.
 
 ## A PDF that you already have

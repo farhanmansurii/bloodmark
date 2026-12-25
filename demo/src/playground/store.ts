@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from "react";
 import { formatJson, readPicture, type Box, type Files, type Picture, type Problem } from "@bloodmark/core";
 import { takeOver } from "../handoff";
-import type { Answer, Ask, Drawn, Work } from "./engine.worker";
+import type { Answer, Ask, Drawn, Filled, Work } from "./engine.worker";
 import { EXAMPLES } from "./examples";
 import { liftFiles } from "./lift";
 
@@ -88,7 +88,7 @@ worker.onmessage = ({ data }: MessageEvent<Answer>) => {
 };
 worker.onerror = (event) => set({ broken: event.message || "The engine did not start." });
 
-function request(message: { do: "draw" | "pdf"; embedSource?: boolean; files?: Files }, work = { template: state.template, data: state.data }): Promise<Answer> {
+function request(message: { do: "draw" | "pdf"; embedSource?: boolean; files?: Files } | { do: "each"; template: string; lines: object[]; make: boolean } | { do: "join"; pdfs: Uint8Array[] }, work = { template: state.template, data: state.data }): Promise<Answer> {
   count += 1;
   const id = count;
   return new Promise((done) => {
@@ -143,6 +143,18 @@ export async function makePdf(options: { embedSource?: boolean } = {}): Promise<
   const answer = await request({ do: "pdf", embedSource: options.embedSource ?? false });
   if ("pdf" in answer) return answer.pdf;
   throw new Error("failed" in answer ? answer.failed : "The PDF could not be made.");
+}
+
+/** Fills the template once for each line of a spreadsheet, and makes the PDFs when `make` is on. */
+export async function fillEach(template: string, lines: object[], make: boolean): Promise<Filled[]> {
+  const answer = await request({ do: "each", template, lines, make });
+  if ("each" in answer) return answer.each;
+  throw new Error("failed" in answer ? answer.failed : "The PDFs could not be made.");
+}
+export async function joinPdfs(pdfs: Uint8Array[]): Promise<Uint8Array> {
+  const answer = await request({ do: "join", pdfs });
+  if ("pdf" in answer) return answer.pdf;
+  throw new Error("failed" in answer ? answer.failed : "The PDFs could not be joined.");
 }
 
 /** Waits until the pages and the problems belong to the newest text. */

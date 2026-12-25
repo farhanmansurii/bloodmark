@@ -13,7 +13,7 @@ try {
 }
 
 export default defineConfig({
-  testDir: "packages/text/browser",
+  testMatch: ["packages/*/browser/*.spec.ts", "demo/browser/*.spec.ts"],
   outputDir: "node_modules/.cache/playwright",
   workers: Number(process.env.WORKERS ?? 1),
   reporter: "list",

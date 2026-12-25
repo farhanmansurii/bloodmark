@@ -38,7 +38,9 @@ export type View = {
   /** The hint for a first visit. */
   hint: boolean;
 
-  window: "commands" | "agent" | null;
+  window: "commands" | "agent" | "sheet" | null;
+  /** The spreadsheet that makes one PDF for each line. */
+  sheet: File | null;
   /** Someone came near the shelf, so its small pages are drawn. */
   shelf: boolean;
   theme: "light" | "dark" | "system";
@@ -52,7 +54,7 @@ export type View = {
 let view: View = {
   scale: 1, painted: 1, rest: 0, moving: false, fit: "auto", page: 0, first: 0, last: 0, under: false, over: [], aim: null, pick: null, made: [],
   stop: "low", open: 0, hint: !localStorage.getItem("bloodmark:hint"),
-  window: null, shelf: false, theme: "system", exporting: null, embed: false, before: [],
+  window: null, sheet: null, shelf: false, theme: "system", exporting: null, embed: false, before: [],
 };
 const watchers = new Set<() => void>();
 

@@ -6,11 +6,11 @@ import { errorsIn, goToProblem, inWords } from "./problems";
 import { get, makePdf, settled } from "./store";
 import { look, show } from "./view";
 
-const fileName = (name: string) => name.replace(/[\\/:*?"<>|\p{Cc}]+/gu, " ").trim() || "document";
+export const fileName = (name: string) => name.replace(/[\\/:*?"<>|\p{Cc}]+/gu, " ").trim() || "document";
 const inBytes = (count: number) => (count < 1e6 ? `${Math.max(1, Math.round(count / 1000))} KB` : `${(count / 1e6).toFixed(1)} MB`);
 const inPages = (count: number) => (count === 1 ? "1 page" : `${count} pages`);
 
-function save(name: string, content: BlobPart, type: string): string {
+export function save(name: string, content: BlobPart, type: string): string {
   const url = URL.createObjectURL(new Blob([content], { type }));
   Object.assign(document.createElement("a"), { href: url, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 5 * 60_000);

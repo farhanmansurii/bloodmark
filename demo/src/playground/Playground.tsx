@@ -4,6 +4,7 @@ import { AgentDialog } from "./AgentDialog";
 import { CommandMenu } from "./CommandMenu";
 import { Panel } from "./Panel";
 import { Sheet } from "./Sheet";
+import { SheetDialog } from "./SheetDialog";
 import { Shelf } from "./Shelf";
 import { Stage } from "./Stage";
 import { Thread } from "./Thread";
@@ -21,6 +22,7 @@ export function Playground() {
       <Shelf />
       <CommandMenu />
       <AgentDialog />
+      <SheetDialog />
       <Tooltips />
       <Toaster />
     </div>

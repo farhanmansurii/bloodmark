@@ -2,11 +2,15 @@
 
 import { toast } from "@bloodmark/react/ui";
 import { addFiles, get, keepFiles, removeFile } from "./store";
+import { show } from "./view";
 
 export const IMAGES = "image/png,image/jpeg,image/webp,image/gif,image/svg+xml";
 export const FONTS = ".ttf,.otf,.woff,.woff2";
 export const isFont = (name: string) => /\.(?:ttf|otf|woff2?)$/i.test(name);
 export const isUsable = (name: string) => isFont(name) || /\.(?:png|jpe?g|webp|gif|svg)$/i.test(name);
+
+export const SHEETS = ".xlsx,.csv,.tsv";
+export const isSheet = (name: string) => /\.(?:xlsx|xlsm|xls|csv|tsv)$/i.test(name);
 
 export function chooseFiles(accept: string, multiple = false): Promise<File[]> {
   const input = Object.assign(document.createElement("input"), { type: "file", accept, multiple });
@@ -15,6 +19,13 @@ export function chooseFiles(accept: string, multiple = false): Promise<File[]> {
     input.oncancel = () => done([]);
     input.click();
   });
+}
+
+/** Opens the window that makes one PDF for each line of a spreadsheet. */
+export const openSheet = (sheet: File) => show({ sheet, window: "sheet" });
+export async function chooseSheet() {
+  const [file] = await chooseFiles(SHEETS);
+  if (file) openSheet(file);
 }
 
 /** Asks for one file and keeps it under a name that the template or the data already uses. */
