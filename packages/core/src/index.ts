@@ -70,6 +70,8 @@ export class Engine {
   #module: WebAssembly.Module;
   #live?: Exports;
   #photos = 0;
+  /** False for an older engine, which prepares the photos again for each PDF. */
+  #keepsPhotos = false;
   /** How much each export wrote last time, so that the next answer fits at the first try. */
   #wrote = new Map<string, number>();
 
@@ -83,6 +85,7 @@ export class Engine {
     live.__wasm_call_ctors?.();
     this.#photos = live.blood_alloc(PHOTO_CACHE, 16);
     new Uint8Array(live.memory.buffer, this.#photos, PHOTO_CACHE).fill(0);
+    this.#keepsPhotos = "engine_pdf_cached" in live;
     this.#live = live;
     return live;
   }
@@ -100,7 +103,7 @@ export class Engine {
     try {
       const longest = Math.max(...given.map((g) => g.length));
       // A document is larger than its PDF, because its pictures and fonts are written as text. A long table is much smaller than its PDF.
-      const likely = name === "engine_pdf_import" || name === "engine_pdf" ? Math.min(longest * 8, longest * 2 + (8 << 20)) : longest;
+      const likely = GROWS.has(name) ? Math.min(longest * 8, longest * 2 + (8 << 20)) : longest;
       let room = 256 * 1024 + Math.ceil(Math.max(likely, (this.#wrote.get(name) ?? 0) * 1.25));
       for (let tries = 1; ; tries++) {
         const out = live.blood_alloc(room, 16);
@@ -155,7 +158,8 @@ export class Engine {
   }
 
   pdf(document: Json, options: { embedSource?: boolean; files?: Files } = {}): Uint8Array {
-    const pdf = this.#run("engine_pdf", [withFiles(document, options.files)], [], [options.embedSource ? 1 : 0]);
+    const [name, slot] = this.#keepsPhotos ? ["engine_pdf_cached", [this.#photos, PHOTO_CACHE]] as const : ["engine_pdf", []] as const;
+    const pdf = this.#run(name, [withFiles(document, options.files)], [...slot], [options.embedSource ? 1 : 0]);
     if (!pdf) throw new Error("This document cannot be exported. Run a check to see why.");
     return pdf;
   }
@@ -204,6 +208,8 @@ export class Engine {
   }
 }
 
+/** Their answer can be much longer than the input. */
+const GROWS = new Set(["engine_pdf_import", "engine_pdf", "engine_pdf_cached"]);
 const LENGTH: Record<string, string> = { engine_render_cached: "engine_packed_len_cached" };
 
 /** The engine saw the text with the files added, so look the places up again in the text people see. */
