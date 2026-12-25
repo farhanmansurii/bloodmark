@@ -154,7 +154,11 @@ pub fn fill_json(p: Prepared, text: [u8], data: [u8]) -> Vec<u8> {
 /// Draws the PDF. `embed` puts the document into it, so that it can be opened again.
 pub fn make_pdf(p: Prepared, embed: bool) -> Vec<u8> fails { Error } {
     if p.report.errors > 0 { fail .Json }
-    let dl = layout_document(p.doc, p.faces, false, ImageCache.new())?
+    finish_pdf(p, layout_document(p.doc, p.faces, false, ImageCache.new())?, embed)
+}
+
+/// Writes the PDF of a document that is laid out.
+pub fn finish_pdf(p: Prepared, dl: DisplayList, embed: bool) -> Vec<u8> {
     let source: Vec<u8> = if embed { document_json(p, true) } else { [] }
     write_pdf(dl, p.faces, source)
 }

@@ -88,7 +88,9 @@ pub fn prepare_cached(mut cache: ImageCache, blob: [u8], tw: u32, th: u32, crop:
         return prep
     }
     cache.misses += 1
-    let prep = cut_photo(mut cache, blob, photo, tw, th, crop, has_crop, again)?
+    // The preview may have left the pixels that the JPEG is made of.
+    let seen: Option<PreparedImage> = if to_jpeg { cache_lookup(cache, photo_key(photo, tw, th, crop, has_crop, false)) } else { .None }
+    let prep = if seen is .Some(pixels) { pixels } else { cut_photo(mut cache, blob, photo, tw, th, crop, has_crop, again)? }
     if to_jpeg { prep = as_jpeg(move prep)? }
     cache.entries.push(CacheEntry {
         key,

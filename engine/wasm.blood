@@ -273,6 +273,27 @@ pub fn engine_pdf(input: [u8], mut out: [u8], flags: i32) -> i32 {
     write_bytes(pdf, mut out)
 }
 
+/// The PDF, with the photos that the preview has prepared. What is new goes into `cache` for the next time.
+priv fn cached_pdf_bytes(input: [u8], mut cache: [u8], flags: i32) -> Vec<u8> fails { Error } {
+    let p = drawable(input)?
+    let dl = layout_document(p.doc, p.faces, false, load_cache(cache))?
+    store_cache(dl.cache, mut cache)
+    finish_pdf(p, dl, (flags & 1) == 1)
+}
+
+@export("engine_pdf_cached_len")
+pub fn engine_pdf_cached_len(input: [u8], mut cache: [u8], flags: i32) -> i32 {
+    let pdf = cached_pdf_bytes(input, mut cache, flags) catch { err => return error_code(err) }
+    pdf.len().to_i32()
+}
+
+/// The same bytes as `engine_pdf`, faster when `cache` knows the photos. It is the slot of `engine_render_cached`.
+@export("engine_pdf_cached")
+pub fn engine_pdf_cached(input: [u8], mut cache: [u8], mut out: [u8], flags: i32) -> i32 {
+    let pdf = cached_pdf_bytes(input, mut cache, flags) catch { err => return error_code(err) }
+    write_bytes(pdf, mut out)
+}
+
 @export("engine_check_len")
 pub fn engine_check_len(template: [u8], data: [u8]) -> i32 {
     check_json(reviewed(open_input(template, data)), template, data).len().to_i32()
@@ -349,6 +370,8 @@ pub fn engine_bounds(doc: [u8], page: i32, mut out: [u8]) -> i32 {
 }
 
 priv fn store_cache(cache: ImageCache, mut slot: [u8]) {
+    // Without a new photo the slot holds this already.
+    if cache.misses == 0 { return }
     let encoded = cache_encode(cache)
     if encoded.len() + 4 > slot.len() { return }
     slot[0] = (encoded.len() & 255).to_u8()
