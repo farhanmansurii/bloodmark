@@ -280,18 +280,26 @@ priv fn lookup_offset(b: [u8], table: u64, index: u32) -> u64 {
     list + ttf_u16(b, list + 2 + index.to_u64() * 2).to_u64()
 }
 
-/// Sets the bits of the letters that the rules of a lookup can start with.
+/// Sets the bits of the letters that the rules of a lookup can start with. A rule that `swap_at` or `apply_kern` does not use sets none.
 priv fn mark_starts(b: [u8], look: u64, far: u32, mut starts: Vec<u64>) {
     for i in 0..ttf_u16(b, look + 4).to_u64() {
         let (kind, sub) = subtable(b, look, i, far)
+        let row = kind == 5 || kind == 6
+        if if far != 7 { kind != 2 } else if row { ttf_u16(b, sub) != 3 } else { kind != 1 && kind != 4 } { continue }
         // The rules for letters in a row name their first letter after the ones that stand before it.
-        let first = if far == 7 && kind == 6 { sub + 6 + ttf_u16(b, sub + 2).to_u64() * 2 } else if far == 7 && kind == 5 { sub + 6 } else { sub + 2 }
+        let first = if kind == 6 { sub + 6 + ttf_u16(b, sub + 2).to_u64() * 2 } else if kind == 5 { sub + 6 } else { sub + 2 }
         let at = sub + ttf_u16(b, first).to_u64()
         let ranges = ttf_u16(b, at) == 2
         for k in 0..ttf_u16(b, at + 2).to_u64() {
             let rec = at + 4 + k * (if ranges { 6 } else { 2 })
-            let from = ttf_u16(b, rec).to_u64()
-            for gid in from..=(if ranges { ttf_u16(b, rec + 2).to_u64() } else { from }) { if gid / 64 < starts.len() { starts[gid / 64] |= 1u64 << (gid % 64) } }
+            let gid = ttf_u16(b, rec).to_u64()
+            let last = if ranges { ttf_u16(b, rec + 2).to_u64() } else { gid }
+            while gid <= last && gid / 64 < starts.len() {
+                // 64 letters that are marked already are one step, so a broken font with many equal ranges is not slow.
+                if starts[gid / 64] == 0xffffffffffffffff { gid = (gid / 64 + 1) * 64; continue }
+                starts[gid / 64] |= 1u64 << (gid % 64)
+                gid += 1
+            }
         }
     }
 }
