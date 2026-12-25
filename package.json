@@ -15,5 +15,8 @@
     "test:engine": "cd engine && blood test && blood build bloodmark.main --release -o .blood/bloodmark && cd .blood && for name in invoice showcase proposal large; do ./bloodmark render ../../examples/$name.json -o $name.pdf || exit 1; done && shasum -a 256 -c ../../goldens/sha256.txt",
     "typecheck": "tsc -p demo/tsconfig.json && npm run typecheck --workspace=@bloodmark/schema",
     "schema": "npm run generate --workspace=@bloodmark/schema"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
   }
 }
