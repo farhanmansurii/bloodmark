@@ -150,8 +150,7 @@ export function htmlToTemplate(html: string, { placeholders = false, sizeOf }: H
     if (style["font-weight"]) look.bold = /^(?:bold|bolder|[6-9]00)$/.test(style["font-weight"]);
     if (style["font-style"]) look.italic = /italic|oblique/.test(style["font-style"]);
     if (style["line-height"]) { const text = style["line-height"]; look.high = /^[\d.]+$/.test(text) ? Number(text) : text === "normal" ? 1.2 : round((lengthOf(text, look.size, rootSize, look.size) ?? look.size * 1.2) / look.size); }
-    if (style["text-align"]) look.align = ({ start: "left", end: "right", "-webkit-center": "center" } as Style)[style["text-align"]] ?? (/^(?:left|center|right)$/.test(style["text-align"]) ? style["text-align"] : look.align);
-    if (style["text-align"] === "justify") { look.align = "left"; tell(`"text-align: justify" prints as "left".`, tag.line); }
+    if (style["text-align"]) look.align = ({ start: "left", end: "right", "-webkit-center": "center" } as Style)[style["text-align"]] ?? (/^(?:left|center|right|justify)$/.test(style["text-align"]) ? style["text-align"] : look.align);
     if (style["letter-spacing"]) look.spacing = round(lengthOf(style["letter-spacing"], look.size, rootSize) ?? 0);
     if (style["text-transform"]) look.letters = style["text-transform"];
     if (style["white-space"]) look.space = style["white-space"];
@@ -592,7 +591,7 @@ export function htmlToTemplate(html: string, { placeholders = false, sizeOf }: H
 
     /* A table of the engine: it goes on over the pages with its header */
     const base = some.look, aligns = Array<string>(count).fill("left");
-    const alignOf = (cell: Place) => cell.look.align;
+    const alignOf = (cell: Place) => (cell.look.align === "justify" ? "left" : cell.look.align);
     for (let i = 0; i < count; i += 1) {
       const votes = new Map<string, number>();
       for (const row of rows) { let col = 0; for (const cell of row.cells) { if (col === i && cell.span === 1 && !cell.head && !cell.empty) votes.set(alignOf(cell), (votes.get(alignOf(cell)) ?? 0) + 1); col += cell.span; } }

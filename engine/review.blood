@@ -214,7 +214,7 @@ priv fn Look.add_text(mut l: Look, t: TextEl, at: Place, faces: Vec<Face>, mut o
             if !level { continue }
             out.solid = true
             let (left, base) = at.m.apply(piece.x, foot)
-            l.add_print(Print { thing: out.from, role: .Words, box, base, text: text.clone(), font: run.font, size, extra: Extra { letter: run.spacing }, left, wide: at.m.a, high: size * at.m.d })
+            l.add_print(Print { thing: out.from, role: .Words, box, base, text: text.clone(), font: run.font, size, extra: run.extra(line.gap), left, wide: at.m.a, high: size * at.m.d })
         }
     }
     out.words = first_words(out.words)

@@ -169,10 +169,13 @@ pub fn TextRun.stand(run: TextRun, base: f64) -> (f64, f64) {
     }
 }
 
+/// The extra room in a run on a line whose spaces are `gap` wider. A mention stays as it is.
+pub fn TextRun.extra(run: TextRun, gap: f64) -> Extra { Extra { letter: run.spacing, space: if run.mention.is_empty() { gap } else { 0.0 } } }
+
 /// The width of a part of a run, with the room after its last letter. A mention has its padding in it.
-priv fn TextRun.width(run: TextRun, from: u64, to: u64, faces: Vec<Face>) -> f64 {
+priv fn TextRun.width(run: TextRun, from: u64, to: u64, gap: f64, faces: Vec<Face>) -> f64 {
     let (size, _) = run.stand(0.0)
-    let w = spaced_width(run.text[from..to], run.font, size, Extra { letter: run.spacing }, faces)
+    let w = spaced_width(run.text[from..to], run.font, size, run.extra(gap), faces)
     if !run.mention.is_empty() {
         if from == 0 { w += size * CHIP_PAD }
         if to == run.text.len() { w += size * CHIP_PAD - run.tail() }
@@ -205,6 +208,8 @@ pub struct TextLine {
     pub base: f64
     pub rise: f64
     pub marker: str
+    /// How much wider the spaces are in a justified text.
+    pub gap: f64
     pub pieces: Vec<Piece>
 }
 
@@ -219,7 +224,7 @@ pub fn Paragraph.pieces(para: Paragraph, from: u64, to: u64, faces: Vec<Face>) -
         let lo = std.num.max(from, start)
         let hi = std.num.min(to, end)
         if lo < hi {
-            let w = run.width(lo - start, hi - start, faces)
+            let w = run.width(lo - start, hi - start, 0.0, faces)
             out.push(Piece { run: i, from: lo - start, to: hi - start, x, w })
             x += w
         }
@@ -249,6 +254,29 @@ priv fn Paragraph.tail(para: Paragraph, at: u64) -> f64 {
         if at <= end { return run.tail() }
     }
     0.0
+}
+
+/// Is the line that ends at `to` as wide as the text? The last one of a sentence is not, so that its words stand together.
+priv fn Paragraph.stretches(para: Paragraph, text: str, to: u64) -> bool {
+    if para.justify == .None { return false }
+    let at = to
+    while at < text.len() && is_gap(text.byte(at)) { at += 1 }
+    if at < text.len() { text.byte(at) != '\n' } else { para.justify == .All }
+}
+
+/// How many spaces a piece has that can be wider.
+priv fn TextRun.spaces(run: TextRun, piece: Piece, faces: Vec<Face>) -> f64 {
+    let words = run.text[piece.from..piece.to]
+    if !words.contains(" ") { return 0.0 }
+    let (size, _) = run.stand(0.0)
+    std.f64.round(spaced_width(words, run.font, size, run.extra(1000.0), faces) / 1000.0 - spaced_width(words, run.font, size, run.extra(0.0), faces) / 1000.0)
+}
+
+/// How much wider each space is when a line fills `more` points.
+priv fn Paragraph.gap(para: Paragraph, pieces: Vec<Piece>, more: f64, faces: Vec<Face>) -> f64 {
+    let count = 0.0
+    for piece in pieces { count += para.runs[piece.run].spaces(piece, faces) }
+    if count > 0.0 && more > 0.0 { more / count } else { 0.0 }
 }
 
 /// Places every line of a text. Everything that needs to know where text is asks this function.
@@ -281,8 +309,19 @@ pub fn layout_text(t: TextEl, faces: Vec<Face>) -> Vec<TextLine> {
             }
             let x = t.x + indent
             if t.max_width > 0.0 { x += match para.align { .Left => 0.0, .Center => (room - w) / 2.0, .Right => room - w } }
+            let gap = if t.wrap && t.max_width > 0.0 && para.stretches(text, to) { para.gap(pieces, room - w, faces) } else { 0.0 }
+            if gap > 0.0 {
+                let moved = 0.0
+                for i in 0..pieces.len() {
+                    let more = para.runs[pieces[i].run].spaces(pieces[i], faces) * gap
+                    pieces[i].x += moved
+                    pieces[i].w += more
+                    moved += more
+                }
+                w += moved
+            }
             for i in 0..pieces.len() { pieces[i].x += x }
-            out.push(TextLine { para: p, from, to, x, y, w, h, base: y + rise, rise, marker: marker.clone(), pieces })
+            out.push(TextLine { para: p, from, to, x, y, w, h, base: y + rise, rise, marker: marker.clone(), gap, pieces })
             marker = ""
             y += h
         }
@@ -301,7 +340,7 @@ pub fn TextLine.cursor(line: TextLine, t: TextEl, at: u64, faces: Vec<Face>) -> 
         let start = para.start_of(piece.run)
         if at <= start + piece.from { break }
         own = piece.run
-        x = if at < start + piece.to { piece.x + para.runs[own].width(piece.from, at - start, faces) } else { piece.x + piece.w }
+        x = if at < start + piece.to { piece.x + para.runs[own].width(piece.from, at - start, line.gap, faces) } else { piece.x + piece.w }
     }
     // The spaces at a break belong to no line, but the cursor goes over them.
     if at > line.to { x += para.width(line.to, at, faces) }
@@ -457,7 +496,7 @@ pub fn emit_text_el(mut dl: DisplayList, t: TextEl, pen: Pen, faces: Vec<Face>) 
                 emit_painted_path(mut dl, transform_path(chip, pen.m, pen.page_h), .Solid(chip_color(run.mention)), Stroke.none(), .Nonzero, pen.opacity, pen.opacity, pen.m, pen.page_h)
                 if piece.from == 0 { x += size * CHIP_PAD }
             }
-            emit_spaced(mut dl, run.text[piece.from..piece.to], run.font, size, Extra { letter: run.spacing }, run.color, run.italic, x, .Left, base, pen, faces)
+            emit_spaced(mut dl, run.text[piece.from..piece.to], run.font, size, run.extra(line.gap), run.color, run.italic, x, .Left, base, pen, faces)
             if run.underline { emit_word_line(mut dl, piece, base + size * 0.12, size, run.color, pen) }
             if run.strike { emit_word_line(mut dl, piece, base - x_height(run.font, size, faces) / 2.0, size, run.color, pen) }
             push_link(mut dl, run.link, piece.x, line.y, piece.w, line.h, pen)

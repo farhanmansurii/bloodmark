@@ -3715,7 +3715,8 @@
                               "left",
                               "center",
                               "right",
-                              "justify"
+                              "justify",
+                              "justify_all"
                             ]
                           },
                           {
@@ -3941,7 +3942,7 @@
               "$ref": "#/$defs/templateNumber"
             },
             "align": {
-              "description": "Inside `max_width`.",
+              "description": "Inside `max_width`. `justify` fills each line, `justify_all` also the last one.",
               "anyOf": [
                 {
                   "type": "string",
@@ -3949,7 +3950,8 @@
                     "left",
                     "center",
                     "right",
-                    "justify"
+                    "justify",
+                    "justify_all"
                   ]
                 },
                 {
@@ -10310,7 +10312,8 @@
                               "left",
                               "center",
                               "right",
-                              "justify"
+                              "justify",
+                              "justify_all"
                             ]
                           },
                           {
@@ -10536,7 +10539,7 @@
               "$ref": "#/$defs/templateNumber"
             },
             "align": {
-              "description": "Inside `max_width`.",
+              "description": "Inside `max_width`. `justify` fills each line, `justify_all` also the last one.",
               "anyOf": [
                 {
                   "type": "string",
@@ -10544,7 +10547,8 @@
                     "left",
                     "center",
                     "right",
-                    "justify"
+                    "justify",
+                    "justify_all"
                   ]
                 },
                 {
@@ -15702,7 +15706,8 @@
                       "left",
                       "center",
                       "right",
-                      "justify"
+                      "justify",
+                      "justify_all"
                     ]
                   },
                   "line_height": {
@@ -15812,13 +15817,14 @@
               "type": "number"
             },
             "align": {
-              "description": "Inside `max_width`.",
+              "description": "Inside `max_width`. `justify` fills each line, `justify_all` also the last one.",
               "type": "string",
               "enum": [
                 "left",
                 "center",
                 "right",
-                "justify"
+                "justify",
+                "justify_all"
               ]
             },
             "line_height": {

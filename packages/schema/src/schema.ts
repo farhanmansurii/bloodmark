@@ -59,7 +59,7 @@ function sheets(kind: "template" | "document") {
   const ink = value(color).optional();
   const tint = value(z.union([color, none])).optional();
   const align = oneOf("left", "center", "right");
-  const wordAlign = oneOf("left", "center", "right", "justify");
+  const wordAlign = oneOf("left", "center", "right", "justify", "justify_all");
   const rule = oneOf("nonzero", "evenodd");
   const pair = value(z.tuple([number, number]));
   const elements = z.array(
@@ -408,7 +408,7 @@ function sheets(kind: "template" | "document") {
         ...words,
         max_width: points.describe("Wraps at this width. Without it, one line."),
         width: oldName("max_width"),
-        align: wordAlign.describe("Inside `max_width`."),
+        align: wordAlign.describe("Inside `max_width`. `justify` fills each line, `justify_all` also the last one."),
         line_height: lineHeight,
         wrap: flag.describe("`false` keeps it on one line."),
         auto_grow: flag.describe("For the editor: gets wider while someone types."),

@@ -166,3 +166,36 @@ test "a table can be bare and uses its own fonts" {
         assert dl.ops[2].glyphs[0].gid != 0
     }
 }
+
+test "a justified text fills its lines, and the last one of a sentence stays short" {
+    provide { std.sys.Host } {
+        let faces = inter()?
+        for font in [Font {}, Font { face: 1 }] {
+            let t = text_of([("Some words that ", font), ("wrap here", font), (" and go on\nand a second sentence that wraps too", font)], 80.0, .Left)
+            let plain = printed_lines(t, faces)
+            t.paragraphs[0].justify = .Lines
+            assert printed_lines(t, faces) == plain
+            let lines = layout_text(t, faces)
+            for i in 0..lines.len() {
+                let line = lines[i]
+                let ends = i + 1 == lines.len() || line.to == "Some words that wrap here and go on".len()
+                if ends { assert line.gap == 0.0 && line.w < 79.0 }
+                else {
+                    let last = line.pieces[line.pieces.len() - 1]
+                    assert std.f64.abs(last.x + last.w - 80.0) < 0.02
+                    // The text cursor stands where the last letter ends.
+                    let (x, _, _) = line.cursor(t, line.to, faces)
+                    assert std.f64.abs(x - 80.0) < 0.02
+                }
+            }
+            // One that goes on on the next page.
+            t.paragraphs[0].justify = .All
+            let all = layout_text(t, faces)
+            assert std.f64.abs(all[all.len() - 1].w - 80.0) < 0.02
+        }
+        // One word has no space to stretch, and a text without a width has no edge.
+        let word = text_of([("Donaudampfschiff", Font {})], 40.0, .Left)
+        word.paragraphs[0].justify = .Lines
+        for line in layout_text(word, faces) { assert line.gap == 0.0 }
+    }
+}

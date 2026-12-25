@@ -351,6 +351,8 @@ priv fn text_part(el: JVal, lines: Vec<CutLine>, a: u64, b: u64) -> JVal {
     let .Obj(fields) = el else { return el.clone() }
     if a == 0 && b == lines.len() || a == b { return el.clone() }
     let (first, last) = (lines[a], lines[b - 1])
+    // The last line here is in the middle of a sentence, so in a justified text it is as wide as the others.
+    let goes_on = b < lines.len() && lines[b].soft && lines[b].para == last.para
     let out: Vec<JField> = []
     for f in fields {
         out.push(JField { key: f.key.clone(), val: match f.val {
@@ -361,13 +363,25 @@ priv fn text_part(el: JVal, lines: Vec<CutLine>, a: u64, b: u64) -> JVal {
                     let from = if i == first.para { first.from } else { 0 }
                     // Only the last paragraph can end before its last word.
                     let whole = from == 0 && (i < last.para || b == lines.len() || lines[b].para > i)
-                    some.push(if whole { all[i].clone() } else { cut_paragraph(all[i], from, if i < last.para { NEVER_ENDS } else { last.to }) })
+                    let part = if whole { all[i].clone() } else { cut_paragraph(all[i], from, if i < last.para { NEVER_ENDS } else { last.to }) }
+                    some.push(if i == last.para && goes_on { stretch_end(part, j_text(el, "align")) } else { part })
                 }
                 .Arr(some)
             },
             _ => f.val.clone(),
         } })
     }
+    if goes_on && j_items(el, "paragraphs") is .None { stretch_end(.Obj(out), "") } else { .Obj(out) }
+}
+
+/// A justified text or paragraph whose last line is as wide as the others. `outer` is the `align` of the text around a paragraph.
+priv fn stretch_end(part: JVal, outer: str) -> JVal {
+    let .Obj(fields) = part else { return part.clone() }
+    let own = j_text(part, "align")
+    if own != "justify" && !(own.is_empty() && outer == "justify") { return part.clone() }
+    let out: Vec<JField> = []
+    for f in fields { if f.key != "align" { out.push(f.clone()) } }
+    out.push(text_field("align", "justify_all"))
     .Obj(out)
 }
 

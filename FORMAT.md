@@ -126,7 +126,7 @@ A scanner needs white around a code. When the page around it is not empty, set `
 | `font_size` | in points, `12` without the key |
 | `color` | `"#000000"` without the key |
 | `max_width` | the text wraps at this width. Without it, the text stays on one line |
-| `align` | `left`, `center`, `right` or `justify`, inside `max_width` |
+| `align` | `left`, `center`, `right` or `justify`, inside `max_width`. `justify` makes the spaces wider, so that both edges are straight. The last line of a sentence stays short, and `justify_all` fills it too |
 | `line_height` | up to 4 it is a factor of the size, above 4 it is points. `1.2` without the key. A line with larger words grows with them |
 | `bold`, `italic`, `underline`, `strike`, `highlight`, `position`, `letter_spacing` | for the whole text, as in a run. A run turns one off with `false`, or with `"highlight": "none"` |
 | `fill`, `stroke`, `stroke_width`, `radius`, `padding` *(planned)* | a box around the words that grows with them, for a label or a note. `x`, `y` and `max_width` are then the box. `padding` is one number or `[top, right, bottom, left]`. Today, put the text in a `stack` with these keys |

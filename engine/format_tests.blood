@@ -355,3 +355,17 @@ test "a drawing that cannot be drawn is found by the check" {
     let page = page_of(r#"{"type":"image","src":"data:image/svg+xml;base64,PHN2ZyB2aWV3Qm94PSIwIDAgOSA5Ij48cmVjdCB3aWR0aD05IGhlaWdodD0iOSIvPjwvc3ZnPg==","x":0,"y":0,"w":9,"h":9}"#)
     assert places(prepared(page, "")).contains("bad_image pages[0].elements[0].src")
 }
+
+test "a justified text that goes on on the next page keeps its edge" {
+    let words = ""
+    for _ in 0..90 { words.push("many words here ") }
+    for text in ["\"text\":\"$words\",\"align\":\"justify\"", "\"align\":\"justify\",\"paragraphs\":[{\"runs\":[{\"text\":\"$words\"}]}]", "\"paragraphs\":[{\"align\":\"justify\",\"text\":\"$words\"}]"] {
+        let page = "{\"version\":1,\"kind\":\"template\",\"pages\":[{\"size\":[300,200],\"elements\":[{\"type\":\"stack\",\"x\":20,\"y\":20,\"w\":260,\"elements\":[{\"type\":\"text\",$text}]}]}]}"
+        let p = prepared(page, "")
+        assert p.report.problems.is_empty()
+        let out = std.text.from_utf8_lossy(document_json(p, false))
+        // Every page but the last one ends in the middle of a sentence.
+        assert out.split("\"justify_all\"").len() == p.doc.pages.len()
+        assert out.split("\"justify\"").len() >= 2
+    }
+}

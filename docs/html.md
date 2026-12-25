@@ -37,7 +37,6 @@ Styles come from `<style>`, from `style="..."` and from `@media print`. Selector
 | Shadows, gradients, pictures as a background | Left out | One colour, or an `<img>` |
 | Forms, videos, frames | Left out | |
 | `rowspan` | The words stand in the first row | |
-| `text-align: justify` | Prints on the left | |
 | A picture between words | Stands on a line of its own | |
 
 ## Fill it with data

@@ -172,8 +172,17 @@ pub struct TextRun {
     pub mention: str = ""
 }
 
+/// Which lines are as wide as the text: none, all but the last one of a sentence, or that one too, because it goes on on the next page.
+@derive(Copy, Eq)
+pub enum Justify {
+    None
+    Lines
+    All
+}
+
 pub struct Paragraph {
     pub align: Align
+    pub justify: Justify = .None
     pub line_height: f64
     pub list: ListKind
     pub runs: Vec<TextRun>

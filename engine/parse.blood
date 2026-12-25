@@ -246,6 +246,14 @@ priv fn align(el: JVal, key: str, fallback: Align, path: str, mut r: Report) -> 
     match choice(el, key, ["left", "center", "right"], path, mut r) { .Some(0) => .Left, .Some(1) => .Center, .Some(2) => .Right, _ => fallback }
 }
 
+/// Where the words of a text stand. Justified words begin on the left.
+priv fn word_align(el: JVal, fallback: (Align, Justify), path: str, mut r: Report) -> (Align, Justify) {
+    match choice(el, "align", ["left", "center", "right", "justify", "justify_all"], path, mut r) {
+        .Some(0) => (.Left, .None), .Some(1) => (.Center, .None), .Some(2) => (.Right, .None),
+        .Some(3) => (.Left, .Lines), .Some(_) => (.Left, .All), .None => fallback,
+    }
+}
+
 /// SVG path text.
 priv fn drawing(el: JVal, key: str, path: str, mut r: Report) -> Vec<PathCmd> {
     let d = word(el, key, path, mut r)
@@ -551,7 +559,7 @@ priv fn read_text(el: JVal, path: str, mut r: Reader) -> Shape {
     let ink = color(el, "color", Color.black(), path, mut r.report)
     let plain = TextRun { text: "", font: font(el, "font", Font {}, path, mut r), size, color: ink }
     let base = word_look(el, plain, path, mut r.report)
-    let side = align(el, "align", .Left, path, mut r.report)
+    let side: (Align, Justify) = word_align(el, (.Left, .None), path, mut r.report)
     let height = line_height(el, size, size * 1.2, path, mut r.report)
     let paragraphs: Vec<Paragraph> = []
     let items = list(el, "paragraphs", path, mut r.report) ?? []
@@ -566,8 +574,10 @@ priv fn read_text(el: JVal, path: str, mut r: Reader) -> Shape {
             let parts = list(p, "runs", at, mut r.report) ?? []
             for k in 0..parts.len() { if is_group(parts, k, "runs", "{ \"text\": \"Hello\" }", at, mut r.report) { runs.push(read_run(parts[k], base, "$at.runs[$k]", mut r)) } }
             if j_view(p, "runs") is .None | .Some(.Null) { runs.push(ready(TextRun { text: words, ..base.clone() }, r.fonts)) }
+            let (own, justify) = word_align(p, side, at, mut r.report)
             paragraphs.push(Paragraph {
-                align: align(p, "align", side, at, mut r.report),
+                align: own,
+                justify,
                 line_height: line_height(p, size, height, at, mut r.report),
                 list: match choice(p, "list", ["none", "bullet", "number", "numbered"], at, mut r.report) { .Some(1) => .Bullet, .Some(2) | .Some(3) => .Number, _ => .None },
                 runs,
@@ -576,7 +586,7 @@ priv fn read_text(el: JVal, path: str, mut r: Reader) -> Shape {
     } else {
         if j_view(el, "markdown") is .Some(_) { r.report.error("wrong_kind", "$path.markdown", "A document cannot hold \"markdown\".", "Set \"kind\" to \"template\" to have it filled.") }
         else if j_view(el, "paragraphs") is .None | .Some(.Null) { require(el, either(el, "text", "string"), "Add \"text\", what to print.", path, mut r.report) }
-        paragraphs.push(Paragraph { align: side, line_height: height, list: .None, runs: [ready(TextRun { text: words, ..base }, r.fonts)] })
+        paragraphs.push(Paragraph { align: side.0, justify: side.1, line_height: height, list: .None, runs: [ready(TextRun { text: words, ..base }, r.fonts)] })
     }
     if j_view(el, "shrink") is .Some(_) { r.report.error("wrong_kind", "$path.shrink", "A document cannot hold \"shrink\".", "Set \"kind\" to \"template\" to have it filled.") }
     let grows = flag(el, "auto_grow", false, path, mut r.report)
