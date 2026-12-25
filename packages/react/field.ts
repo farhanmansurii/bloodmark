@@ -55,14 +55,22 @@ export function placeRows(field: HTMLElement, lines: { low: number | null; top: 
   });
 }
 
-export const wordsIn = (field: HTMLElement) => [...field.childNodes].map((line) => line.textContent).join("\n");
+/** The lines of a field. Those of a list stand together in a group. */
+export const linesOf = (field: HTMLElement): Node[] => [...field.childNodes].flatMap((node) => ((node as Element).role === "list" ? [...node.childNodes] : [node]));
+export const wordsIn = (field: HTMLElement) => linesOf(field).map((line) => line.textContent).join("\n");
 
 /** How many letters stand before a place. */
 function countTo(field: HTMLElement, node: Node, at: number): number {
-  const lines = [...field.childNodes];
+  const lines = linesOf(field);
   const line = lines.findIndex((one) => one.contains(node));
-  const before = lines.slice(0, line < 0 ? at : line).reduce((sum, one) => sum + one.textContent!.length + 1, 0);
-  if (line < 0) return Math.min(before, wordsIn(field).length);
+  const startOf = (index: number) => lines.slice(0, index).reduce((sum, one) => sum + one.textContent!.length + 1, 0);
+  if (line < 0) {
+    // Between two lines, or behind the last one of the field or of a list.
+    const next = node.childNodes[at];
+    const first = next ? lines.findIndex((one) => next.contains(one)) : -1;
+    return first < 0 ? Math.max(0, startOf(lines.findLastIndex((one) => node.contains(one)) + 1) - 1) : startOf(first);
+  }
+  const before = startOf(line);
   const range = document.createRange();
   range.setStart(lines[line], 0);
   range.setEnd(node, at);
@@ -70,7 +78,7 @@ function countTo(field: HTMLElement, node: Node, at: number): number {
 }
 /** The place behind so many letters. */
 export function placeOf(field: HTMLElement, count: number): [Node, number] {
-  for (const line of field.childNodes) {
+  for (const line of linesOf(field)) {
     const long = line.textContent!.length;
     if (count > long) {
       count -= long + 1;

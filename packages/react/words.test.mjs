@@ -68,3 +68,7 @@ assert.deepEqual(partsOf(paragraphsOf(long)[0], laid[0]).map((parts) => parts.ma
 assert.deepEqual(wordAt("Total (1,250.00), paid", 9), [7, 15]);
 assert.deepEqual(wordAt("a  b", 2), [2, 2]);
 console.log("words ok");
+
+const five = Array.from({ length: 5 }, (_, i) => ({ runs: [{ text: `Line ${i}` }] }));
+const typed = retype(five, "Line 0\nLine 1\nLine x2\nLine 3\nLine 4", 20);
+assert.deepEqual(typed.map((one, i) => one === five[i]), [true, true, false, true, true], "typing in one line leaves the others as they are, so only that line is drawn");

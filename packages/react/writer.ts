@@ -33,6 +33,8 @@ type Options = {
   onUndone?: () => void;
   /** Reads pasted words that have no look of their own. Without it they look like the words around them. */
   read?: (text: string) => Block[];
+  /** Takes out of pasted words what this text cannot keep. */
+  keep?: (blocks: Block[]) => Block[];
 };
 
 /** Letters that follow each other faster than this go back as one step. */
@@ -43,7 +45,8 @@ export class Writer {
   #now: Step;
   #past: Step[] = [];
   #future: Step[] = [];
-  #last = 0;
+  /** When people typed the last letter. */
+  #last = -Infinity;
   /** The look of the next letter, chosen while no words are selected. */
   #next: Partial<TextRun> | null = null;
   #composing = false;
@@ -71,9 +74,22 @@ export class Writer {
     field.addEventListener("cut", (event) => { if (this.#copy(event)) this.put([{ runs: [{ text: "" }] }]); }, on);
     field.addEventListener("paste", (event) => this.#paste(event), on);
     field.addEventListener("focus", () => this.mark(false), on);
-    document.addEventListener("selectionchange", () => this.#moved(), on);
+    this.resume();
+  }
+  #wakes: AbortController | null = null;
+  /** Listens to the page again. */
+  resume() {
+    this.pause();
+    this.#wakes = new AbortController();
+    document.addEventListener("selectionchange", () => this.#moved(), { signal: this.#wakes.signal });
+  }
+  /** Nothing outside the field holds it any more. The text and its undo stay, for a field that comes back. */
+  pause() {
+    this.#wakes?.abort();
+    this.#wakes = null;
   }
   stop() {
+    this.pause();
     if (this.#marks) CSS.highlights?.delete("bm-linked");
     this.#off.abort();
   }
@@ -105,12 +121,13 @@ export class Writer {
   }
 
   get look(): Look {
-    const { blocks, from, to } = this.#now;
-    const letters = lettersOf(blocks).slice(1);
-    const before = letters[from - 1];
+    const { from, to } = this.#now;
     const lines = this.#lines();
     const [first] = lines;
-    const near = (from < to ? letters.slice(from, to) : [before?.run ? before : letters[from]]).flatMap((letter) => letter?.run ?? []);
+    const [low, high] = [from - first.start, to - first.start];
+    /** The run of the letter before the caret, or of the first one. */
+    const atCaret = () => { let end = 0; return first.block.runs.find((run) => (end += runLabel(run).length) >= Math.max(1, low)); };
+    const near = from < to ? lettersOf(lines.map(({ block }) => block)).slice(1).slice(low, high).flatMap((letter) => letter.run ?? []) : [atCaret() ?? []].flat();
     // A line without words knows how its next letter looks.
     const part = near.length ? near.filter((run) => !isMention(run)) : first.block.runs;
     const all = <K extends keyof TextRun>(key: K) => (this.#next && key in this.#next ? this.#next[key] : part.every((run) => run[key] === part[0][key]) ? part[0]?.[key] : null);
@@ -149,7 +166,7 @@ export class Writer {
   /** Every change goes through here, so the field, its owner and undo hold the same words. `joins` makes it a part of the last step. */
   #change(blocks: Block[], from: number, to = from, joins = false) {
     if (!joins) this.#past.push(this.#now);
-    this.#last = 0;
+    this.#last = -Infinity;
     this.#pulls = false;
     this.#future = [];
     this.#next = null;
@@ -160,7 +177,7 @@ export class Writer {
     const next = from.pop();
     if (!next) return false;
     to.push(this.#now);
-    this.#last = 0;
+    this.#last = -Infinity;
     this.#pulls = false;
     this.#show(next);
     this.own.onChange(next.blocks);
@@ -237,6 +254,8 @@ export class Writer {
     if (/[\p{L}\p{N}.,;:%]$/u.test(plainText(this.blocks).slice(0, this.#now.from)) && !replaces) words = ` ${words}`;
     this.#change(this.#with(words), this.#now.from + words.length);
   }
+  /** 0 makes an ordinary line. */
+  setHeading(heading: number) { this.#shape({ heading: heading || undefined, list: undefined }); }
   toggleHeading(heading: number) { this.#shape({ heading: this.look.heading ? undefined : heading, list: undefined }); }
   #shape(change: Partial<Block>) {
     const { from, to } = this.#now;
@@ -315,7 +334,7 @@ export class Writer {
     if (line.block.list && !line.words) return this.#shape({ list: undefined });
     const next = this.#with("\n");
     // The line after a heading is no heading.
-    if (line.block.heading && to >= line.end) next[line.index + 1].heading = undefined;
+    if (line.block.heading && to >= line.end) next[line.index + 1] = { ...next[line.index + 1], heading: undefined };
     this.#change(next, from + 1);
   }
   #before(event: InputEvent) {
@@ -329,7 +348,21 @@ export class Writer {
     if (inputType.startsWith("format") || inputType === "insertFromDrop") return stop();
     // Backspace at the start of a list line takes the line out of the list.
     const [line] = this.#lines();
-    if (inputType === "deleteContentBackward" && from === to && line.start === from && (line.block.list || line.block.heading)) stop(() => this.#shape({ list: undefined, heading: undefined }));
+    if (inputType === "deleteContentBackward" && from === to && line.start === from && (line.block.list || line.block.heading)) return stop(() => this.#shape({ list: undefined, heading: undefined }));
+    // Each browser joins lines in its own way, so that is done here.
+    const words = plainText(this.blocks);
+    if (words.slice(from, to).includes("\n")) {
+      if (inputType.startsWith("delete")) stop(() => this.#replace(from, to, ""));
+      else if (inputType === "insertText" && event.data) stop(() => this.#replace(from, to, event.data!));
+    } else if (from === to && inputType === "deleteContentBackward" && words[from - 1] === "\n") stop(() => this.#replace(from - 1, from, ""));
+    else if (from === to && inputType === "deleteContentForward" && words[to] === "\n") stop(() => this.#replace(to, to + 1, ""));
+  }
+  #replace(from: number, to: number, text: string) {
+    const words = plainText(this.blocks);
+    const typed = words.slice(0, from) + text + words.slice(to);
+    const blocks = retype(this.blocks, typed, from + text.length) as Block[];
+    // A mention that lost a letter goes as a whole.
+    this.#change(blocks, Math.max(0, plainText(blocks).length - typed.length + from + text.length));
   }
   /** Takes over what the browser did to the field. */
   #read() {
@@ -371,6 +404,8 @@ export class Writer {
       : null;
     if (!run) return;
     event.preventDefault();
+    // The browser tells about a new selection a moment later than fast keys come.
+    this.#moved();
     run();
   }
 
@@ -391,7 +426,7 @@ export class Writer {
     const data = event.clipboardData!;
     const text = data.getData("text/plain").replace(/\r\n?/g, "\n");
     const blocks = parseMentionClipboard(data.getData(MENTION_CLIPBOARD)) ?? fromHtml(data.getData("text/html")) ?? this.own.read?.(text);
-    if (blocks && plainText(blocks)) this.put(blocks);
+    if (blocks && plainText(blocks)) this.put(this.own.keep?.(blocks) ?? blocks);
     else if (!blocks && text) this.#change(this.#with(text), this.#now.from + text.length);
   }
 }

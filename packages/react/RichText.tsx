@@ -1,8 +1,9 @@
 /** A field for text with bold and italic words, links, lists and headings. Its value is Markdown, so it fits into plain data. */
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { fromMarkdown, runLabel, toMarkdown, type Block } from "@bloodmark/editor";
+import { fromMarkdown, toMarkdown } from "@bloodmark/editor";
 import { readAddress } from "./clip.ts";
+import { drawLines } from "./lines.ts";
 export { selectIn, wordsIn } from "./field.ts";
 import { arrows, Button, IconButton, mod, type IconName } from "./ui";
 import { PLAIN, Writer, type Look, type Mark } from "./writer.ts";
@@ -75,26 +76,6 @@ function LinkBar({ writer, look, t, onDone }: { writer: Writer; look: Look; t: (
   );
 }
 
-function draw(field: HTMLElement, blocks: Block[]) {
-  field.replaceChildren(...blocks.map(({ runs, list, heading }) => {
-    const line = document.createElement("div");
-    if (list) line.dataset.list = list;
-    if (heading) line.dataset.heading = String(heading);
-    for (const run of runs.filter(runLabel)) {
-      const part = document.createElement("span");
-      part.textContent = runLabel(run);
-      if (run.bold) part.dataset.bold = "";
-      if (run.italic) part.dataset.italic = "";
-      if (run.link) part.title = part.dataset.link = run.link;
-      line.append(part);
-    }
-    // A line without words needs something that gives it a height.
-    if (!line.firstChild) line.append(document.createElement("br"));
-    return line;
-  }));
-  field.toggleAttribute("data-empty", !field.textContent);
-}
-
 /** `wrongId` is the id of the message about a problem with the text. */
 export function RichText({ label, title, value, onChange, placeholder = "Empty", wrongId }: { label: string; title?: ReactNode; value: string; onChange: (value: string) => void; placeholder?: string; wrongId?: string }) {
   const field = useRef<HTMLDivElement>(null);
@@ -108,8 +89,8 @@ export function RichText({ label, title, value, onChange, placeholder = "Empty",
 
   useLayoutEffect(() => {
     const next = new Writer(field.current!, fromMarkdown(value), {
-      marks: ["bold", "italic"], headings: true, read: fromMarkdown,
-      draw: (blocks) => draw(field.current!, blocks),
+      marks: ["bold", "italic"], headings: true, read: fromMarkdown, keep: (blocks) => fromMarkdown(toMarkdown(blocks)),
+      draw: (blocks) => drawLines(field.current!, blocks),
       onChange: (blocks) => { own.current = toMarkdown(blocks); send.current(own.current); },
       onLook: setLook,
       onLink: () => setAsks(true),

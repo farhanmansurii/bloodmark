@@ -279,7 +279,7 @@ textarea.bm-field { height: auto; padding: 7px 9px; line-height: 18px; resize: n
 .bm-format-address:focus { outline: none; box-shadow: inset 0 0 0 1px var(--blue); }
 .bm-format-address[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--blood); }
 
-.bm-rich-field { position: relative; counter-reset: line; min-height: 20px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; caret-color: var(--blue); cursor: text; }
+.bm-rich-field { position: relative; min-height: 20px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; caret-color: var(--blue); cursor: text; }
 .bm .bm-rich-field:focus { outline: none; }
 .bm-rich-field::selection, .bm-rich-field *::selection { background: color-mix(in oklab, var(--blue), transparent 72%); }
 .bm-rich-field [data-bold] { font-weight: 650; }
@@ -288,14 +288,14 @@ textarea.bm-field { height: auto; padding: 7px 9px; line-height: 18px; resize: n
 .bm-rich-field [data-heading] { font-weight: 650; }
 .bm-rich-field [data-heading="1"] { font-size: 17px; line-height: 24px; letter-spacing: -0.01em; }
 .bm-rich-field [data-heading="2"] { font-size: 15px; line-height: 22px; letter-spacing: -0.005em; }
-.bm-rich-field > [data-list] { position: relative; padding-left: 20px; }
-.bm-rich-field > [data-list]::before { position: absolute; left: 0; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.bm-rich-field > [data-list="bullet"]::before { content: "•"; left: 4px; }
-.bm-rich-field > [data-list="number"] { counter-increment: line; }
-.bm-rich-field > [data-list="number"]::before { content: counter(line) "."; }
-.bm-rich-field > :not([data-list="number"]) { counter-reset: line; }
+.bm-rich-field [data-list] { position: relative; padding-left: 20px; }
+.bm-rich-field [data-list]::before { position: absolute; left: 0; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.bm-rich-field [data-list="bullet"]::before { content: "•"; left: 4px; }
+.bm-rich-field [data-list="number"] { counter-increment: line; }
+.bm-rich-field [data-list="number"]::before { content: counter(line) "."; }
+.bm-rich-field > [role="list"] { counter-reset: line; }
 .bm-rich-field[data-empty]::before { content: attr(data-placeholder); position: absolute; color: var(--ink-3); pointer-events: none; }
-.bm-rich-field[data-empty]:has(> [data-list])::before { content: none; }
+.bm-rich-field[data-empty]:has([data-list])::before { content: none; }
 @media (pointer: coarse) {
   /* As high as the other buttons, but all of them fit next to a name on a phone. */
   .bm-format .bm-btn[data-square] { width: 36px; }

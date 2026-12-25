@@ -4,7 +4,7 @@ import { linkTo, runLabel, type Block, type TextRun } from "@bloodmark/editor";
 
 const BLOCKS = /^(?:ADDRESS|ARTICLE|BLOCKQUOTE|DD|DIV|DL|DT|FIGURE|FOOTER|H[1-6]|HEADER|LI|MAIN|OL|P|PRE|SECTION|TABLE|TBODY|TD|TH|TR|UL)$/;
 /** An address that opens a page, a mail or a call. Everything else, such as a script, is no link. */
-const isAddress = (address: string) => /^(?:https?:|mailto:|tel:)\S+$/i.test(address);
+export const isAddress = (address: string) => /^(?:https?:|mailto:|tel:)\S+$/i.test(address);
 /** Reads an address as people type it: `x.org` and `asha@x.org` are enough. `null` when it is none. */
 export function readAddress(typed: string): string | null {
   const text = typed.trim();
@@ -13,8 +13,11 @@ export function readAddress(typed: string): string | null {
   return /^[^\s/:@]+\.[^\s/:@.]+(?::\d+)?(?:[/?#]\S*)?$/.test(text) ? `https://${text}` : null;
 }
 
-/** Reads what a web page, Google Docs, Word or a mail put on the clipboard. `null` when there are no words. */
-export function fromHtml(html: string): Block[] | null {
+/** What has no place in a text of words. The words of a table stay, one cell in each line. */
+const LOST: Record<string, string> = { IMG: "picture", SVG: "picture", PICTURE: "picture", CANVAS: "picture", VIDEO: "video", AUDIO: "sound", IFRAME: "page", OBJECT: "page", TABLE: "table", INPUT: "field", SELECT: "field", TEXTAREA: "field" };
+
+/** Reads what a web page, Google Docs, Word or a mail put on the clipboard. `null` when there are no words. `lost` hears what is left out. */
+export function fromHtml(html: string, lost?: (what: string) => void): Block[] | null {
   if (!html) return null;
   const { body } = new DOMParser().parseFromString(html, "text/html");
   const blocks: Block[] = [];
@@ -36,6 +39,8 @@ export function fromHtml(html: string): Block[] | null {
       });
       return;
     }
+    const gone = LOST[node.nodeName.toUpperCase()];
+    if (gone) lost?.(gone);
     if (!(node instanceof HTMLElement) || /^(?:STYLE|SCRIPT|META|TITLE|LINK)$/.test(node.tagName)) return;
     const { tagName: tag, style } = node;
     if (tag === "BR") { start(block); return; }
@@ -72,9 +77,11 @@ function runHtml(run: TextRun): string {
   let html = letters(runLabel(run));
   if (run.bold) html = `<b>${html}</b>`;
   if (run.italic) html = `<i>${html}</i>`;
+  const linked = run.link && isAddress(run.link);
   if (run.underline && !run.link) html = `<u>${html}</u>`;
-  return run.link ? `<a href="${letters(run.link)}">${html}</a>` : html;
+  return linked ? `<a href="${letters(run.link)}">${html}</a>` : html;
 }
+/** HTML that is safe to put into a page: every letter is a letter, and a link opens a page, a mail or a call. */
 export function toHtml(blocks: Block[]): string {
   let list = "";
   let html = "";

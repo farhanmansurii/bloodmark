@@ -82,8 +82,11 @@ function mark(runs: TextRun[], has: (run: TextRun) => unknown, around: (words: s
 const escape = (text: string, { bold, italic, link }: TextRun) =>
   text.replace(/\{\{.*?\}\}|\\(?=[!-/:-@[-`{-~]|[ \t]*$)|\[(?=[^\]]*\]\()|\]|\*/g, (sign, at: number) =>
     sign.length > 1 || (sign === "]" && !link) || (!bold && !italic && / \* /.test(text.slice(at - 1, at + 2))) ? sign : `\\${sign}`);
+/** A space or a single bracket would end the address too early. */
+const writeAddress = (link: string) => link.replace(/\{\{.*?\}\}|\([^\s()]*\)|[\s()]/g, (part) =>
+  part.length > 1 ? part : part === "(" ? "%28" : part === ")" ? "%29" : encodeURIComponent(part));
 const writeWords = (runs: TextRun[]) =>
-  mark(runs, (run) => run.link, (words, link) => `[${words}](${link})`, (same) =>
+  mark(runs, (run) => run.link, (words, link) => `[${words}](${writeAddress(String(link))})`, (same) =>
     mark(same, (run) => !!run.bold, (words) => `**${words}**`, (same) =>
       mark(same, (run) => !!run.italic, (words) => `*${words}*`, (same) => escape(same.map(runLabel).join(""), same[0]))));
 

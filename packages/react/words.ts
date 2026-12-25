@@ -111,6 +111,19 @@ export function patchOf(el: Element, paragraphs: Paragraph[]): Record<string, Js
  * A mention that loses a letter goes as a whole, and a line that Enter makes looks like the one before it.
  */
 export function retype(before: Paragraph[], words: string, caret: number): Paragraph[] {
+  const old = plainText(before);
+  let tail = 0;
+  while (tail < words.length - caret && tail < old.length && old[old.length - 1 - tail] === words[words.length - 1 - tail]) tail += 1;
+  let same = 0;
+  while (same < Math.min(old.length, words.length) - tail && old[same] === words[same]) same += 1;
+  // The paragraphs before and behind the change stay the same ones, and only the others are made again.
+  let [from, start, to, end] = [0, 0, before.length, old.length];
+  const longOf = (index: number) => before[index].runs.reduce((sum, run) => sum + runLabel(run).length, 0) + 1;
+  for (let next = longOf(0); from < before.length - 1 && start + next <= same; next = longOf(from)) { start += next; from += 1; }
+  for (let last = longOf(to - 1); to - 1 > from && end - last >= old.length - tail; last = longOf(to - 1)) { end -= last; to -= 1; }
+  return [...before.slice(0, from), ...retypeAll(before.slice(from, to), words.slice(start, words.length - (old.length - end)), caret - start), ...before.slice(to)];
+}
+function retypeAll(before: Paragraph[], words: string, caret: number): Paragraph[] {
   // The first line break stands for the start of the first paragraph.
   const [start, ...old] = lettersOf(before);
   let tail = 0;

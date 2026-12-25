@@ -101,3 +101,11 @@ test("any paragraphs come back as they were", () => {
     assert.deepEqual(fromMarkdown(text).map(letters), blocks.map(letters), text);
   }
 });
+
+test("an address keeps its end when it has a space or a bracket", () => {
+  const link = (address) => toMarkdown([{ runs: [{ text: "a", link: address }] }]);
+  assert.equal(link("https://x.org/a (1"), "[a](https://x.org/a%20%281)");
+  assert.equal(link("https://x.org/a_(b)"), "[a](https://x.org/a_(b))");
+  assert.equal(link("{{ the link }}"), "[a]({{ the link }})");
+  for (const address of ["https://x.org/a (1", "https://x.org/a_(b)"]) assert.equal(fromMarkdown(link(address))[0].runs[0].link, link(address).slice(4, -1));
+});
