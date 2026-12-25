@@ -54,16 +54,22 @@ function marked(template: string) {
 
 function draw(engine: Engine, { template, data }: Work, files: Files): Drawn {
   const from = performance.now();
-  const report = engine.check(template, data, files);
-  const done = (sheet?: Drawn["sheet"]): Drawn => ({ problems: report.problems, pages: report.pages, sheet, ms: performance.now() - from });
-  if (!report.ok) return done();
+  const done = (problems: Problem[], pages: number, sheet?: Drawn["sheet"]): Drawn => ({ problems, pages, sheet, ms: performance.now() - from });
+  const plain = engine.fill(template, data, files);
+  if (!plain.ok) {
+    // Only a check counts the pages of a template with an error.
+    const report = engine.check(template, data, files);
+    return done(report.problems, report.pages);
+  }
+  // A fill finds the same problems as a check, and a document without an error holds every page.
+  const { problems, document } = plain;
+  const pages = (document.pages as unknown[]).length;
   const { template: traced, placed } = marked(template);
   const shown = engine.fill(traced, data, files);
-  const plain = engine.fill(template, data, files);
-  if (!shown.ok || !plain.ok) return done();
+  if (!shown.ok) return done(problems, pages);
   const packed = engine.render(shown.document, files);
-  const boxes = (shown.document.pages as unknown[]).map((_, page) => engine.bounds(shown.document, page, files).map(placed));
-  return done({ packed, boxes, document: formatJson(plain.document) });
+  const boxes = engine.allBounds(shown.document, files).map((page) => page.map(placed));
+  return done(problems, pages, { packed, boxes, document: formatJson(document) });
 }
 
 self.onmessage = async ({ data: ask }: MessageEvent<Ask>) => {
